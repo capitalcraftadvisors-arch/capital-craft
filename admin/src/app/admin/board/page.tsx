@@ -13,7 +13,8 @@ import AuthGuard from "@/components/AuthGuard";
 import AdminSidebar, { ACCENTS, SectionMark, themeStyle } from "@/components/AdminSidebar";
 import NotificationBell from "@/components/NotificationBell";
 import ReviewNotices from "@/components/ReviewNotices";
-import Tranche2List from "@/components/Tranche2List";
+import { EpcFiledList, Tranche2List } from "@/components/MyDayAlerts";
+import type { EpcFiled } from "@/lib/epc-filed";
 import type { Tranche2 } from "@/lib/tranche2";
 import type { PickerLender } from "@/components/LoanLenderPickerModal";
 import Select from "@/components/ui/Select";
@@ -611,6 +612,7 @@ function Inner() {
                 <>
                 {/* The admin's approvals / send-backs — for the team, not the admin who made them. */}
                 {!isMainAdmin && <ReviewNotices loans={cases.filter((c) => c.source === "loan")} onOpen={openCase} />}
+                <EpcFiledList items={cases.map((c) => c.filed).filter((f): f is EpcFiled => !!f)} onOpen={openCase} />
                 <Tranche2List items={cases.map((c) => c.tranche2).filter((t): t is Tranche2 => !!t)} onOpen={openCase} />
                 <MyDayQueue items={myDayScoped} q={q} onSearch={setQ} showOwner={canOversee}
                   defaultSrc={canOversee ? "epc" : "loan"} rmName={me?.contact_name || greetingName(me) || "Capital Craft"}

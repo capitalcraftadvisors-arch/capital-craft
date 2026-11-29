@@ -11,7 +11,8 @@
 // Egress: computed once per console mount and cached 45s (getCached), shared by
 // both tabs (one fetch, not two). Opening a message window calls
 // invalidate(epcUpdatesKey()) so the count recomputes fresh on return. Message
-// rows are fetched only for the (small) set of profiles that have EPC activity.
+// rows are fetched only for the profiles with EPC activity this admin hasn't
+// seen yet (none newer can exist on the rest), 100 ids per request.
 
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -58,9 +59,9 @@ export function useEpcUpdates(): {
 
       const db = supabase();
       // Profiles that have EPC activity — bounds the message query (low egress).
-      // epc_last_activity_at is bumped on an EPC reply, a resolve, AND an edit
-      // re-submit (auto-resolve), so it catches an EPC UPDATE even when no message
-      // row was posted (a doc/detail edit).
+      // epc_last_activity_at is bumped on an EPC reply and on every EPC submit (a
+      // loan's first submit and each edit, its 2nd-tranche documents, an insurance
+      // submit), so it catches an EPC UPDATE even when no message row was posted.
       const [reads, loanP, insP] = await Promise.all([
         db.from("epc_msg_reads").select("kind, parent_id, seen_at"),
         db.from("epc_applications").select("id, epc_last_activity_at").not("epc_last_activity_at", "is", null),
@@ -74,13 +75,23 @@ export function useEpcUpdates(): {
       const loanAct = new Map<string, string>(); const insAct = new Map<string, string>();
       for (const r of (loanP.data ?? []) as Record<string, string>[]) loanAct.set(r.id, r.epc_last_activity_at);
       for (const r of (insP.data ?? []) as Record<string, string>[]) insAct.set(r.id, r.epc_last_activity_at);
-      const loanIds = [...loanAct.keys()];
-      const insIds = [...insAct.keys()];
+      // Only a profile whose last EPC activity is newer than this admin's read can
+      // have unseen replies (a reply bumps the activity time).
+      const unseen = (act: Map<string, string>, read: Map<string, string>) =>
+        [...act].filter(([id, at]) => { const s = read.get(id); return !s || s < at; }).map(([id]) => id);
+      const loanIds = unseen(loanAct, readLoan);
+      const insIds = unseen(insAct, readIns);
+      // The EPC replies on those profiles, 100 ids per request (an id list in the address stays short).
+      const replies = async (table: string, col: string, ids: string[]) => {
+        const parts = await Promise.all(Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) =>
+          db.from(table).select(`${col}, created_at`).eq("sender", "epc").in(col, ids.slice(i * 100, i * 100 + 100))));
+        return { data: parts.flatMap((p) => (p.data ?? []) as unknown as Record<string, string>[]) };
+      };
 
       // Count unseen EPC replies (created after this admin's seen time) per profile.
       const [loanMsgs, insMsgs] = await Promise.all([
-        loanIds.length ? db.from("loan_messages").select("application_id, created_at").eq("sender", "epc").in("application_id", loanIds) : Promise.resolve({ data: [] as Record<string, string>[] }),
-        insIds.length ? db.from("insurance_messages").select("insurance_application_id, created_at").eq("sender", "epc").in("insurance_application_id", insIds) : Promise.resolve({ data: [] as Record<string, string>[] }),
+        replies("loan_messages", "application_id", loanIds),
+        replies("insurance_messages", "insurance_application_id", insIds),
       ]);
       const lc = new Map<string, number>(); const ic = new Map<string, number>();
       for (const m of (loanMsgs.data ?? []) as Record<string, string>[]) {

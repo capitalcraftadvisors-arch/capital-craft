@@ -2,7 +2,9 @@
 //
 // Marks the insurance application submitted. Like the loan flow, it does NOT
 // lock the record — the EPC/admin can revisit and edit; a re-submit just
-// refreshes submitted_at.
+// refreshes submitted_at. Each submit shows the team a message badge on it
+// (epc_last_activity_at, lib/use-epc-updates) and an entry in My Day's
+// "Submitted by EPC" + the bell (epc_submitted_at, 0147).
 
 import { NextRequest, NextResponse } from "next/server";
 import { err, dbAs, requireLogin } from "@/lib/api";
@@ -27,7 +29,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const supabase = dbAs(token);
     const { error: updErr } = await supabase
       .from("insurance_applications")
-      .update({ status: "under_review", submitted_at: now })
+      .update({ status: "under_review", submitted_at: now, epc_last_activity_at: now, epc_submitted_at: now })
       .eq("id", id);
     if (updErr) return err(`Submit failed: ${updErr.message}`, 500);
 

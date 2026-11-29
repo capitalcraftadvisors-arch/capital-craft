@@ -14,6 +14,7 @@ import { isUndefinedColumn } from "./optional-column";
 import { getCached, setCached, invalidate } from "./list-cache";
 import { REVIEW_COLS, loanReviews, type LoanReview } from "./review";
 import { TRANCHE2_COLS, publishTranche2, tranche2Of, type Tranche2 } from "./tranche2";
+import { EPC_FILED_COLS, epcFiledOf, publishEpcFiled, type EpcFiled } from "./epc-filed";
 
 export type CaseSource = "loan" | "insurance" | "lead" | "epc";
 export type ColumnDef = { key: string; label: string };
@@ -109,6 +110,7 @@ export type OpsCase = {
   href: string;
   reviews?: LoanReview[]; // loans: the admin's checks (approval, 1st / 2nd disbursement)
   tranche2?: Tranche2 | null; // loans: 2nd-tranche documents from the EPC, 2nd not paid (0125)
+  filed?: EpcFiled | null;    // loans + insurance: submitted by the EPC in the last 14 days (0147)
 };
 
 export type TeamUser = { id: string; name: string; role: string | null; parentUserId: string | null };
@@ -269,15 +271,19 @@ export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ ca
     (async () => {
       const LOAN_COLS = `id, borrower_name, aadhaar_name, borrower_mobile, loan_amount, loan_amount_required, status, created_at, submitted_at, docs_sent_at, hold_at, approved_at, rejected_at, rfd_at, first_disbursement_amount, second_disbursement_amount, first_disbursement_date, second_disbursement_date, aborted_at, updated_at, review_notes, assigned_to_user_id, epc_business_id, ${REVIEW_COLS}`;
       const sel = (cols: string) => db.from("epc_applications").select(cols);
-      // tranche2_* arrive with 0125 — same fallback until it is everywhere.
-      const withT2 = await sel(`${LOAN_COLS}, lead_owner_name, ${TRANCHE2_COLS}`);
-      if (!isUndefinedColumn(withT2.error, "tranche2_")) return withT2;
+      // tranche2_* (0125) and epc_submitted_at (0147) — same fallback until they are everywhere.
+      const withT2 = await sel(`${LOAN_COLS}, lead_owner_name, ${TRANCHE2_COLS}, ${EPC_FILED_COLS}`);
+      if (!isUndefinedColumn(withT2.error, "tranche2_") && !isUndefinedColumn(withT2.error, "epc_submitted_at")) return withT2;
       const withCol = await sel(`${LOAN_COLS}, lead_owner_name`);
       if (isUndefinedColumn(withCol.error, "lead_owner_name")) return await sel(LOAN_COLS);
       return withCol;
     })(),
     db.from("loan_application_lenders").select("application_id, lender_key, lender_label, docs_sent_at, approved_at, rejected_at"),
-    db.from("insurance_applications").select("id, aadhaar_name, sum_insured, invoice_confirmed_amount, invoice_amount, insurance_partner, status, created_at, updated_at, assigned_to_user_id, epc_business_id"),
+    (async () => {
+      const INS_COLS = "id, aadhaar_name, sum_insured, invoice_confirmed_amount, invoice_amount, insurance_partner, status, created_at, updated_at, assigned_to_user_id, epc_business_id";
+      const withFiled = await db.from("insurance_applications").select(`${INS_COLS}, epc_submitted_at`);
+      return isUndefinedColumn(withFiled.error, "epc_submitted_at") ? await db.from("insurance_applications").select(INS_COLS) : withFiled;
+    })(),
     db.from("loan_leads").select("id, name, mobile, loan_amount, status, created_at, reviewed_at, epc_name_custom, epc_business_id, assigned_to_user_id, lead_owner_name, dead_at, aborted_at"),
     db.from("epc_business").select("id, trade_name, legal_name, contact_name, contact_mobile, status, current_step, created_at, updated_at, business_type, assigned_to_user_id").neq("business_type", "admin").in("status", ["draft", "under_review", "on_hold", "approved", "rejected"]),
     db.from("epc_lender_status").select("business_id, docs_given, approved, rejected"),
@@ -373,6 +379,7 @@ export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ ca
       href: `/admin/app/${r.id}/view`,
       reviews: loanReviews(r),
       tranche2: tranche2Of(r, r.aadhaar_name || r.borrower_name || "—", epcName),
+      filed: epcFiledOf(r, "loan", r.aadhaar_name || r.borrower_name || "—", epcName),
     });
   }
 
@@ -400,6 +407,7 @@ export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ ca
       followUpAt: touchBy.get(`insurance:${r.id}`)?.followUpAt ?? null,
       lastContactedAt: touchBy.get(`insurance:${r.id}`)?.lastContactedAt ?? null,
       href: `/admin/insurance/${r.id}/view`,
+      filed: epcFiledOf(r, "insurance", r.aadhaar_name || "—", (r.epc_business_id ? epcNameById.get(r.epc_business_id) : null) ?? null),
     });
   }
 
@@ -466,6 +474,9 @@ export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ ca
   // Skipped when tranche2_* aren't there yet (pre-0125), so a stored list isn't wiped.
   if (((loans.data ?? []) as Row[]).some((r) => "tranche2_epc_at" in r)) {
     publishTranche2(cases.map((c) => c.tranche2).filter((t): t is Tranche2 => !!t));
+  }
+  if (((loans.data ?? []) as Row[]).some((r) => "epc_submitted_at" in r)) {
+    publishEpcFiled(cases.map((c) => c.filed).filter((f): f is EpcFiled => !!f));
   }
   return result;
 }

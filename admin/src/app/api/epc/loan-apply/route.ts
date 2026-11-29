@@ -49,6 +49,7 @@ const CONSENT_POLICIES = [
 const OPTIONAL_COL_GROUPS = [
   ["lead_owner_name", "lead_owner_phone"],                                              // 0074 / 0089
   ["applicant_earning", "coapp_earning", "coapp_monthly_income", "coapp_role_reason"],  // 0091
+  ["epc_submitted_at"],                                                                 // 0147
 ];
 // A WRITE naming an unknown column is rejected by PostgREST itself (PGRST204,
 // the message names the column) before Postgres could answer 42703.
@@ -456,12 +457,15 @@ export async function POST(req: NextRequest) {
           // A RESUBMIT (the app was already submitted once) marks the case
           // "Updated" on the EPC portal + floats it up by recency of change.
           ...(app.submitted_at ? { epc_updated_at: now } : {}),
+          // Every EPC submit — the first one and each edit — shows the team a
+          // message badge on this file (epc_last_activity_at, lib/use-epc-updates)
+          // and an entry in My Day's "Submitted by EPC" + the bell (epc_submitted_at, 0147).
+          epc_last_activity_at: now,
+          epc_submitted_at: now,
           // The EPC re-submitting an edited application AUTO-RESOLVES any open
-          // attention — editing IS the fix, so they never mark it resolved by
-          // hand. Notify the admin via epc_last_activity_at (unseen update).
+          // attention — editing IS the fix, so they never mark it resolved by hand.
           ...(app.attention_status === "open" ? {
-            attention_status: "resolved", attention_resolved_at: now,
-            attention_resolved_by: "epc", epc_last_activity_at: now,
+            attention_status: "resolved", attention_resolved_at: now, attention_resolved_by: "epc",
           } : {}),
           // A FRESH submit enters the pipeline as "submitted". An EDIT re-submit
           // must NOT move the file backward — an approved/disbursed/rfd app stays

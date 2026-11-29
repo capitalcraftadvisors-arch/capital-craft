@@ -78,8 +78,9 @@ function Inner() {
   const { locked, reopened } = tranche2Lock(loan);
   const sentLocked = locked && reopened.length === 0;
 
-  // Send the 2nd-tranche documents → locked (the DB stamps the time). After a
-  // reopening it also answers the team's message, as an application re-submit does.
+  // Send the 2nd-tranche documents → locked (the DB stamps the time), and the
+  // team sees a message badge on the file. After a reopening it also answers the
+  // team's message, as an application re-submit does.
   async function sendDocs() {
     if (!loan || sending) return;
     setSending(true);
@@ -87,8 +88,9 @@ function Inner() {
     const { data, error } = await supabase().from("epc_applications").update({
       tranche2_submitted_at: now,
       tranche2_allow: [],
+      epc_last_activity_at: now,
       ...(loan.attention_status === "open" ? {
-        attention_status: "resolved", attention_resolved_at: now, attention_resolved_by: "epc", epc_last_activity_at: now,
+        attention_status: "resolved", attention_resolved_at: now, attention_resolved_by: "epc",
       } : {}),
     }).eq("id", loan.id).select("*").maybeSingle();
     setSending(false);

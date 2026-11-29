@@ -17,13 +17,15 @@ import { getBusiness, isMainAdmin } from "@/lib/auth";
 import { REVIEW_COLS, REVIEW_LABEL, loanReviews, reviewNotices } from "@/lib/review";
 import { markNotifSeen, notifSeen, onNotifSeen } from "@/lib/notif-seen";
 import { TRANCHE2_COLS, TRANCHE2_TOTAL, onTranche2, publishTranche2, readTranche2, tranche2Href, tranche2Of, useUnreadTranche2, type Tranche2 } from "@/lib/tranche2";
+import { EPC_FILED_COLS, epcFiledOf, onEpcFiled, publishEpcFiled, readEpcFiled, useUnreadEpcFiled, type EpcFiled } from "@/lib/epc-filed";
 import { useCloseOnOutsideClick } from "@/lib/use-close-on-outside-click";
 
 type Source = "loan" | "epc" | "lead" | "insurance";
 // kind "review": the admin approved / sent back a stage the team saved (lib/review).
 // kind "request": an EPC asked for its custom quotation template (uploaded a sample, 0122).
 // kind "tranche": an EPC uploaded 2nd-tranche (completion) documents on its portal.
-type Notif = { id: string; kind: "comment" | "assign" | "review" | "request" | "tranche"; source: Source; caseName: string; author: string; text: string; at: string; href: string; ok?: boolean };
+// kind "filed": an EPC submitted a file, or re-submitted it after changes (0147).
+type Notif = { id: string; kind: "comment" | "assign" | "review" | "request" | "tranche" | "filed"; source: Source; caseName: string; author: string; text: string; at: string; href: string; ok?: boolean };
 
 const SRC_LABEL: Record<Source, string> = { loan: "Loan", epc: "EPC", lead: "Lead", insurance: "Insurance" };
 const SRC_TINT: Record<Source, { bg: string; fg: string }> = {
@@ -105,7 +107,7 @@ export default function NotificationBell() {
     const empty = Promise.resolve({ data: [] as Record<string, string>[] });
     const since = new Date(Date.now() - 14 * 86400000).toISOString();
     const isCC = getBusiness()?.business_type === "admin";
-    const [lc, ec, dc, act, rv, rq, tr] = await Promise.all([
+    const [lc, ec, dc, act, rv, rq, tr, fl, fi] = await Promise.all([
       loanIds.length ? db.from("loan_comments").select("id, application_id, author_id, author_name, comment_text, created_at").in("application_id", loanIds).neq("author_id", meId).order("created_at", { ascending: false }).limit(20) : empty,
       epcIds.length ? db.from("epc_comments").select("id, business_id, author_id, author_name, comment_text, created_at").in("business_id", epcIds).neq("author_id", meId).order("created_at", { ascending: false }).limit(20) : empty,
       leadIds.length ? db.from("lead_comments").select("id, lead_id, author_id, author_name, comment_text, created_at").in("lead_id", leadIds).neq("author_id", meId).order("created_at", { ascending: false }).limit(20) : empty,
@@ -131,7 +133,24 @@ export default function NotificationBell() {
         .select(`id, aadhaar_name, borrower_name, second_disbursement_amount, ${TRANCHE2_COLS}, epc_business:epc_business_id(trade_name, legal_name, contact_name)`)
         .or("tranche2_epc_at.not.is.null,tranche2_submitted_at.not.is.null").is("second_disbursement_amount", null)
         .order("tranche2_epc_at", { ascending: false, nullsFirst: false }).limit(50),
+      // Files the EPC submitted in the last 14 days (0147) — loans, then insurance.
+      !isCC ? empty : db.from("epc_applications")
+        .select(`id, aadhaar_name, borrower_name, ${EPC_FILED_COLS}, epc_business:epc_business_id(trade_name, legal_name, contact_name)`)
+        .gte("epc_submitted_at", since).order("epc_submitted_at", { ascending: false }).limit(50),
+      !isCC ? empty : db.from("insurance_applications")
+        .select("id, aadhaar_name, epc_submitted_at, epc_business:epc_business_id(trade_name, legal_name, contact_name)")
+        .gte("epc_submitted_at", since).order("epc_submitted_at", { ascending: false }).limit(50),
     ]);
+    const epcOf = (r: Record<string, any>) => {
+      const b = r.epc_business as Record<string, any> | null;
+      return b?.trade_name || b?.legal_name || b?.contact_name || null;
+    };
+    if (isCC && !("error" in fl && fl.error) && !("error" in fi && fi.error)) {
+      publishEpcFiled([
+        ...((fl.data ?? []) as Record<string, any>[]).map((r) => epcFiledOf(r, "loan", r.aadhaar_name || r.borrower_name || "—", epcOf(r))),
+        ...((fi.data ?? []) as Record<string, any>[]).map((r) => epcFiledOf(r, "insurance", r.aadhaar_name || "—", epcOf(r))),
+      ].filter((f): f is EpcFiled => !!f));
+    }
     // Saved for every page's bell (lib/tranche2); shown from that list, not from here.
     if (isCC && !("error" in tr && tr.error)) {
       publishTranche2(((tr.data ?? []) as Record<string, any>[]).map((r) => {
@@ -203,13 +222,21 @@ export default function NotificationBell() {
   const [t2All, setT2] = useState<Tranche2[]>([]);
   useEffect(() => { setT2(readTranche2()); return onTranche2(setT2); }, []);
   const t2 = useUnreadTranche2(t2All);
+  // Files the EPC submitted — the same way (lib/epc-filed), minus those marked read on My Day.
+  const [filedAll, setFiled] = useState<EpcFiled[]>([]);
+  useEffect(() => { setFiled(readEpcFiled()); return onEpcFiled(setFiled); }, []);
+  const filed = useUnreadEpcFiled(filedAll);
   const all = useMemo(() => [
     ...items,
+    ...filed.map((f): Notif => ({
+      id: "f" + f.id, kind: "filed", source: f.source, caseName: f.name, author: f.epc || "EPC",
+      text: f.updated ? "Updated after changes" : "New application", at: f.at, href: f.href, ok: !f.updated,
+    })),
     ...t2.map((t): Notif => ({
       id: "t" + t.id, kind: "tranche", source: "loan", caseName: t.name, author: t.epc || "EPC",
       text: `2nd tranche documents · ${t.docs}/${TRANCHE2_TOTAL}`, at: t.at, href: tranche2Href(t.id), ok: t.docs >= TRANCHE2_TOTAL,
     })),
-  ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()), [items, t2]);
+  ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()), [items, t2, filed]);
 
   const unread = useMemo(() => all.filter((n) => new Date(n.at).getTime() > seen).length, [all, seen]);
 
@@ -256,7 +283,7 @@ export default function NotificationBell() {
                       <div className="flex items-center gap-1.5 mb-0.5">
                         {isNew && <span className="w-2 h-2 rounded-full bg-cc-green shrink-0" />}
                         <span className="text-[12px] font-bold text-text truncate">{n.author}</span>
-                        <span className="text-[11px] text-text-muted">{n.kind === "assign" ? "assigned you" : n.kind === "review" ? (n.ok ? "approved" : "sent back") : n.kind === "request" ? "wants a custom quotation" : n.kind === "tranche" ? "uploaded" : "commented on"}</span>
+                        <span className="text-[11px] text-text-muted">{n.kind === "assign" ? "assigned you" : n.kind === "review" ? (n.ok ? "approved" : "sent back") : n.kind === "request" ? "wants a custom quotation" : n.kind === "tranche" ? "uploaded" : n.kind === "filed" ? "submitted" : "commented on"}</span>
                         <span className="text-[9px] font-bold px-1.5 py-0.5 rounded ml-auto shrink-0" style={{ backgroundColor: tint.bg, color: tint.fg }}>{SRC_LABEL[n.source]}</span>
                       </div>
                       <div className="text-[12px] font-semibold text-text truncate">{n.caseName}</div>
@@ -266,7 +293,7 @@ export default function NotificationBell() {
                         ? <div className={["text-[12px] font-medium line-clamp-2 mt-0.5", n.ok ? "text-cc-green" : "text-red-700"].join(" ")}>{n.ok ? "✓ " : "↩ "}{n.text}</div>
                         : n.kind === "request"
                         ? <div className="text-[12px] font-medium text-cc-blue mt-0.5">{n.text}</div>
-                        : n.kind === "tranche"
+                        : n.kind === "tranche" || n.kind === "filed"
                         ? <div className={["text-[12px] font-medium mt-0.5", n.ok ? "text-cc-green" : "text-amber-700"].join(" ")}>{n.ok ? "✓ " : ""}{n.text}</div>
                         : <div className="text-[11px] text-cc-green font-medium mt-0.5">New assignment — tap to open</div>}
                       <div className="text-[10px] text-text-muted mt-1">{fmtAgo(n.at)}</div>
