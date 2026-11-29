@@ -5,13 +5,16 @@
 // never to Site staff: the project's invoices (PDF; Owner / Admin cancel with a
 // reason; a cancelled one can be re-issued) and "Create invoice" for Owner /
 // Admin / Sales — customer prefilled from the project (a loan project: its site
-// address), amount = the project cost, the GST split shown live. Without the
+// address), the delivery address (Ship to) the same as billing unless changed —
+// as on the quotation — terms with the due date they give, amount = the project
+// cost, the GST split shown live. Without the
 // subscription the buttons stay visible with a lock. Also exports the invoice
-// form, the cancel dialog and the paid button for /dashboard/invoices.
+// form (with no project: from an approved quotation, or on its own — it asks the
+// size), its pop-up, the cancel dialog and the paid button for Invoices and Quotations.
 
 import { useEffect, useId, useRef, useState } from "react";
 import { NAVY } from "@/components/partner/PartnerShell";
-import { input, Field } from "@/components/quotation/form-kit";
+import { input, decimal, Field } from "@/components/quotation/form-kit";
 import DateField from "@/components/ui/DateField";
 import Modal, { OVERLAY } from "@/components/ui/Modal";
 import { getBusiness } from "@/lib/auth";
@@ -19,13 +22,13 @@ import { canManageOrg, isSiteStaff, portalV2 } from "@/lib/epc-roles";
 import { fetchSubscription, hasFeature, SUBSCRIPTION_MSG } from "@/lib/subscription";
 import { fetchKyc, fetchOrgSettings } from "@/lib/org-settings";
 import { INDIA_STATES, stateOfGstin } from "@/lib/india-states";
-import { localIsoDate, fmtDate } from "@/lib/dates";
+import { addDays, localIsoDate, fmtDate } from "@/lib/dates";
 import { amountInput, fmtRupees } from "@/lib/money";
-import { invoiceFigures } from "@/lib/invoice-calc";
+import { invoiceFigures, INVOICE_TERMS, termsLabel } from "@/lib/invoice-calc";
 import { PROJECT_STAGES, type ProjectRow } from "@/lib/projects";
 import {
-  fetchProjectInvoices, fetchBillTo, fetchSiteAddress, issueInvoice, cancelInvoice, canReissue, downloadInvoicePdf,
-  INVOICE_STATUS_LABEL, INVOICE_STATUS_PILL, type BillTo, type InvoiceRow,
+  fetchProjectInvoices, fetchInvoiceStart, fetchSiteAddress, issueInvoice, cancelInvoice, canReissue, downloadInvoicePdf,
+  INVOICE_STATUS_LABEL, INVOICE_STATUS_PILL, type InvoiceStart, type InvoiceRow,
 } from "@/lib/invoices";
 
 /** A paid-feature action: a link-style button, or a lock with SUBSCRIPTION_MSG without the subscription. */
@@ -46,11 +49,16 @@ const epcStateOf = () => Promise.all([fetchOrgSettings(), fetchKyc()])
   .then(([org, kyc]) => stateOfGstin(kyc.gstin_number) || org.state || "", () => "");
 const knownState = (s: string | null | undefined) => INDIA_STATES.find((x) => x.toLowerCase() === String(s ?? "").trim().toLowerCase()) ?? "";
 
-type Draft = { customer_name: string; customer_address: string; customer_gstin: string; customer_state: string; amount: string; invoice_date: string };
+type Draft = {
+  customer_name: string; customer_address: string; customer_gstin: string; customer_state: string;
+  ship_same: boolean; ship_address: string; // the delivery address — the billing one while ship_same
+  amount: string; invoice_date: string; terms_days: number; kw: string;
+};
 
 /** A new invoice, or a cancelled one issued again (replaces). */
-export function InvoiceForm({ projectId, kw, start, applicationId, replaces, onIssued, onClose, onBusy, className = "rounded-2xl border border-line p-4 sm:p-5" }: {
-  projectId: string; kw: number | null; start: Partial<BillTo>;
+export function InvoiceForm({ projectId, quoteId = null, kw, start, applicationId, replaces, title, titleId, onIssued, onClose, onBusy, className = "rounded-2xl border border-line p-4 sm:p-5" }: {
+  projectId: string | null; quoteId?: string | null; kw: number | null; start: Partial<InvoiceStart>;
+  title?: string; titleId?: string; // a pop-up's heading (a re-issue has its own)
   applicationId?: string | null;   // a loan project: its site address fills the address
   replaces?: InvoiceRow | null;
   onIssued: (r: InvoiceRow) => void; onClose: () => void;
@@ -58,11 +66,17 @@ export function InvoiceForm({ projectId, kw, start, applicationId, replaces, onI
   className?: string;
 }) {
   const today = localIsoDate(new Date());
-  const [d, setD] = useState<Draft>(() => ({
-    customer_name: start.customer_name ?? "", customer_address: start.customer_address ?? "",
-    customer_gstin: start.customer_gstin ?? "", customer_state: knownState(start.customer_state),
-    amount: start.amount ? String(start.amount) : "", invoice_date: today,
-  }));
+  const [d, setD] = useState<Draft>(() => {
+    const ship = (start.ship_address ?? "").trim();
+    const same = !ship || ship === (start.customer_address ?? "").trim();
+    return {
+      customer_name: start.customer_name ?? "", customer_address: start.customer_address ?? "",
+      customer_gstin: start.customer_gstin ?? "", customer_state: knownState(start.customer_state),
+      ship_same: same, ship_address: same ? "" : ship,
+      amount: start.amount ? String(start.amount) : "", invoice_date: today, terms_days: start.terms_days ?? 0,
+      kw: kw != null ? String(kw) : "",
+    };
+  });
   const [epcState, setEpcState] = useState<string | null>(null); // null until read
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,15 +91,17 @@ export function InvoiceForm({ projectId, kw, start, applicationId, replaces, onI
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fig = invoiceFigures(Number(d.amount) || 0, d.customer_state, epcState, kw);
+  const fig = invoiceFigures(Number(d.amount) || 0, d.customer_state, epcState, Number(d.kw) || null);
 
   async function issue() {
     if (!d.invoice_date) { setError("Enter the invoice date."); return; }
+    if (!d.ship_same && !d.ship_address.trim()) { setError("Enter the delivery address."); return; }
     setBusy(true); onBusy?.(true); setError(null);
     try {
       onIssued(await issueInvoice({
-        project_id: projectId, kw, invoice_date: d.invoice_date, customer_name: d.customer_name, customer_address: d.customer_address,
+        project_id: projectId, quote_id: quoteId, kw: Number(d.kw) || null, invoice_date: d.invoice_date, customer_name: d.customer_name, customer_address: d.customer_address,
         customer_gstin: d.customer_gstin, customer_state: d.customer_state, amount: Number(d.amount) || 0, epcState: epcState ?? "",
+        ship_address: d.ship_same ? d.customer_address : d.ship_address, terms_days: d.terms_days,
         replaces_id: replaces?.id ?? null,
       }));
     } catch (e) { setError((e as Error).message || "Couldn't issue the invoice."); setBusy(false); onBusy?.(false); }
@@ -94,7 +110,7 @@ export function InvoiceForm({ projectId, kw, start, applicationId, replaces, onI
   const th = "px-2.5 py-2 font-semibold", td = "px-2.5 py-2 whitespace-nowrap";
   return (
     <div className={className}>
-      {replaces && <div className="text-[16px] font-display font-bold text-cc-ink mb-4">Re-issue {replaces.invoice_no}</div>}
+      {(replaces || title) && <div id={titleId} className="text-[16px] font-display font-bold text-cc-ink mb-4">{replaces ? `Re-issue ${replaces.invoice_no}` : title}</div>}
       <fieldset disabled={busy} className="grid sm:grid-cols-2 gap-3">
         <Field l="Customer name" req><input className={input} value={d.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
         <Field l="GSTIN">
@@ -105,16 +121,34 @@ export function InvoiceForm({ projectId, kw, start, applicationId, replaces, onI
           }} />
         </Field>
         <div className="sm:col-span-2">
-          <Field l="Address"><textarea className={input + " min-h-[60px]"} value={d.customer_address} onChange={(e) => set("customer_address", e.target.value)} /></Field>
+          <Field l="Billing address"><textarea className={input + " min-h-[60px]"} value={d.customer_address} onChange={(e) => set("customer_address", e.target.value)} /></Field>
         </div>
-        <Field l="State">
+        <div className="sm:col-span-2">
+          <Field l="Delivery address">
+            <label className="flex items-center gap-2 text-[13px] text-text-mid">
+              <input type="checkbox" checked={d.ship_same} onChange={(e) => set("ship_same", e.target.checked)} className="h-4 w-4 accent-navy" />
+              Same as billing
+            </label>
+            {!d.ship_same && <textarea className={input + " min-h-[60px]"} value={d.ship_address} onChange={(e) => set("ship_address", e.target.value)} autoFocus />}
+          </Field>
+        </div>
+        <Field l="Place of supply">
           <select className={input} value={d.customer_state} onChange={(e) => set("customer_state", e.target.value)}>
             <option value="">—</option>
             {INDIA_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </Field>
-        <Field l="Invoice date" req><DateField value={d.invoice_date} onChange={(v) => set("invoice_date", v)} max={today} className={input} /></Field>
         <Field l="Amount ₹ (incl. GST)" req><input className={input} inputMode="decimal" value={d.amount} onChange={(e) => set("amount", amountInput(e.target.value))} /></Field>
+        {!projectId && <Field l="System size (kW)"><input className={input} inputMode="decimal" value={d.kw} onChange={(e) => set("kw", decimal(e.target.value))} /></Field>}
+        <div className="sm:col-span-2 grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <Field l="Invoice date" req><DateField value={d.invoice_date} onChange={(v) => set("invoice_date", v)} max={today} className={input} /></Field>
+          <Field l="Terms">
+            <select className={input} value={d.terms_days} onChange={(e) => set("terms_days", Number(e.target.value))}>
+              {INVOICE_TERMS.map((n) => <option key={n} value={n}>{termsLabel(n)}</option>)}
+            </select>
+          </Field>
+          <Field l="Due date"><div className={input + " bg-bg-soft text-text-mid"}>{fmtDate(addDays(d.invoice_date, d.terms_days))}</div></Field>
+        </div>
       </fieldset>
 
       {/* The GST split, live */}
@@ -161,6 +195,21 @@ export function InvoiceForm({ projectId, kw, start, applicationId, replaces, onI
   );
 }
 
+/** The invoice form in a pop-up: a new invoice (from an approved quotation, or on its own) or a re-issue. */
+export function InvoiceModal({ projectId, quoteId, kw, start, replaces = null, onIssued, onClose }: {
+  projectId: string | null; quoteId: string | null; kw: number | null; start: Partial<InvoiceStart>;
+  replaces?: InvoiceRow | null; onIssued: (r: InvoiceRow) => void; onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false); // no closing while it issues
+  const titleId = useId();
+  return (
+    <Modal onClose={onClose} busy={busy} closeOnBackdrop="mousedown" overlayClassName={OVERLAY.soft} className="bg-white rounded-2xl shadow-xl w-full max-w-[680px] max-h-[92vh] overflow-y-auto" aria-labelledby={titleId}>
+      <InvoiceForm className="p-6" projectId={projectId} quoteId={quoteId} kw={kw} start={start} replaces={replaces} title="New invoice" titleId={titleId}
+        onBusy={setBusy} onIssued={(r) => { setBusy(false); onIssued(r); }} onClose={onClose} />
+    </Modal>
+  );
+}
+
 /** Owner / Admin: cancel an issued invoice, with the reason (it stays, marked cancelled). */
 export function CancelInvoice({ invoice, onDone, onClose }: { invoice: InvoiceRow; onDone: (r: InvoiceRow) => void; onClose: () => void }) {
   const [reason, setReason] = useState("");
@@ -195,7 +244,7 @@ export default function ProjectInvoices({ project, canIssue }: { project: Projec
   const manage = canManageOrg(me);
   const [rows, setRows] = useState<InvoiceRow[] | null>(null);
   const [on, setOn] = useState(false);
-  const [form, setForm] = useState<{ start: Partial<BillTo>; replaces: InvoiceRow | null } | null>(null);
+  const [form, setForm] = useState<{ start: Partial<InvoiceStart>; replaces: InvoiceRow | null } | null>(null);
   const [cancelling, setCancelling] = useState<InvoiceRow | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -213,7 +262,7 @@ export default function ProjectInvoices({ project, canIssue }: { project: Projec
     try { await fn(); } catch (e) { setError((e as Error).message || "Something went wrong."); } finally { setBusy(null); }
   }
   const create = () => setForm({ replaces: null, start: { customer_name: project.customer_name, customer_address: project.city ?? "", amount: project.project_cost ?? 0 } });
-  const reissue = (r: InvoiceRow) => act(`re:${r.id}`, async () => setForm({ replaces: r, start: await fetchBillTo(r.id) }));
+  const reissue = (r: InvoiceRow) => act(`re:${r.id}`, async () => setForm({ replaces: r, start: await fetchInvoiceStart(r.id) }));
 
   return (
     <div className="mb-5">

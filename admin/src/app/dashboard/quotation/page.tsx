@@ -5,7 +5,9 @@
 // the stored template; this page only collects the ~dozen variable values.
 // Bijlee Solar's and Sarvatra Energy's templates (their own PDFs) have their own
 // forms; gozerobils (Sustera Ventures) builds its quotations in the portal's
-// Customer applications.
+// Customer applications. Each download also saves the quotation in Quotations
+// (epc_quotes kind 'custom', 0146): /dashboard/quotation?id=<id> opens it again,
+// its form as it was, and the next download updates it.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
@@ -14,10 +16,13 @@ import BackHeader from "@/components/PartnerBackHeader";
 import { authHeaders } from "@/lib/auth";
 import { fmtDateIST } from "@/lib/dates";
 import { computeCentralSubsidy, stateSubsidyFor } from "@/lib/emi";
-import { fetchQuoteTemplate, type QuoteTemplate } from "@/lib/quotation-template";
+import { fetchQuoteTemplate, forgetQuoteTemplate, type QuoteTemplate } from "@/lib/quotation-template";
+import { customOf, fetchQuote, saveCustomQuote, type CustomQuote } from "@/lib/quotes";
+import { notify } from "@/lib/notify";
 import { customState } from "@/lib/custom-template";
 import { useCloseOnOutsideClick } from "@/lib/use-close-on-outside-click";
 import { markCustomTemplateSeen } from "@/components/partner/CustomTemplateBanner";
+import { useQuotePrefill } from "@/lib/quote-prefill";
 import SearchableSelect from "@/components/quotation/SearchableSelect";
 import {
   NAVY, input, inr, decimal, digits, useKeyNav, useBrandOptions, downloadQuotation, YesNo, Section, Field,
@@ -26,8 +31,8 @@ import {
   MODULE_BRANDS, INVERTER_BRANDS, ROOF_TYPES, MOUNTS_BY_ROOF,
   ACDB_DCDB_OPTIONS, CABLE_OPTIONS, BATTERY_OPTIONS, SYSTEM_TYPES, BRAND_FIELDS, BIJLEE, SARVATRA,
   SARVATRA_ENERGY, SARVATRA_ENERGY_BOQ, boqField, sarvatraEnergyBoq, sarvatraEnergyTotals, RVS, RVS_BOM, rvsBom, rvsFigures, rvsNoSubsidy,
-  POTALIYA, POTALIYA_BOM, potaliyaBom, potaliyaFigures,
-  type BoqRow, type BoqCells, type BoqColumn,
+  POTALIYA, POTALIYA_BOM, potaliyaBom, potaliyaFigures, STANDARD,
+  type BoqRow, type Segment, type BoqCells, type BoqColumn,
 } from "@/lib/quotation-brands";
 
 
@@ -61,6 +66,16 @@ function Builder() {
   const [tpl, setTpl] = useState<QuoteTemplate | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   useEffect(() => { fetchQuoteTemplate().then(setTpl, () => setFailed(true)); }, []);
+  // A saved quotation (?id=) opens with its form as it was saved; null = a new one.
+  const [saved, setSaved] = useState<SavedCustom | null | undefined>(undefined);
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("id");
+    if (!id) { setSaved(null); return; }
+    fetchQuote(id).then(({ row, doc }) => {
+      const c = customOf(doc);
+      setSaved(c ? { id: row.id, segment: row.segment, state: c.state } : null);
+    }, () => setFailed(true));
+  }, []);
   const customers = tpl?.storage_path === SARVATRA.key;
   // No custom template, or it's locked (ready but not unlocked yet) →
   // Quotations, whose "New quotation" says so.
@@ -78,24 +93,44 @@ function Builder() {
       </div>
     );
   }
-  if (!tpl || customers || locked) return null;
-  if (tpl.storage_path === BIJLEE.key) return <BijleeForm serialNext={tpl.serial_next} />;
-  if (tpl.storage_path === SARVATRA_ENERGY.key) return <SarvatraEnergyForm serialNext={tpl.serial_next} />;
-  if (tpl.storage_path === RVS.key) return <RvsForm />;
-  if (tpl.storage_path === POTALIYA.key) return <PotaliyaForm serialNext={tpl.serial_next} />;
-  return <Inner />;
+  if (!tpl || customers || locked || saved === undefined) return null;
+  if (tpl.storage_path === BIJLEE.key) return <BijleeForm serialNext={tpl.serial_next} saved={saved} />;
+  if (tpl.storage_path === SARVATRA_ENERGY.key) return <SarvatraEnergyForm serialNext={tpl.serial_next} saved={saved} />;
+  if (tpl.storage_path === RVS.key) return <RvsForm saved={saved} />;
+  if (tpl.storage_path === POTALIYA.key) return <PotaliyaForm serialNext={tpl.serial_next} saved={saved} />;
+  return <Inner saved={saved} />;
 }
 
-// Generate the quotation and save it; resolves to the next suggested serial no.
-// (PDF-template EPCs) or null.
-function useQuotationDownload() {
+type SavedCustom = { id: string; segment: Segment; state: CustomQuote["state"] };
+// What a download saves besides the PDF's request: the form, the customer, the size, the total and the number.
+type Keep = { state: CustomQuote["state"]; customer: CustomQuote["customer"]; kw: number; total: number; quote_no?: string };
+
+// Make the PDF, then save the quotation in Quotations: a new one gets its own
+// address (?id=), so the next download updates it instead of adding another.
+function useQuotationDownload(saved: SavedCustom | null) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function run(body: object): Promise<string | null> {
+  const id = useRef(saved?.id ?? null);
+  // The tab it was started from (?segment=), kept once the address changes.
+  const [segment] = useState<Segment>(() => saved?.segment
+    ?? (new URLSearchParams(window.location.search).get("segment") === "commercial" ? "commercial" : "residential"));
+  async function run(body: Record<string, unknown>, keep: Keep) {
     setError(null);
     setBusy(true);
-    try { return await downloadQuotation(body); }
-    catch (e) { setError((e as Error)?.message || "Network error."); return null; }
+    try {
+      if (await downloadQuotation(body)) forgetQuoteTemplate(); // the template's next serial no. moved on
+    } catch (e) { setError((e as Error)?.message || "Network error."); setBusy(false); return; }
+    try {
+      const row = await saveCustomQuote(id.current, {
+        segment, quote_no: keep.quote_no ?? "", kw: keep.kw, total: keep.total,
+        custom: { state: keep.state, body, customer: keep.customer },
+      });
+      if (!id.current) {
+        id.current = row.id;
+        window.history.replaceState(null, "", `/dashboard/quotation?id=${row.id}`);
+        notify.success(`Saved in Quotations as ${row.quote_no}.`);
+      }
+    } catch (e) { setError(`Downloaded, but not saved — ${(e as Error)?.message || "please try again."}`); }
     finally { setBusy(false); }
   }
   return { busy, error, setError, run };
@@ -115,10 +150,17 @@ function DownloadBar({ busy, error, onClick }: { busy: boolean; error: string | 
   );
 }
 
-function Inner() {
-  const [f, setF] = useState<Form>(() => ({ ...EMPTY, date: fmtDateIST(new Date()) }));
+// A lead's / bill's size as text ("" = none); whole kW where the form takes whole numbers.
+const kwText = (kw: number | null | undefined, whole = false) => (kw ? String(whole ? Math.round(kw) : kw) : "");
+
+function Inner({ saved }: { saved: SavedCustom | null }) {
+  const pre = useQuotePrefill();
+  const [f, setF] = useState<Form>(() => saved ? { ...EMPTY, ...(saved.state.f as Partial<Form>) } : {
+    ...EMPTY, date: fmtDateIST(new Date()),
+    ...(pre && { customer_name: pre.name, address: pre.address || "", city: pre.city || "", kw: kwText(pre.kw, true), total: pre.cost ? String(Math.round(pre.cost)) : "" }),
+  });
   const merge = useBrandOptions();
-  const { busy, error, setError, run } = useQuotationDownload();
+  const { busy, error, setError, run } = useQuotationDownload(saved);
   const [pinBusy, setPinBusy] = useState(false);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [dlOpen, setDlOpen] = useState(false);
@@ -198,7 +240,7 @@ function Inner() {
       make_panel: f.make_panel, make_inverter: f.make_inverter, make_structure: f.make_structure,
       make_acdb: f.make_acdb, make_dcdb: f.make_dcdb, make_cable: f.make_cable,
       make_battery: hasBattery ? f.make_battery : "",
-    });
+    }, { state: { f }, customer: { name: f.customer_name, mobile: "", address: f.address || f.city }, kw: kwNum, total: totalNum, quote_no: f.quote_no });
   }
 
   const lbl = "text-[12.5px] font-medium text-text-mid";
@@ -318,24 +360,29 @@ type BijleeFields = {
   rate_per_kw: string; structure_rate_per_kw: string;
 };
 
-function BijleeForm({ serialNext }: { serialNext: number | null }) {
-  const [f, setF] = useState<BijleeFields>({
-    customer_name: "", location: "", kw: "", serial: serialNext ? BIJLEE.serial(serialNext) : "",
+function BijleeForm({ serialNext, saved }: { serialNext: number | null; saved: SavedCustom | null }) {
+  const pre = useQuotePrefill();
+  const [f, setF] = useState<BijleeFields>(() => ({
+    customer_name: pre?.name ?? "", location: pre?.city || pre?.address || "", kw: kwText(pre?.kw), serial: serialNext ? BIJLEE.serial(serialNext) : "",
     project_location: "", client_name: "", msedcl_division: "", contracted_demand: "",
     module_brand: BIJLEE.module, inverter_brand: BIJLEE.inverter, cable_brand: BIJLEE.cable,
     rate_per_kw: "", structure_rate_per_kw: "",
-  });
+    ...(saved?.state.f as Partial<BijleeFields>),
+  }));
   const merge = useBrandOptions();
   const { formRef, onFormKey } = useKeyNav();
-  const { busy, error, setError, run } = useQuotationDownload();
+  const { busy, error, setError, run } = useQuotationDownload(saved);
   const set = (k: keyof BijleeFields, v: string) => setF((p) => ({ ...p, [k]: v }));
 
   async function download() {
     if (!f.customer_name.trim()) { setError("Customer name is required."); return; }
     if (!(Number(f.kw) > 0)) { setError("Enter the system size (kW)."); return; }
     if (!(Number(f.rate_per_kw) > 0)) { setError("Enter the price per kW."); return; }
-    const next = await run({ ...f, kw: Number(f.kw), contracted_demand: f.contracted_demand || f.kw });
-    if (next) set("serial", next);
+    const kw = Number(f.kw);
+    // Bijlee's total: (rate + structure) per kW, plus GST (lib/quotation-bijlee bijleeFigures).
+    const total = kw * ((Number(f.rate_per_kw) || 0) + (Number(f.structure_rate_per_kw) || 0)) * (1 + STANDARD.gst / 100);
+    await run({ ...f, kw, contracted_demand: f.contracted_demand || f.kw },
+      { state: { f }, customer: { name: f.customer_name, mobile: "", address: f.location }, kw, total, quote_no: f.serial });
   }
 
   return (
@@ -413,14 +460,17 @@ function BoqTable({ title, rows, cells, columns, grid, onPick, extra }: {
   );
 }
 
-function SarvatraEnergyForm({ serialNext }: { serialNext: number | null }) {
-  const [f, setF] = useState<SarvatraEnergyFields>({
-    serial: serialNext ? SARVATRA_ENERGY.serial(serialNext) : "", customer_name: "", mobile: "", email: "", application_no: "",
-    discom: "", kw: "", category: SARVATRA_ENERGY.categories[0], dcr: SARVATRA_ENERGY.dcrTypes[0], k_number: "", address: "", total: "",
-  });
-  const [boq, setBoq] = useState<Record<string, string>>({}); // picked cells, `<row>_<column>`
+function SarvatraEnergyForm({ serialNext, saved }: { serialNext: number | null; saved: SavedCustom | null }) {
+  const pre = useQuotePrefill();
+  const [f, setF] = useState<SarvatraEnergyFields>(() => ({
+    serial: serialNext ? SARVATRA_ENERGY.serial(serialNext) : "", customer_name: pre?.name ?? "", mobile: pre?.mobile ?? "", email: "", application_no: "",
+    discom: pre?.discom ?? "", kw: kwText(pre?.kw), category: SARVATRA_ENERGY.categories[0], dcr: SARVATRA_ENERGY.dcrTypes[0],
+    k_number: pre?.k_number ?? "", address: pre?.address || pre?.city || "", total: pre?.cost ? String(Math.round(pre.cost)) : "",
+    ...(saved?.state.f as Partial<SarvatraEnergyFields>),
+  }));
+  const [boq, setBoq] = useState<Record<string, string>>(saved?.state.cells ?? {}); // picked cells, `<row>_<column>`
   const { formRef, onFormKey } = useKeyNav();
-  const { busy, error, setError, run } = useQuotationDownload();
+  const { busy, error, setError, run } = useQuotationDownload(saved);
   const set = (k: keyof SarvatraEnergyFields, v: string) => setF((p) => ({ ...p, [k]: v }));
   const kw = Number(f.kw) || 0;
   const total = Number(f.total) || 0;
@@ -431,8 +481,8 @@ function SarvatraEnergyForm({ serialNext }: { serialNext: number | null }) {
     if (!f.customer_name.trim()) { setError("Customer name is required."); return; }
     if (!(kw > 0)) { setError("Enter the system size (kW)."); return; }
     if (!(total > 0)) { setError("Enter the total project cost."); return; }
-    const next = await run({ ...f, kw, total, boq });
-    if (next) set("serial", next);
+    await run({ ...f, kw, total, boq },
+      { state: { f, cells: boq }, customer: { name: f.customer_name, mobile: f.mobile, address: f.address }, kw, total, quote_no: f.serial });
   }
 
   return (
@@ -484,11 +534,15 @@ function SarvatraEnergyForm({ serialNext }: { serialNext: number | null }) {
 // the price; GST, savings, payback and the chart are worked out.
 type RvsFields = { customer_name: string; mobile: string; address: string; city: string; kw: string; price: string; subsidy: string; dcr: string };
 
-function RvsForm() {
-  const [f, setF] = useState<RvsFields>({ customer_name: "", mobile: "", address: "", city: "", kw: "", price: "", subsidy: "", dcr: RVS.dcrTypes[0] });
-  const [bom, setBom] = useState<Record<string, string>>({}); // picked cells, `<row>_<column>`
+function RvsForm({ saved }: { saved: SavedCustom | null }) {
+  const pre = useQuotePrefill();
+  const [f, setF] = useState<RvsFields>(() => ({
+    customer_name: pre?.name ?? "", mobile: pre?.mobile ?? "", address: pre?.address ?? "", city: pre?.city ?? "", kw: kwText(pre?.kw), price: "", subsidy: "", dcr: RVS.dcrTypes[0],
+    ...(saved?.state.f as Partial<RvsFields>),
+  }));
+  const [bom, setBom] = useState<Record<string, string>>(saved?.state.cells ?? {}); // picked cells, `<row>_<column>`
   const { formRef, onFormKey } = useKeyNav();
-  const { busy, error, setError, run } = useQuotationDownload();
+  const { busy, error, setError, run } = useQuotationDownload(saved);
   const set = (k: keyof RvsFields, v: string) => setF((p) => ({ ...p, [k]: v }));
   const kw = Number(f.kw) || 0;
   const price = Number(f.price) || 0;
@@ -500,7 +554,8 @@ function RvsForm() {
     if (!f.customer_name.trim()) { setError("Customer name is required."); return; }
     if (!(kw > 0)) { setError("Enter the system size (kW)."); return; }
     if (!(price > 0)) { setError("Enter the system price."); return; }
-    await run({ ...f, kw, price, bom });
+    await run({ ...f, kw, price, bom },
+      { state: { f, cells: bom }, customer: { name: f.customer_name, mobile: f.mobile, address: [f.address, f.city].filter(Boolean).join(", ") }, kw, total: fig.total });
   }
 
   return (
@@ -547,13 +602,16 @@ function RvsForm() {
 // worked out. Date automatic, reference no. auto-numbered.
 type PotaliyaFields = { serial: string; customer_name: string; mobile: string; address: string; kw: string; price: string; central_subsidy: string; state_subsidy: string };
 
-function PotaliyaForm({ serialNext }: { serialNext: number | null }) {
-  const [f, setF] = useState<PotaliyaFields>({
-    serial: serialNext ? POTALIYA.serial(serialNext) : "", customer_name: "", mobile: "", address: "", kw: "", price: "", central_subsidy: "", state_subsidy: "",
-  });
-  const [bom, setBom] = useState<Record<string, string>>({}); // picked cells, `<row>_<column>`
+function PotaliyaForm({ serialNext, saved }: { serialNext: number | null; saved: SavedCustom | null }) {
+  const pre = useQuotePrefill();
+  const [f, setF] = useState<PotaliyaFields>(() => ({
+    serial: serialNext ? POTALIYA.serial(serialNext) : "", customer_name: pre?.name ?? "", mobile: pre?.mobile ?? "", address: pre?.address || pre?.city || "",
+    kw: kwText(pre?.kw), price: pre?.cost ? String(Math.round(pre.cost)) : "", central_subsidy: "", state_subsidy: "", // price = the project cost incl. GST
+    ...(saved?.state.f as Partial<PotaliyaFields>),
+  }));
+  const [bom, setBom] = useState<Record<string, string>>(saved?.state.cells ?? {}); // picked cells, `<row>_<column>`
   const { formRef, onFormKey } = useKeyNav();
-  const { busy, error, setError, run } = useQuotationDownload();
+  const { busy, error, setError, run } = useQuotationDownload(saved);
   const set = (k: keyof PotaliyaFields, v: string) => setF((p) => ({ ...p, [k]: v }));
   const kw = Number(f.kw) || 0;
   const price = Number(f.price) || 0;
@@ -564,8 +622,8 @@ function PotaliyaForm({ serialNext }: { serialNext: number | null }) {
     if (!f.customer_name.trim()) { setError("Customer name is required."); return; }
     if (!(kw > 0)) { setError("Enter the system size (kW)."); return; }
     if (!(price > 0)) { setError("Enter the project cost."); return; }
-    const next = await run({ ...f, kw, price, bom });
-    if (next) set("serial", next);
+    await run({ ...f, kw, price, bom },
+      { state: { f, cells: bom }, customer: { name: f.customer_name, mobile: f.mobile, address: f.address }, kw, total: price, quote_no: f.serial });
   }
 
   return (

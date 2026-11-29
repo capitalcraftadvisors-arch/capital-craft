@@ -15,7 +15,7 @@ export const RMS: { name: string; phone: string }[] = [
 export type AppRow = {
   id: string;
   borrower_name: string | null; aadhaar_name: string | null; loan_display_id: string | null;
-  loan_amount: number | null; loan_amount_required: number | null;
+  loan_amount: number | null; loan_amount_required: number | null; total_project_cost: number | null;
   project_size: number | null; project_size_unit: string | null;
   sanctioned_amount: number | null;
   first_disbursement_amount: number | null; first_disbursement_date: string | null;

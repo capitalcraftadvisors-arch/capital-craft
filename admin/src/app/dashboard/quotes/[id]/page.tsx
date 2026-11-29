@@ -17,21 +17,25 @@ import DateField from "@/components/ui/DateField";
 import { PairRows, PaymentRows, RemoveBtn, paymentTotal } from "@/components/partner/RowEditors";
 import { fetchKyc, fetchOrgSettings } from "@/lib/org-settings";
 import { resolveQuoteDefaults, type OrgProfile } from "@/lib/org-profile";
-import { addDays, GST_RATES, newQuoteDoc, quoteTotals, standardItems, withAutoItems, withBatteryRow, type QuoteDoc, type QuoteItem } from "@/lib/quote-calc";
+import { GST_RATES, newQuoteDoc, quoteTotals, standardItems, withAutoItems, withBatteryRow, type QuoteDoc, type QuoteItem } from "@/lib/quote-calc";
 import { deleteQuote, downloadQuotePdf, fetchQuote, saveQuote, setQuoteStatus, QUOTE_STATUSES, QUOTE_STATUS_LABEL, QUOTE_STATUS_PILL, type QuoteRow, type QuoteStatus } from "@/lib/quotes";
 import { BRAND_FIELDS, DISCOMS, STANDARD, STANDARD_BOM, STANDARD_EXTRAS, boqField, type Segment } from "@/lib/quotation-brands";
 import { centralSubsidyFor } from "@/lib/emi";
 import { INDIA_STATES, stateOfGstin } from "@/lib/india-states";
 import { amountInput, fmtRupees } from "@/lib/money";
-import { todayIST } from "@/lib/dates";
+import { addDays, todayIST } from "@/lib/dates";
 import { rupeesInWords } from "@/lib/numberToWords";
 import { getBusiness } from "@/lib/auth";
 import { canWork, portalV2 } from "@/lib/epc-roles";
-import { fetchWhatsAppOn } from "@/lib/subscription";
+import { fetchSubscription, fetchWhatsAppOn, hasFeature, SUBSCRIPTION_MSG } from "@/lib/subscription";
+import { useQuotePrefill, withPrefill } from "@/lib/quote-prefill";
+import { invoiceStartOfQuote } from "@/lib/invoices";
+import { InvoiceModal } from "@/components/partner/ProjectInvoices";
 import { createProposal, whatsAppProposal } from "@/lib/proposals";
 import WhatsAppButton from "@/components/partner/WhatsAppButton";
 import { useCloseOnOutsideClick } from "@/lib/use-close-on-outside-click";
 import { askConfirm } from "@/lib/confirm";
+import { notify } from "@/lib/notify";
 
 export default function QuoteEditor({ params }: { params: { id: string } }) {
   const router = useRouter();
@@ -55,6 +59,11 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
   const [copied, setCopied] = useState(false);
   const [shownLink, setShownLink] = useState<string | null>(null); // when the browser wouldn't copy it
   useEffect(() => { if (v2) fetchWhatsAppOn().then(setWa, () => {}); }, [v2]);
+  // An approved quotation's invoice (Invoices, paid).
+  const [invOn, setInvOn] = useState(false);
+  const [invoicing, setInvoicing] = useState<QuoteRow | null>(null);
+  useEffect(() => { if (v2) fetchSubscription().then((s) => setInvOn(hasFeature(s, "invoices")), () => {}); }, [v2]);
+  const pre = useQuotePrefill(); // a new quotation made from a lead or a bill
   // Undo: earlier versions of the quotation (a burst of typing = one step; a
   // removed or added row always its own). Ctrl+Z outside a text box too.
   const [past, setPast] = useState<QuoteDoc[]>([]);
@@ -83,6 +92,7 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
       const id = params.id !== "new" ? params.id : (window.location.pathname.split("/").pop() || "new");
       if (id !== "new") {
         const got = await fetchQuote(id);
+        if (got.row.kind === "custom") { router.replace(`/dashboard/quotation?id=${id}`); return; }
         setRow(got.row);
         d = got.doc;
       } else if (sp.get("from")) {
@@ -92,6 +102,7 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
         setDirty(true);
       } else {
         d = newQuoteDoc(sp.get("segment") === "commercial" ? "commercial" : "residential", org);
+        if (pre) d = withPrefill(d, pre);
         setDirty(true);
       }
       setDoc(d);
@@ -100,7 +111,7 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
       setSubsidy(d.subsidy == null ? "" : String(d.subsidy));
       setStateSub(d.state_subsidy ? String(d.state_subsidy) : "");
     })().catch((e) => setFailed((e as Error)?.message || "Couldn't open this quotation."));
-  }, [params.id]);
+  }, [params.id, pre, router]);
 
   const totals = useMemo(() => (doc ? quoteTotals(doc, epcState) : null), [doc, epcState]);
   if (failed) return <p className="text-[13px] text-red-600">{failed}</p>;
@@ -221,6 +232,12 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
     } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
   }
 
+  // The invoice is made from the saved quotation (saving first when there are changes).
+  async function toInvoice() {
+    const saved = dirty || !row ? await save() : row;
+    if (saved) setInvoicing(saved);
+  }
+
   async function shareWa() {
     try { await whatsAppProposal(savedFor("wa")); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
   }
@@ -238,7 +255,7 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
   ];
 
   return (
-    <div className="max-w-[1250px]">
+    <div>
       {/* Action bar */}
       <div className="sticky top-0 z-30 -mx-5 sm:-mx-8 px-5 sm:px-8 py-3 mb-4 bg-bg-soft/95 backdrop-blur border-b border-line flex items-center gap-3 flex-wrap">
         <button type="button" onClick={() => router.push(listHref)} className="text-[13px] text-text-muted hover:text-text">← Quotations</button>
@@ -269,6 +286,9 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
               <WhatsAppButton on={wa} busy={busy === "wa"} onClick={() => void shareWa()} className="px-2" />
             </>
           )}
+          {row && v2 && row.status === "accepted" && (
+            <button type="button" onClick={() => void toInvoice()} disabled={!invOn || busy !== null} title={invOn ? undefined : SUBSCRIPTION_MSG} className={ghost}>Invoice</button>
+          )}
           {/* A viewer downloads the saved quotation as it is. */}
           <button type="button" onClick={() => void (work ? pdf() : row && downloadQuotePdf(row.id).catch((e) => setError((e as Error).message)))} disabled={busy !== null} className={ghost}>{busy === "pdf" ? "Preparing…" : "Download PDF"}</button>
           {work && (
@@ -279,6 +299,11 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
           )}
         </div>
       </div>
+
+      {invoicing && (
+        <InvoiceModal projectId={null} quoteId={invoicing.id} kw={invoicing.kw} start={invoiceStartOfQuote(doc, invoicing.total)}
+          onIssued={(r) => { setInvoicing(null); notify.success(`Invoice ${r.invoice_no} issued.`); }} onClose={() => setInvoicing(null)} />
+      )}
 
       <div className="grid gap-5 xl:grid-cols-[1fr_340px] items-start">
         <div className="min-w-0">

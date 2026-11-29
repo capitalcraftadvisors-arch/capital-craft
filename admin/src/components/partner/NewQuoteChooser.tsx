@@ -5,6 +5,7 @@
 //   Custom  — the EPC's own company format, made by CC from a sample the EPC
 //             uploads (0122): free for 3 months once ready, then locked until CC
 //             switches it on (lib/custom-template).
+// prefill (from a lead): the customer and size the picked template opens with.
 
 import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -17,10 +18,12 @@ import { customState, CUSTOM_LOCKED_MSG } from "@/lib/custom-template";
 import { markCustomTemplateSeen } from "@/components/partner/CustomTemplateBanner";
 import { SARVATRA } from "@/lib/quotation-brands";
 import type { QuoteTemplate } from "@/lib/quotation-template";
+import { handQuotePrefill, type QuotePrefill } from "@/lib/quote-prefill";
 
-export default function NewQuoteChooser({ segment, tpl, onClose }: {
+export default function NewQuoteChooser({ segment, tpl, prefill = null, onClose }: {
   segment: "residential" | "commercial";
   tpl: QuoteTemplate | null;
+  prefill?: QuotePrefill | null;
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -30,6 +33,7 @@ export default function NewQuoteChooser({ segment, tpl, onClose }: {
   const state = tpl ? (customers ? "ready" : customState(tpl)) : null;
   const [samples, setSamples] = useState(0); // the sample quotations uploaded (no template yet)
   const titleId = useId();
+  const go = (href: string) => { if (prefill) handQuotePrefill(prefill); router.push(href); };
 
   const tile = "flex-1 min-w-[240px] rounded-2xl border border-line bg-white p-5 flex flex-col gap-3";
   const primary = "self-start px-4 py-2.5 rounded-xl text-white text-[13.5px] font-semibold";
@@ -48,7 +52,7 @@ export default function NewQuoteChooser({ segment, tpl, onClose }: {
             <div className="text-[16px] font-bold text-cc-ink">Simple template</div>
             <div className="text-[13px] text-text-muted mt-0.5">Capital Craft standard quotation</div>
           </div>
-          <button type="button" onClick={() => router.push(`/dashboard/quotes/new?segment=${segment}`)}
+          <button type="button" onClick={() => go(`/dashboard/quotes/new?segment=${segment}`)}
             className={primary + " mt-auto"} style={{ background: NAVY }}>
             Make quotation
           </button>
@@ -62,7 +66,7 @@ export default function NewQuoteChooser({ segment, tpl, onClose }: {
 
           {state === "ready" && tpl ? (
             <>
-              <button type="button" onClick={() => { if (customers) { router.push("/dashboard?s=customers"); return; } markCustomTemplateSeen(tpl); router.push("/dashboard/quotation"); }}
+              <button type="button" onClick={() => { if (customers) { router.push("/dashboard?s=customers"); return; } markCustomTemplateSeen(tpl); go(`/dashboard/quotation?segment=${segment}`); }}
                 className={primary + " mt-auto"} style={{ background: NAVY }}>
                 Make quotation
               </button>

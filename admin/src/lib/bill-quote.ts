@@ -12,7 +12,8 @@
 
 import { authHeaders } from "./auth";
 import { computeEmi, DEFAULT_INDICATIVE_ROI, TENURES } from "./emi";
-import { newQuoteDoc, quoteTotals, withAutoItems, type QuoteDoc } from "./quote-calc";
+import { newQuoteDoc, quoteTotals, type QuoteDoc } from "./quote-calc";
+import { withPrefill } from "./quote-prefill";
 import { STANDARD, type Segment } from "./quotation-brands";
 import type { OrgProfile } from "./org-profile";
 import type { QuoteRow } from "./quotes";
@@ -67,18 +68,14 @@ export type BillDraft = {
 
 /** The draft quotation: the EPC's preferences (newQuoteDoc), the bill's customer, the size and a lump-sum price. */
 export function billQuoteDoc(org: OrgProfile | null, b: BillDraft): QuoteDoc {
-  const base = newQuoteDoc(b.domestic ? "residential" : "commercial", org);
-  return withAutoItems({
-    ...base,
-    customer: {
-      ...base.customer,
-      name: b.name.trim(), mobile: b.mobile, billing: b.address.trim(), discom: b.discom.trim(),
-      state: b.state || base.customer.state, k_number: b.k_number.trim(),
-      sanctioned_load: b.sanctioned_kw ? String(b.sanctioned_kw) : "",
-    },
-    kw: b.kw, gst_mode: "blended",
+  const doc = withPrefill(newQuoteDoc(b.domestic ? "residential" : "commercial", org),
+    { name: b.name, mobile: b.mobile, address: b.address, discom: b.discom, state: b.state, k_number: b.k_number, kw: b.kw });
+  return {
+    ...doc,
+    customer: { ...doc.customer, sanctioned_load: b.sanctioned_kw ? String(b.sanctioned_kw) : "" },
+    gst_mode: "blended",
     price: Math.round(b.kw * b.price_per_kw * 100) / 100,
-  });
+  };
 }
 
 /** Total, central subsidy (lib/emi centralSubsidyFor, through quoteTotals — domestic only) and, for each

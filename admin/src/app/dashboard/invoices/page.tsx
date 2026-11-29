@@ -9,19 +9,18 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
+import { InvoiceModal, CancelInvoice, PaidButton } from "@/components/partner/ProjectInvoices";
 import { NAVY } from "@/components/partner/PartnerShell";
-import { input } from "@/components/quotation/form-kit";
-import { InvoiceForm, CancelInvoice, PaidButton } from "@/components/partner/ProjectInvoices";
-import Modal, { OVERLAY } from "@/components/ui/Modal";
 import { getBusiness } from "@/lib/auth";
 import { canManageOrg, canWork, isSiteStaff, portalV2 } from "@/lib/epc-roles";
-import { fetchSubscription, hasFeature } from "@/lib/subscription";
+import { fetchSubscription, hasFeature, SUBSCRIPTION_MSG } from "@/lib/subscription";
 import { fmtDate } from "@/lib/dates";
 import { fmtRupees } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import {
-  fetchInvoices, fetchBillTo, canReissue, downloadInvoicePdf,
-  INVOICE_STATUSES, INVOICE_STATUS_LABEL, INVOICE_STATUS_PILL, type BillTo, type InvoiceRow, type InvoiceStatus,
+  fetchInvoices, fetchInvoiceStart, canReissue, downloadInvoicePdf,
+  INVOICE_STATUSES, INVOICE_STATUS_LABEL, INVOICE_STATUS_PILL, type InvoiceStart, type InvoiceRow, type InvoiceStatus,
 } from "@/lib/invoices";
 
 type Filter = "all" | InvoiceStatus;
@@ -35,11 +34,11 @@ export default function InvoicesPage() {
   const [failed, setFailed] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
-  const [on, setOn] = useState(false); // the Invoices subscription (re-issue)
+  const [on, setOn] = useState(false); // the Invoices subscription (new invoice, re-issue)
   const [busy, setBusy] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<InvoiceRow | null>(null);
-  const [reissuing, setReissuing] = useState<{ invoice: InvoiceRow; start: BillTo } | null>(null);
-  const [issuing, setIssuing] = useState(false); // the re-issue pop-up stays open while it issues
+  // The invoice pop-up: invoice = the cancelled one being re-issued, null = a new one with no project.
+  const [form, setForm] = useState<{ invoice: InvoiceRow | null; start: Partial<InvoiceStart> } | null>(null);
 
   useEffect(() => { if (!allowed) router.replace("/dashboard"); }, [allowed, router]);
   useEffect(() => {
@@ -54,6 +53,8 @@ export default function InvoicesPage() {
     return (rows ?? []).filter((r) => (filter === "all" || r.status === filter)
       && (!s || [r.invoice_no, r.customer_name].some((v) => String(v ?? "").toLowerCase().includes(s))));
   }, [rows, filter, q]);
+  // A row opens its project, else its quotation; one made on its own has nowhere to open.
+  const hrefOf = (r: InvoiceRow) => (r.project_id ? `/dashboard/projects?open=${r.project_id}` : r.quote_id ? `/dashboard/quotes/${r.quote_id}` : null);
   const put = (r: InvoiceRow) => setRows((all) => (all?.some((x) => x.id === r.id) ? all.map((x) => (x.id === r.id ? r : x)) : [r, ...(all ?? [])]));
 
   async function act(key: string, fn: () => Promise<void>) {
@@ -63,29 +64,27 @@ export default function InvoicesPage() {
 
   if (!allowed) return null;
   return (
-    <div className="max-w-[1150px]">
-      <div className="flex items-center gap-3 flex-wrap mb-4">
-        <div className="flex gap-1.5 flex-wrap">
-          {(["all", ...INVOICE_STATUSES] as Filter[]).map((k) => (
-            <button key={k} type="button" onClick={() => setFilter(k)}
-              className={["px-3.5 py-1.5 rounded-full text-[13px] font-semibold border", filter === k ? "text-white border-transparent" : "bg-white border-line text-text-mid"].join(" ")}
-              style={filter === k ? { background: NAVY } : undefined}>
-              {k === "all" ? "All" : INVOICE_STATUS_LABEL[k]} <span className="opacity-70">{count(k)}</span>
-            </button>
-          ))}
-        </div>
-        <input className={input + " max-w-[260px] ml-auto"} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search number, customer" aria-label="Search number, customer" />
-      </div>
+    <div>
+      <ListToolbar>
+        <SearchBox q={q} onQ={setQ} placeholder="Search number, customer" />
+        {work && (
+          <button type="button" onClick={() => setForm({ invoice: null, start: {} })} disabled={!on} title={on ? undefined : SUBSCRIPTION_MSG}
+            className={LIST_BTN} style={{ background: NAVY }}>
+            + New invoice
+          </button>
+        )}
+      </ListToolbar>
 
       {failed ? (
         <p className="text-[13px] text-red-600">Couldn&apos;t load your invoices. Please refresh.</p>
       ) : !rows ? (
         <p className="text-[13px] text-text-muted">Loading…</p>
       ) : (
-        <div className="bg-white rounded-2xl border border-line overflow-x-auto">
-          <table className="w-full text-[13.5px] min-w-[760px]">
-            <thead>
-              <tr className="text-left text-[12px] uppercase tracking-wide text-text-muted border-b border-line">
+        <ListCard tabs={<FilterTabs label="Status" active={filter} onPick={setFilter}
+          tabs={(["all", ...INVOICE_STATUSES] as Filter[]).map((k) => ({ key: k, label: k === "all" ? "All" : INVOICE_STATUS_LABEL[k], count: count(k) }))} />}>
+          <table className="w-full text-[13.5px] min-w-[860px]">
+            <thead className={LIST_THEAD}>
+              <tr className={LIST_HEAD_ROW}>
                 <th className="px-4 py-3 font-semibold">Invoice</th>
                 <th className="px-4 py-3 font-semibold">Date</th>
                 <th className="px-4 py-3 font-semibold">Customer</th>
@@ -97,7 +96,7 @@ export default function InvoicesPage() {
             </thead>
             <tbody>
               {shown.map((r) => (
-                <tr key={r.id} onClick={() => router.push(`/dashboard/projects?open=${r.project_id}`)} className="border-b border-line last:border-0 hover:bg-bg-soft cursor-pointer">
+                <tr key={r.id} onClick={() => { const h = hrefOf(r); if (h) router.push(h); }} className={hrefOf(r) ? LIST_ROW : "border-t border-line"}>
                   <td className="px-4 py-3 font-semibold text-navy whitespace-nowrap">{r.invoice_no}</td>
                   <td className="px-4 py-3 whitespace-nowrap">{fmtDate(r.invoice_date)}</td>
                   <td className="px-4 py-3 font-medium text-text">{r.customer_name}</td>
@@ -113,7 +112,7 @@ export default function InvoicesPage() {
                       )}
                       {work && canReissue(r, rows) && (
                         <PaidButton on={on} busy={busy === `re:${r.id}`} label="Re-issue"
-                          onClick={() => void act(`re:${r.id}`, async () => setReissuing({ invoice: r, start: await fetchBillTo(r.id) }))} />
+                          onClick={() => void act(`re:${r.id}`, async () => setForm({ invoice: r, start: await fetchInvoiceStart(r.id) }))} />
                       )}
                       <button type="button" onClick={(e) => { e.stopPropagation(); void act(`pdf:${r.id}`, () => downloadInvoicePdf(r.id)); }} disabled={busy === `pdf:${r.id}`}
                         className="text-[13px] font-semibold text-navy hover:underline disabled:opacity-60">
@@ -128,15 +127,13 @@ export default function InvoicesPage() {
               )}
             </tbody>
           </table>
-        </div>
+        </ListCard>
       )}
 
       {cancelling && <CancelInvoice invoice={cancelling} onDone={(r) => { put(r); setCancelling(null); }} onClose={() => setCancelling(null)} />}
-      {reissuing && (
-        <Modal onClose={() => setReissuing(null)} busy={issuing} closeOnBackdrop="mousedown" overlayClassName={OVERLAY.soft} className="bg-white rounded-2xl shadow-xl w-full max-w-[680px] max-h-[92vh] overflow-y-auto" aria-label={`Re-issue ${reissuing.invoice.invoice_no}`}>
-          <InvoiceForm className="p-6" projectId={reissuing.invoice.project_id} kw={reissuing.invoice.kw} start={reissuing.start} replaces={reissuing.invoice}
-            onBusy={setIssuing} onIssued={(r) => { put(r); setIssuing(false); setReissuing(null); }} onClose={() => setReissuing(null)} />
-        </Modal>
+      {form && (
+        <InvoiceModal projectId={form.invoice?.project_id ?? null} quoteId={form.invoice?.quote_id ?? null} kw={form.invoice?.kw ?? null}
+          start={form.start} replaces={form.invoice} onIssued={(r) => { put(r); setForm(null); }} onClose={() => setForm(null)} />
       )}
     </div>
   );

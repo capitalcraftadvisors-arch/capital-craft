@@ -5,8 +5,10 @@
 // bill is read (lib/bill-quote readBill) → review the customer, units, bill, the
 // suggested size and the price per kW, with the total, the central subsidy and
 // the EMI against the current bill → "Create quotation" saves a draft
-// (lib/quotes saveQuote) and opens it in the editor. Shown on Quotations to a
-// login that may work (canWork) on the demo EPC (portalV2).
+// (lib/quotes saveQuote) and opens it in the editor — or, for an EPC with its own
+// custom template ready, "Custom template" opens that with the bill's customer and
+// size filled in (lib/quote-prefill). Shown on Quotations to a login that may work
+// (canWork) on the demo EPC (portalV2).
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -20,6 +22,10 @@ import { fmtRupees } from "@/lib/money";
 import { MOBILE_RE } from "@/lib/validators";
 import { billFigures, billQuoteDoc, defaultPricePerKw, readBill, suggestKw, unitsPerKwMonth, type BillQuoteFields } from "@/lib/bill-quote";
 import type { OrgProfile } from "@/lib/org-profile";
+import type { QuoteTemplate } from "@/lib/quotation-template";
+import { customState } from "@/lib/custom-template";
+import { SARVATRA } from "@/lib/quotation-brands";
+import { handQuotePrefill } from "@/lib/quote-prefill";
 
 type Draft = {
   name: string; mobile: string; address: string; discom: string;
@@ -37,8 +43,10 @@ const draftOf = (b: BillQuoteFields | null, mobile = ""): Draft => ({
   state: b?.state ?? "", k_number: b?.k_number ?? "", sanctioned_kw: b?.sanctioned_kw ?? null,
 });
 
-export default function BillToQuote({ quotes, onClose }: { quotes: QuoteRow[]; onClose: () => void }) {
+export default function BillToQuote({ quotes, tpl, onClose }: { quotes: QuoteRow[]; tpl: QuoteTemplate | null; onClose: () => void }) {
   const router = useRouter();
+  // The EPC's own template, ready to use (gozerobils' builder is its Customer applications — not here).
+  const custom = !!tpl && tpl.storage_path !== SARVATRA.key && customState(tpl) === "ready";
   const [step, setStep] = useState<"pick" | "reading" | "review">("pick");
   const [preview, setPreview] = useState<string | null>(null);
   const [d, setD] = useState<Draft>(() => draftOf(null));
@@ -81,11 +89,24 @@ export default function BillToQuote({ quotes, onClose }: { quotes: QuoteRow[]; o
   }), [org, d, kwText, priceText]);
   const fig = useMemo(() => billFigures(doc, Number(d.bill) || 0), [doc, d.bill]);
 
+  function problem(): string | null {
+    if (!d.name.trim()) return "Enter the customer's name.";
+    if (d.mobile && !MOBILE_RE.test(d.mobile)) return "Enter a valid 10-digit mobile.";
+    if (!(doc.kw > 0)) return "Enter the system size (kW).";
+    return null;
+  }
+
+  // The custom template opens with the bill's customer and size (its own form asks the rest).
+  function toCustom() {
+    const p = problem();
+    if (p) { setError(p); return; }
+    handQuotePrefill({ name: d.name, mobile: d.mobile, address: d.address, kw: doc.kw, discom: d.discom, state: d.state, k_number: d.k_number, cost: fig.total || null });
+    router.push(`/dashboard/quotation?segment=${d.domestic ? "residential" : "commercial"}`);
+  }
+
   async function create() {
-    if (!d.name.trim()) { setError("Enter the customer's name."); return; }
-    if (d.mobile && !MOBILE_RE.test(d.mobile)) { setError("Enter a valid 10-digit mobile."); return; }
-    if (!(doc.kw > 0)) { setError("Enter the system size (kW)."); return; }
-    if (!(doc.price > 0)) { setError("Enter the price per kW."); return; }
+    const p = problem() ?? (doc.price > 0 ? null : "Enter the price per kW.");
+    if (p) { setError(p); return; }
     setBusy(true); setError(null);
     try {
       const saved = await saveQuote(null, doc, "draft", epcState);
@@ -197,9 +218,15 @@ export default function BillToQuote({ quotes, onClose }: { quotes: QuoteRow[]; o
           <button type="button" onClick={() => { setError(null); setStep("pick"); }} disabled={busy}
             className="px-3 py-2 rounded-xl text-[13.5px] font-semibold text-navy hover:bg-bg-soft disabled:opacity-60">Retake</button>
           <button type="button" onClick={onClose} disabled={busy} className="ml-auto px-4 py-2.5 rounded-xl text-[13.5px] font-semibold text-text-mid hover:bg-bg-soft">Cancel</button>
+          {custom && (
+            <button type="button" onClick={toCustom} disabled={busy}
+              className="px-4 py-2.5 rounded-xl border border-line bg-white text-[13.5px] font-semibold text-cc-ink hover:bg-bg-soft disabled:opacity-60">
+              Custom template
+            </button>
+          )}
           <button type="button" onClick={() => void create()} disabled={busy || !org}
             className="px-5 py-2.5 rounded-xl text-white text-[13.5px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
-            {busy ? "Creating…" : "Create quotation"}
+            {busy ? "Creating…" : custom ? "Simple template" : "Create quotation"}
           </button>
         </div>
       )}

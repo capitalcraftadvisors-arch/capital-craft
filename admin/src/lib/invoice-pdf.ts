@@ -1,7 +1,8 @@
 // Server-only. A GST tax invoice (epc_invoices, 0129) as an A4 PDF, in the look
 // of the standard quotation (lib/quotation-standard): the EPC's letterhead (logo,
-// name, address, GSTIN), "TAX INVOICE" with the number and date, the customer and
-// the place of supply, the lines (HSN / SAC, taxable value, rate, CGST + SGST or
+// name, address, GSTIN), "TAX INVOICE" with the number and date, a strip of the
+// invoice's details (terms, due date, place of supply), Bill to beside Ship to (the
+// delivery address; invoices before 0145 have none and keep Bill to alone), the lines (HSN / SAC, taxable value, rate, CGST + SGST or
 // IGST), the totals and the amount in words, bank details + UPI ID beside the
 // signature and stamp. A cancelled invoice carries a big CANCELLED mark and its
 // reason. Printed from the saved row, so the paper always matches the record.
@@ -20,17 +21,18 @@ import { GST_STATE_CODES } from "./india-states";
 import { rupeesInWords } from "./numberToWords";
 import { inrPlain } from "./money";
 import { fmtDateIST } from "./dates";
-import type { InvoiceLine } from "./invoice-calc";
+import { termsLabel, type InvoiceLine } from "./invoice-calc";
 
 const INV_COLS = "business_id, invoice_no, fy, invoice_date, customer_name, customer_address, customer_gstin, customer_state, " +
-  "place_of_supply, lines, taxable, cgst, sgst, igst, total, status, cancelled_at, cancel_reason, replaces_id";
+  "place_of_supply, ship_address, terms_days, due_date, lines, taxable, cgst, sgst, igst, total, status, cancelled_at, cancel_reason, replaces_id";
 const ORG_SELECT = "trade_name, legal_name, gstin_number, gst_address, contact_name, contact_mobile, contact_email, " +
   `bank_name, bank_account_holder, bank_account_number, bank_ifsc, bank_branch, epc_org_profile(${ORG_COLS}, ${ORG_V2_COLS})`;
 
 type Invoice = {
   business_id: string; invoice_no: string; fy: string; invoice_date: string;
   customer_name: string; customer_address: string | null; customer_gstin: string | null; customer_state: string | null;
-  place_of_supply: string | null; lines: InvoiceLine[];
+  place_of_supply: string | null; ship_address: string | null; terms_days: number | null; due_date: string | null;
+  lines: InvoiceLine[];
   taxable: number; cgst: number; sgst: number; igst: number; total: number;
   status: "issued" | "cancelled"; cancelled_at: string | null; cancel_reason: string | null; replaces_id: string | null;
 };
@@ -128,20 +130,22 @@ async function drawInvoice(v: Invoice, replaced: string, org: Org, ccMark: Buffe
     y += h + 14;
   }
 
-  // ── Bill to · Invoice details ──────────────────────────────────────────────
-  const colW = (CW - 14) / 2;
-  const billTo: [string, string][] = [
-    ["Name", v.customer_name], ["Address", v.customer_address || ""], ["GSTIN", v.customer_gstin || "Unregistered"],
-    ["State", withCode(v.customer_state)],
-  ];
+  // ── Invoice details · Bill to | Ship to ───────────────────────────────────
   const details: [string, string][] = [
-    ["Invoice no.", v.invoice_no], ["Invoice date", fmtDateIST(v.invoice_date)], ["Financial year", v.fy],
-    ["Place of supply", withCode(v.place_of_supply || v.customer_state)], ["Reverse charge", "No"],
+    ["Invoice no.", v.invoice_no], ["Invoice date", fmtDateIST(v.invoice_date)],
+    ...(v.terms_days != null ? [["Terms", termsLabel(v.terms_days)], ["Due date", fmtDateIST(v.due_date)]] as [string, string][] : []),
+    ["Place of supply", withCode(v.place_of_supply || v.customer_state)], ["Financial year", v.fy], ["Reverse charge", "No"],
     ...(replaced ? [["Replaces", replaced] as [string, string]] : []),
   ];
-  const hA = infoBox(s, M, y, colW, "Bill to", billTo.filter(([, t]) => t));
-  const hB = infoBox(s, M + colW + 14, y, colW, "Invoice details", details.filter(([, t]) => t));
-  y += Math.max(hA, hB) + 18;
+  y += detailStrip(s, y, details.filter(([, t]) => t)) + 14;
+  const colW = (CW - 14) / 2;
+  const billRows: [string, string][] = [["Name", v.customer_name], ["Address", v.customer_address || ""], ["GSTIN", v.customer_gstin || "Unregistered"]];
+  const billTo = infoBox(s, v.ship_address ? colW : CW, "Bill to", billRows.filter(([, t]) => t));
+  const shipTo = v.ship_address ? infoBox(s, colW, "Ship to", [["Name", v.customer_name], ["Delivery address", v.ship_address]]) : null;
+  const boxH = Math.max(billTo.h, shipTo?.h ?? 0);
+  billTo.draw(M, y, boxH);
+  shipTo?.draw(M + colW + 14, y, boxH);
+  y += boxH + 18;
 
   // ── Lines ──────────────────────────────────────────────────────────────────
   const cols: Col[] = intra
@@ -193,22 +197,40 @@ async function drawInvoice(v: Invoice, replaced: string, org: Org, ccMark: Buffe
   return pdf.save();
 }
 
-// A titled box of label / value rows; returns its height.
-function infoBox(s: Pen, x: number, y: number, w: number, title: string, rows: [string, string][]) {
+// The invoice's own details: label-over-value cells, four to a row, in one soft box; returns its height.
+function detailStrip(s: Pen, y: number, cells: [string, string][]) {
+  const per = 4, cw = (CW - 24) / per, rowH = 30;
+  const h = 14 + Math.ceil(cells.length / per) * rowH;
+  s.round(M, y, CW, h, 8, s.c.soft);
+  cells.forEach(([l, t], i) => {
+    const x = M + 12 + (i % per) * cw, top = y + 18 + Math.floor(i / per) * rowH;
+    s.text(l, x, top, { size: 7.8, color: s.c.muted });
+    s.text(t, x, top + 12.5, { size: 9, bold: true, max: cw - 10 });
+  });
+  return h;
+}
+
+// A titled box of label / value rows: its height, and draw() — at least that
+// tall, so boxes side by side end level.
+function infoBox(s: Pen, w: number, title: string, rows: [string, string][]) {
   const size = 8.8, lead = 12.2;
   const lw = Math.min(w * 0.42, Math.max(...rows.map(([l]) => textWidth(s.f.reg, printable(s.f.reg, l), 8.2))) + 12);
   const vw = w - lw - 24;
   const wrapped = rows.map(([, t]) => s.lines(t, size, vw, true).slice(0, 4));
   const h = 30 + wrapped.reduce((a, l) => a + l.length * lead + 3, 0) + 6;
-  s.round(x, y, w, h, 8, s.c.soft);
-  s.caption(title.toUpperCase(), x + 12, y + 18);
-  let yy = y + 32;
-  rows.forEach(([l], n) => {
-    s.text(l, x + 12, yy + size, { size: 8.2, color: s.c.muted });
-    wrapped[n].forEach((t, k) => s.text(t, x + 12 + lw, yy + size + k * lead, { size, bold: true, max: vw }));
-    yy += wrapped[n].length * lead + 3;
-  });
-  return h;
+  return {
+    h,
+    draw(x: number, y: number, height = h) {
+      s.round(x, y, w, height, 8, s.c.soft);
+      s.caption(title.toUpperCase(), x + 12, y + 18);
+      let yy = y + 32;
+      rows.forEach(([l], n) => {
+        s.text(l, x + 12, yy + size, { size: 8.2, color: s.c.muted });
+        wrapped[n].forEach((t, k) => s.text(t, x + 12 + lw, yy + size + k * lead, { size, bold: true, max: vw }));
+        yy += wrapped[n].length * lead + 3;
+      });
+    },
+  };
 }
 
 // A table: a header row in the accent colour, then rows with wrapped cells; `strong` rows bold on the warm shade. Returns the y below it.

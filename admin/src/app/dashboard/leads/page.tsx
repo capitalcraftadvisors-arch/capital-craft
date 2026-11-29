@@ -16,13 +16,15 @@ import { input, decimal, digits, Field } from "@/components/quotation/form-kit";
 import DateField from "@/components/ui/DateField";
 import Modal, { OVERLAY } from "@/components/ui/Modal";
 import WhatsAppButton from "@/components/partner/WhatsAppButton";
+import NewQuoteChooser from "@/components/partner/NewQuoteChooser";
+import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
 import { getBusiness, loanAccess } from "@/lib/auth";
 import { canManageOrg, canWork, epcRole, hasModule, portalV2 } from "@/lib/epc-roles";
 import { fetchEpcName } from "@/lib/epc-name";
 import { fetchWhatsAppOn } from "@/lib/subscription";
 import { whatsAppLead } from "@/lib/wa-share";
 import { fetchProjects, projectFromLead } from "@/lib/projects";
-import { fetchQuoteTemplate } from "@/lib/quotation-template";
+import { fetchQuoteTemplate, type QuoteTemplate } from "@/lib/quotation-template";
 import { SARVATRA } from "@/lib/quotation-brands";
 import { fetchMetaLeads, tel, words, OUTCOME_LABEL, type GzbLead, type Outcome } from "@/lib/gozerobils";
 import { LEAD_STATUS_OPTIONS, LEAD_STATUS_PILL as GZB_STATUS_PILL } from "@/lib/lead-status";
@@ -63,9 +65,13 @@ export default function LeadsPage() {
   useEffect(() => { fetchLeads().then(setRows, () => setFailed(true)); }, []);
   // Sustera (the gozerobils company): the Meta / Cold call / Reference tabs — its
   // template is a cached read the portal already makes.
-  const [gzb, setGzb] = useState(false);
+  const [tpl, setTpl] = useState<QuoteTemplate | null>(null);
+  const gzb = tpl?.storage_path === SARVATRA.key;
   const [tab, setTab] = useState<Tab>("meta");
-  useEffect(() => { fetchQuoteTemplate().then((t) => setGzb(t?.storage_path === SARVATRA.key), () => {}); }, []);
+  useEffect(() => { fetchQuoteTemplate().then(setTpl, () => {}); }, []);
+  // "Make quotation" on a lead: the template chooser, the lead's customer and size carried in.
+  const [quoteFor, setQuoteFor] = useState<LeadRow | null>(null);
+  const canQuote = work && hasModule(me, "quotes");
   const [meta, setMeta] = useState<GzbLead[] | null>(null);
   const [metaFailed, setMetaFailed] = useState(false);
   useEffect(() => { if (gzb && tab === "meta" && !meta) fetchMetaLeads().then(setMeta, () => setMetaFailed(true)); }, [gzb, tab, meta]);
@@ -105,9 +111,9 @@ export default function LeadsPage() {
   function apply(next: LeadRow[]) { setRows(next); leadsChanged(next); }
 
   return (
-    <div className="max-w-[1150px]">
-      {gzb && (
-        <div className="inline-flex rounded-xl border border-line bg-white p-1 mb-4">
+    <div>
+      <ListToolbar left={gzb && (
+        <div className="inline-flex rounded-xl border border-line bg-white p-1">
           {(["meta", ...LEAD_SOURCES] as Tab[]).map((t) => {
             const n = tabCount(t);
             return (
@@ -119,31 +125,20 @@ export default function LeadsPage() {
             );
           })}
         </div>
-      )}
-      <div className="flex items-center gap-3 flex-wrap mb-4">
-        {!onMeta && <div className="flex gap-1.5 flex-wrap">
-          {(["all", "due", ...LEAD_STATUSES] as Filter[]).map((k) => (
-            <button key={k} type="button" onClick={() => setFilter(k)}
-              className={["px-3.5 py-1.5 rounded-full text-[13px] font-semibold border", filter === k ? "text-white border-transparent" : "bg-white border-line text-text-mid"].join(" ")}
-              style={filter === k ? { background: NAVY } : undefined}>
-              {k === "all" ? "All" : k === "due" ? "Follow-up due" : LEAD_STATUS_LABEL[k]}{" "}
-              <span className={k === "due" && count(k) > 0 && filter !== k ? "text-red-600" : "opacity-70"}>{count(k)}</span>
-            </button>
-          ))}
-        </div>}
+      )}>
         {!onMeta && owner && (
           <button type="button" onClick={() => setOwner(null)}
-            className="px-3.5 py-1.5 rounded-full text-[13px] font-semibold text-white" style={{ background: NAVY }}>
+            className="px-3.5 py-1.5 rounded-full text-[13px] font-semibold text-white whitespace-nowrap" style={{ background: NAVY }}>
             {owner === "company" ? ownerName : rows?.find((r) => r.owner_member_id === owner)?.owner?.name ?? "—"} ×
           </button>
         )}
-        <input className={input + " max-w-[240px] ml-auto"} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, mobile, city" aria-label="Search name, mobile, city" />
+        <SearchBox q={q} onQ={setQ} placeholder="Search name, mobile, city" />
         {work && (
-          <button type="button" onClick={() => setOpen("new")} className="px-4 py-2.5 rounded-xl text-white text-[13.5px] font-semibold" style={{ background: NAVY }}>
+          <button type="button" onClick={() => setOpen("new")} className={LIST_BTN} style={{ background: NAVY }}>
             + Add lead
           </button>
         )}
-      </div>
+      </ListToolbar>
 
       {onMeta ? (
         <MetaLeads rows={meta} failed={metaFailed} q={q} wa={wa} org={org} today={today} />
@@ -152,10 +147,13 @@ export default function LeadsPage() {
       ) : !rows ? (
         <p className="text-[13px] text-text-muted">Loading…</p>
       ) : (
-        <div className="bg-white rounded-2xl border border-line overflow-x-auto">
-          <table className="w-full text-[13.5px] min-w-[760px]">
-            <thead>
-              <tr className="text-left text-[12px] uppercase tracking-wide text-text-muted border-b border-line">
+        <ListCard tabs={<FilterTabs label="Status" active={filter} onPick={setFilter}
+          tabs={(["all", "due", ...LEAD_STATUSES] as Filter[]).map((k) => ({
+            key: k, label: k === "all" ? "All" : k === "due" ? "Follow-up due" : LEAD_STATUS_LABEL[k], count: count(k), alert: k === "due",
+          }))} />}>
+          <table className="w-full text-[13.5px] min-w-[860px]">
+            <thead className={LIST_THEAD}>
+              <tr className={LIST_HEAD_ROW}>
                 <th className="px-4 py-3 font-semibold">Customer</th>
                 <th className="px-4 py-3 font-semibold">City</th>
                 <th className="px-4 py-3 font-semibold text-right">Size</th>
@@ -171,7 +169,7 @@ export default function LeadsPage() {
                 const tone = !r.follow_up_at || r.status === "won" || r.status === "lost" ? "text-text-mid"
                   : r.follow_up_at < today ? "text-red-600 font-semibold" : r.follow_up_at === today ? "text-amber-700 font-semibold" : "text-text";
                 return (
-                  <tr key={r.id} onClick={() => setOpen(r)} className="border-b border-line last:border-0 hover:bg-bg-soft cursor-pointer">
+                  <tr key={r.id} onClick={() => setOpen(r)} className={LIST_ROW}>
                     <td className="px-4 py-3">
                       <div className="font-medium text-text">{r.name}</div>
                       {r.mobile && <div className="text-[12px] text-text-muted">+91 {r.mobile}</div>}
@@ -191,17 +189,22 @@ export default function LeadsPage() {
               )}
             </tbody>
           </table>
-        </div>
+        </ListCard>
       )}
 
       {open && rows && (
         <LeadEditor lead={open === "new" ? null : open} rows={rows} members={members} ownerName={ownerName}
           source={gzb ? (tab === "meta" ? "cold_call" : tab) : null}
           assign={assign} readOnly={!work} wa={wa} org={org} canLoan={canLoan && work}
+          onQuote={canQuote && open !== "new" ? () => { setQuoteFor(open); setOpen(null); } : null}
           onGo={(href) => router.push(href)}
           onSaved={(r) => { apply(open === "new" ? [r, ...rows] : rows.map((x) => (x.id === r.id ? r : x))); setOpen(null); }}
           onDeleted={(id) => { apply(rows.filter((x) => x.id !== id)); setOpen(null); }}
           onClose={() => setOpen(null)} />
+      )}
+      {quoteFor && (
+        <NewQuoteChooser segment="residential" tpl={tpl} onClose={() => setQuoteFor(null)}
+          prefill={{ name: quoteFor.name, mobile: quoteFor.mobile, city: quoteFor.city, kw: quoteFor.kw, cost: quoteFor.project_cost }} />
       )}
     </div>
   );
@@ -211,9 +214,10 @@ type Draft = { name: string; mobile: string; city: string; kw: string; project_c
   source: LeadSource | null; referred_by: string };
 
 // `source`: Sustera asks where the lead came from (a new one starts on the open tab); null = not asked.
-function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, wa, org, canLoan, onGo, onSaved, onDeleted, onClose }: {
+function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, wa, org, canLoan, onQuote, onGo, onSaved, onDeleted, onClose }: {
   lead: LeadRow | null; rows: LeadRow[]; members: MemberRow[]; ownerName: string; source: LeadSource | null;
   assign: boolean; readOnly: boolean;
+  onQuote: (() => void) | null; // "Make quotation" from this lead
   wa: boolean; org: string; canLoan: boolean; onGo: (href: string) => void;
   onSaved: (r: LeadRow) => void; onDeleted: (id: string) => void; onClose: () => void;
 }) {
@@ -320,6 +324,7 @@ function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, 
       {lead && (
         <div className="flex items-center gap-4 flex-wrap mt-4 pt-4 border-t border-line text-[13px] font-semibold">
           {lead.mobile && <WhatsAppButton on={wa} onClick={() => whatsAppLead(lead.name, lead.mobile, org)} />}
+          {onQuote && <button type="button" onClick={onQuote} disabled={busy} className="text-navy hover:underline disabled:opacity-60">Make quotation</button>}
           {lead.application_id
             ? <button type="button" onClick={() => onGo(`/dashboard/${lead.application_id}`)} className="text-navy hover:underline">Open loan</button>
             : canLoan && <button type="button" onClick={() => onGo(`/dashboard/apply/chat?lead=${lead.id}`)} className="text-navy hover:underline">Apply for loan</button>}
@@ -355,10 +360,10 @@ function MetaLeads({ rows, failed, q, wa, org, today }: {
   if (failed) return <p className="text-[13px] text-red-600">Couldn&apos;t load the Meta leads. Please refresh.</p>;
   if (!rows) return <p className="text-[13px] text-text-muted">Loading…</p>;
   return (
-    <div className="bg-white rounded-2xl border border-line overflow-x-auto">
+    <ListCard>
       <table className="w-full text-[13.5px] min-w-[860px]">
-        <thead>
-          <tr className="text-left text-[12px] uppercase tracking-wide text-text-muted border-b border-line">
+        <thead className={LIST_THEAD}>
+          <tr className={LIST_HEAD_ROW}>
             <th className="px-4 py-3 font-semibold">Customer</th>
             <th className="px-4 py-3 font-semibold">City</th>
             <th className="px-4 py-3 font-semibold">Monthly bill</th>
@@ -371,7 +376,7 @@ function MetaLeads({ rows, failed, q, wa, org, today }: {
         </thead>
         <tbody>
           {shown.map((r) => (
-            <tr key={r.id} className="border-b border-line last:border-0">
+            <tr key={r.id} className="border-t border-line">
               <td className="px-4 py-3">
                 <div className="font-medium text-text">{r.name || "—"}</div>
                 <div className="text-[12px] text-text-muted">+91 {r.mobile}</div>
@@ -400,6 +405,6 @@ function MetaLeads({ rows, failed, q, wa, org, today }: {
           )}
         </tbody>
       </table>
-    </div>
+    </ListCard>
   );
 }

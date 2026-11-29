@@ -19,6 +19,11 @@ export const INVOICE_SPLIT: SplitLine[] = [
 /** The effective rate on the taxable value: 0.7 × 5 % + 0.3 × 18 % = 8.9 %. */
 export const INVOICE_GST = INVOICE_SPLIT.reduce((a, l) => a + l.share * l.rate, 0);
 
+// Payment terms (the user, 29/11): due on receipt, or so many days after the
+// invoice date — the due date (epc_invoices.due_date, 0145).
+export const INVOICE_TERMS = [0, 7, 15, 30];
+export const termsLabel = (days: number) => (days ? `${days} days` : "Due on receipt");
+
 export type InvoiceLine = {
   description: string; hsn: string;
   taxable: number; rate: number;              // rate = GST %

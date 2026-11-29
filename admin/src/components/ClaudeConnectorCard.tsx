@@ -4,6 +4,8 @@
 // one per Capital Craft team login (0143), each reading as that person's login.
 // Create a link (shown ONCE: it carries a secret key), copy it into that
 // person's Claude, and revoke it any time. Links expire after 90 days.
+// "＋ Add person" in the person list adds a team login (AddTeamMemberModal),
+// then sends its password (SetPasswordModal) and picks it for the next link.
 // Read-only: portal data + the website's own code.
 // "Questions asked" (closed until opened, then one read): what the team asked
 // Claude through their links (mcp_calls, 0144), plus the full Excel download.
@@ -16,15 +18,21 @@ import { askConfirm } from "@/lib/confirm";
 import { saveDownload } from "@/lib/storage";
 import { groupCalls, MCP_CALL_COLS, type AskedQuestion, type McpCall } from "@/lib/claude-questions";
 import { I } from "@/components/view/ViewKit";
+import AddTeamMemberModal from "@/components/AddTeamMemberModal";
+import SetPasswordModal from "@/components/SetPasswordModal";
+import type { TeamMember } from "@/lib/stakeholders";
 
 type Link = { id: string; business_id: string; created_at: string; expires_at: string; revoked_at: string | null };
 type Person = { id: string; name: string };
+const ADD = "add"; // the "＋ Add person" option (never a login id)
 
 export default function ClaudeConnectorCard() {
   const meId = getBusiness()?.id ?? "";
   const [links, setLinks] = useState<Link[] | null>(null);
-  const [people, setPeople] = useState<Person[]>([{ id: meId, name: "You" }]);
+  const [team, setTeam] = useState<TeamMember[]>([]);
   const [forId, setForId] = useState(meId);
+  const [adding, setAdding] = useState(false);
+  const [pwFor, setPwFor] = useState<TeamMember | null>(null); // the person just added
   const [newUrl, setNewUrl] = useState<{ url: string; name: string } | null>(null);
   const [askedOpen, setAskedOpen] = useState(false);
   const [asked, setAsked] = useState<AskedQuestion[] | null>(null);
@@ -41,9 +49,9 @@ export default function ClaudeConnectorCard() {
   useEffect(() => {
     void load();
     // team_accounts() (0096) lists the Capital Craft team without the owner.
-    void supabase().rpc("team_accounts").then(({ data }) => setPeople([{ id: meId, name: "You" },
-      ...((data ?? []) as { id: string; contact_name: string | null }[]).map((t) => ({ id: t.id, name: t.contact_name || "—" }))]));
-  }, [meId]);
+    void supabase().rpc("team_accounts").then(({ data }) => setTeam((data ?? []) as TeamMember[]));
+  }, []);
+  const people: Person[] = [{ id: meId, name: "You" }, ...team.map((t) => ({ id: t.id, name: t.contact_name || "—" }))];
   const nameOf = (id: string) => people.find((p) => p.id === id)?.name ?? "—";
 
   async function create() {
@@ -87,6 +95,11 @@ export default function ClaudeConnectorCard() {
     } finally { setDownloading(false); }
   }
 
+  function added(m: TeamMember) {
+    setTeam((t) => [...t, m].sort((a, b) => (a.contact_name ?? "").localeCompare(b.contact_name ?? "")));
+    setForId(m.id); setAdding(false); setPwFor(m);
+  }
+
   async function copy() {
     if (!newUrl) return;
     try { await navigator.clipboard.writeText(newUrl.url); setCopied(true); } catch { setError("Couldn't copy — select the link and copy it."); }
@@ -100,9 +113,10 @@ export default function ClaudeConnectorCard() {
       <div className="px-4 py-3 border-b border-line flex items-center justify-between gap-3">
         <h2 className="text-[15px] font-bold text-text">Claude connector</h2>
         <div className="flex items-center gap-2">
-          <select value={forId} onChange={(e) => setForId(e.target.value)} aria-label="Link for"
+          <select value={forId} onChange={(e) => (e.target.value === ADD ? setAdding(true) : setForId(e.target.value))} aria-label="Link for"
             className="text-[12px] font-semibold border border-line rounded px-2 py-1.5 bg-white text-text outline-none focus:border-cc-green">
             {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            <option value={ADD}>＋ Add person</option>
           </select>
           <button type="button" onClick={() => void create()} disabled={busy}
             className="text-[12px] font-semibold px-3 py-1.5 rounded bg-cc-green text-white hover:bg-cc-green-hover disabled:opacity-60">
@@ -188,6 +202,11 @@ export default function ClaudeConnectorCard() {
           )
         )}
       </div>
+      {adding && <AddTeamMemberModal team={team} onClose={() => setAdding(false)} onAdded={added} />}
+      {pwFor && (
+        <SetPasswordModal open onClose={() => setPwFor(null)}
+          account={{ id: pwFor.id, name: pwFor.contact_name || "Team member", mobile: pwFor.contact_mobile, email: pwFor.contact_email }} />
+      )}
     </section>
   );
 }

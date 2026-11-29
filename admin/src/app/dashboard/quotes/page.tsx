@@ -11,14 +11,17 @@ import { NAVY } from "@/components/partner/PartnerShell";
 import NewQuoteChooser from "@/components/partner/NewQuoteChooser";
 import BillToQuote from "@/components/partner/BillToQuote";
 import CustomTemplateBanner from "@/components/partner/CustomTemplateBanner";
-import { input } from "@/components/quotation/form-kit";
-import { fetchQuotes, downloadQuotePdf, QUOTE_STATUSES, QUOTE_STATUS_LABEL, QUOTE_STATUS_PILL, type QuoteRow, type QuoteStatus } from "@/lib/quotes";
+import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
+import { downloadQuotation } from "@/components/quotation/form-kit";
+import { customOf, fetchQuote, fetchQuotes, downloadQuotePdf, setQuoteStatus, QUOTE_STATUSES, QUOTE_STATUS_LABEL, QUOTE_STATUS_PILL, type QuoteRow, type QuoteStatus } from "@/lib/quotes";
+import { invoiceStartOfQuote, type InvoiceStart } from "@/lib/invoices";
+import { InvoiceModal, PaidButton } from "@/components/partner/ProjectInvoices";
 import { fetchQuoteTemplate, type QuoteTemplate } from "@/lib/quotation-template";
 import { fmtDate } from "@/lib/dates";
 import { fmtRupees } from "@/lib/money";
 import { getBusiness } from "@/lib/auth";
 import { canWork, portalV2 } from "@/lib/epc-roles";
-import { fetchWhatsAppOn } from "@/lib/subscription";
+import { fetchSubscription, fetchWhatsAppOn, hasFeature } from "@/lib/subscription";
 import { whatsAppQuote } from "@/lib/wa-share";
 import { notify } from "@/lib/notify";
 import WhatsAppButton from "@/components/partner/WhatsAppButton";
@@ -49,6 +52,21 @@ export default function QuotesList() {
   const v2 = portalV2(me);
   const [wa, setWa] = useState(false);
   useEffect(() => { if (v2) fetchWhatsAppOn().then(setWa, () => {}); }, [v2]);
+  // Invoices (paid): an approved quotation's invoice, its details filled in from the quotation.
+  const [invOn, setInvOn] = useState(false);
+  const [invoicing, setInvoicing] = useState<{ quote: QuoteRow; start: InvoiceStart } | null>(null);
+  useEffect(() => { if (v2 && work) fetchSubscription().then((s) => setInvOn(hasFeature(s, "invoices")), () => {}); }, [v2, work]);
+  async function invoice(r: QuoteRow) {
+    setBusy(`inv:${r.id}`);
+    try { setInvoicing({ quote: r, start: invoiceStartOfQuote((await fetchQuote(r.id)).doc, r.total) }); }
+    catch (e) { notify.error((e as Error).message); } finally { setBusy(null); }
+  }
+  async function changeStatus(r: QuoteRow, s: QuoteStatus) {
+    if (s === r.status) return;
+    setBusy(`st:${r.id}`);
+    try { await setQuoteStatus(r.id, s); setRows((all) => (all ?? []).map((x) => (x.id === r.id ? { ...x, status: s } : x))); }
+    catch (e) { notify.error((e as Error).message || "Couldn't change the status."); } finally { setBusy(null); }
+  }
   async function share(id: string) {
     setBusy(`wa:${id}`);
     try { await whatsAppQuote(id); } catch (e) { notify.error((e as Error).message); } finally { setBusy(null); }
@@ -62,17 +80,25 @@ export default function QuotesList() {
   }, [inSegment, status, q]);
   const count = (k: QuoteStatus | "all") => inSegment.filter((r) => k === "all" || r.status === k).length;
 
-  async function download(id: string) {
-    setBusy(id);
-    try { await downloadQuotePdf(id); } catch (e) { notify.error((e as Error).message); } finally { setBusy(null); }
+  // A custom-template quotation's PDF is made again from its saved request.
+  async function download(r: QuoteRow) {
+    setBusy(r.id);
+    try {
+      if (r.kind !== "custom") await downloadQuotePdf(r.id);
+      else {
+        const c = customOf((await fetchQuote(r.id)).doc);
+        if (!c) throw new Error("This quotation was not found.");
+        await downloadQuotation(c.body);
+      }
+    } catch (e) { notify.error((e as Error).message); } finally { setBusy(null); }
   }
 
   return (
-    <div className="max-w-[1150px]">
+    <div>
       <CustomTemplateBanner tpl={tpl} />
 
-      {/* Residential / Commercial */}
-      <div className="flex items-center gap-3 flex-wrap mb-4">
+      {/* Residential / Commercial on the left; search + the new-quotation actions on the right */}
+      <ListToolbar left={
         <div className="inline-flex p-1 rounded-xl bg-white border border-line">
           {SEGMENTS.map(([k, label]) => (
             <button key={k} type="button" onClick={() => { setSegment(k); setStatus("all"); window.history.replaceState(null, "", k === "commercial" ? "/dashboard/quotes?seg=commercial" : "/dashboard/quotes"); }}
@@ -82,47 +108,34 @@ export default function QuotesList() {
             </button>
           ))}
         </div>
-        {work && (
-          <div className="ml-auto flex items-center gap-2 flex-wrap">
-            {v2 && (
-              <button type="button" onClick={() => setFromBill(true)}
-                className="px-4 py-2.5 rounded-xl border border-line bg-white text-[13.5px] font-semibold text-cc-ink hover:bg-bg-soft">
-                From bill photo
-              </button>
-            )}
-            <button type="button" onClick={() => setChoose(true)}
-              className="px-4 py-2.5 rounded-xl text-white text-[13.5px] font-semibold" style={{ background: NAVY }}>
-              + New quotation
-            </button>
-          </div>
+      }>
+        <SearchBox q={q} onQ={setQ} placeholder="Search number, customer, mobile" />
+        {work && v2 && (
+          <button type="button" onClick={() => setFromBill(true)}
+            className="h-11 px-4 rounded-xl border border-line bg-white text-[13.5px] font-semibold text-cc-ink hover:bg-bg-soft whitespace-nowrap">
+            From bill photo
+          </button>
         )}
-      </div>
-
-      <div className="flex items-center gap-3 flex-wrap mb-4">
-        <div className="flex gap-1.5 flex-wrap">
-          {(["all", ...QUOTE_STATUSES] as const).map((k) => (
-            <button key={k} type="button" onClick={() => setStatus(k)}
-              className={["px-3.5 py-1.5 rounded-full text-[13px] font-semibold border", status === k ? "text-white border-transparent" : "bg-white border-line text-text-mid"].join(" ")}
-              style={status === k ? { background: NAVY } : undefined}>
-              {k === "all" ? "All" : QUOTE_STATUS_LABEL[k]} <span className="opacity-70">{count(k)}</span>
-            </button>
-          ))}
-        </div>
-        <input className={input + " max-w-[260px] ml-auto"} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search number, customer, mobile" aria-label="Search number, customer, mobile" />
-      </div>
+        {work && (
+          <button type="button" onClick={() => setChoose(true)} className={LIST_BTN} style={{ background: NAVY }}>
+            + New quotation
+          </button>
+        )}
+      </ListToolbar>
 
       {choose && <NewQuoteChooser segment={segment} tpl={tpl ?? null} onClose={() => setChoose(false)} />}
-      {fromBill && <BillToQuote quotes={rows ?? []} onClose={() => setFromBill(false)} />}
+      {fromBill && <BillToQuote quotes={rows ?? []} tpl={tpl ?? null} onClose={() => setFromBill(false)} />}
 
       {failed ? (
         <p className="text-[13px] text-red-600">Couldn&apos;t load your quotations. Please refresh.</p>
       ) : !rows ? (
         <p className="text-[13px] text-text-muted">Loading…</p>
       ) : (
-        <div className="bg-white rounded-2xl border border-line overflow-x-auto">
-          <table className="w-full text-[13.5px] min-w-[760px]">
-            <thead>
-              <tr className="text-left text-[12px] uppercase tracking-wide text-text-muted border-b border-line">
+        <ListCard tabs={<FilterTabs label="Status" active={status} onPick={setStatus}
+          tabs={(["all", ...QUOTE_STATUSES] as const).map((k) => ({ key: k, label: k === "all" ? "All" : QUOTE_STATUS_LABEL[k], count: count(k) }))} />}>
+          <table className="w-full text-[13.5px] min-w-[860px]">
+            <thead className={LIST_THEAD}>
+              <tr className={LIST_HEAD_ROW}>
                 <th className="px-4 py-3 font-semibold">Date</th>
                 <th className="px-4 py-3 font-semibold">Quotation</th>
                 <th className="px-4 py-3 font-semibold">Customer</th>
@@ -135,7 +148,7 @@ export default function QuotesList() {
             </thead>
             <tbody>
               {shown.map((r) => (
-                <tr key={r.id} onClick={() => router.push(`/dashboard/quotes/${r.id}`)} className="border-b border-line last:border-0 hover:bg-bg-soft cursor-pointer">
+                <tr key={r.id} onClick={() => router.push(r.kind === "custom" ? `/dashboard/quotation?id=${r.id}` : `/dashboard/quotes/${r.id}`)} className={LIST_ROW}>
                   <td className="px-4 py-3 whitespace-nowrap">{fmtDate(r.quote_date)}</td>
                   <td className="px-4 py-3 font-semibold text-navy whitespace-nowrap">{r.quote_no}</td>
                   <td className="px-4 py-3">
@@ -144,11 +157,19 @@ export default function QuotesList() {
                   </td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">{r.kw ? `${+Number(r.kw).toFixed(2)} kW` : "—"}</td>
                   <td className="px-4 py-3 text-right font-semibold whitespace-nowrap">{fmtRupees(r.total)}</td>
-                  <td className="px-4 py-3"><span className={`px-2.5 py-1 rounded-full text-[12px] font-semibold ${QUOTE_STATUS_PILL[r.status]}`}>{QUOTE_STATUS_LABEL[r.status]}</span></td>
+                  <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                    {work ? (
+                      <select value={r.status} onChange={(e) => void changeStatus(r, e.target.value as QuoteStatus)} disabled={busy === `st:${r.id}`} aria-label={`Status of ${r.quote_no}`}
+                        className={`px-2.5 py-1 rounded-full text-[12px] font-semibold border-0 outline-none cursor-pointer disabled:opacity-60 ${QUOTE_STATUS_PILL[r.status]}`}>
+                        {QUOTE_STATUSES.map((s) => <option key={s} value={s}>{QUOTE_STATUS_LABEL[s]}</option>)}
+                      </select>
+                    ) : <span className={`px-2.5 py-1 rounded-full text-[12px] font-semibold ${QUOTE_STATUS_PILL[r.status]}`}>{QUOTE_STATUS_LABEL[r.status]}</span>}
+                  </td>
                   <td className="px-4 py-3 text-text-mid whitespace-nowrap">{r.created_by?.name || ownerName}</td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">
-                    {v2 && <WhatsAppButton on={wa} busy={busy === `wa:${r.id}`} onClick={() => void share(r.id)} className="mr-4" />}
-                    <button type="button" onClick={(e) => { e.stopPropagation(); void download(r.id); }} disabled={busy === r.id}
+                    {v2 && work && r.status === "accepted" && <PaidButton on={invOn} busy={busy === `inv:${r.id}`} label="Invoice" onClick={() => void invoice(r)} className="mr-4" />}
+                    {v2 && r.kind !== "custom" && <WhatsAppButton on={wa} busy={busy === `wa:${r.id}`} onClick={() => void share(r.id)} className="mr-4" />}
+                    <button type="button" onClick={(e) => { e.stopPropagation(); void download(r); }} disabled={busy === r.id}
                       className="text-[13px] font-semibold text-navy hover:underline disabled:opacity-60 whitespace-nowrap">
                       {busy === r.id ? "Preparing…" : "PDF"}
                     </button>
@@ -160,7 +181,12 @@ export default function QuotesList() {
               )}
             </tbody>
           </table>
-        </div>
+        </ListCard>
+      )}
+
+      {invoicing && (
+        <InvoiceModal projectId={null} quoteId={invoicing.quote.id} kw={invoicing.quote.kw} start={invoicing.start}
+          onIssued={(r) => { setInvoicing(null); notify.success(`Invoice ${r.invoice_no} issued.`); }} onClose={() => setInvoicing(null)} />
       )}
     </div>
   );

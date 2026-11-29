@@ -87,7 +87,7 @@ function DashboardInner() {
   useEffect(() => {
     (async () => {
       const { data } = await supabase().from("epc_applications").select(
-        "id, borrower_name, aadhaar_name, loan_display_id, loan_amount, loan_amount_required, " +
+        "id, borrower_name, aadhaar_name, loan_display_id, loan_amount, loan_amount_required, total_project_cost, " +
         "project_size, project_size_unit, sanctioned_amount, first_disbursement_amount, first_disbursement_date, " +
         "second_disbursement_amount, second_disbursement_date, submitted_at, reviewed_at, docs_sent_at, " +
         "approved_at, rejected_at, rejection_reason, epc_updated_at, edit_locked, edit_allow, status, created_at, aadhaar_front_path, " +

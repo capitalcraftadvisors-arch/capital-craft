@@ -4,6 +4,7 @@
 // slots below define what a profile shows. Adding a field = one line here.
 
 import { supabase } from "@/lib/supabase";
+import { ALL_MODULES } from "@/lib/auth";
 import { addLender, invalidateLenders } from "@/lib/lenders";
 
 export type FieldSpec = { key: string; label: string; type?: "text" | "date" | "email" | "tel" | "url" | "textarea" };
@@ -17,9 +18,29 @@ export type StakeholderDoc = { id: string; category: string; storage_path: strin
 export const OTHER_DOC = "Other";
 
 // A team member = an admin login (epc_business, business_type 'admin').
-export type TeamMember = { id: string; contact_name: string | null; contact_mobile: string | null; contact_email: string | null; role: string | null };
+export type TeamMember = { id: string; contact_name: string | null; contact_mobile: string | null; contact_email: string | null; role: string | null; parent_user_id?: string | null };
 export const ROLE_LABEL: Record<string, string> = { MAIN_ADMIN: "Main admin", MANAGER: "Manager", OPERATIONS_USER: "Operations" };
 export const roleLabel = (role: string | null | undefined) => ROLE_LABEL[role ?? ""] ?? (role || "Admin");
+
+// A new team login: Operations reports to a manager, a Manager to a main admin
+// (the org tree, 0066). Both get the team's work modules — everything but Analytics.
+export type TeamRole = "OPERATIONS_USER" | "MANAGER";
+export const TEAM_ROLES: TeamRole[] = ["OPERATIONS_USER", "MANAGER"];
+export const REPORTS_TO: Record<TeamRole, string> = { OPERATIONS_USER: "MANAGER", MANAGER: "MAIN_ADMIN" };
+const TEAM_COLS = "id, contact_name, contact_mobile, contact_email, role, parent_user_id";
+
+// Makes the login (epc_business, business_type 'admin'; RLS lets the team add
+// one, 0135 lets only the team make a team account). It can sign in once a
+// password is sent (team logins always need one, 0135).
+export async function createTeamMember(m: { name: string; mobile: string; email: string; role: TeamRole; parentId: string | null }): Promise<{ member?: TeamMember; error?: string }> {
+  const { data, error } = await supabase().from("epc_business").insert({
+    business_type: "admin", status: "approved",
+    contact_name: m.name.trim(), contact_mobile: m.mobile, contact_email: m.email.trim(),
+    role: m.role, parent_user_id: m.parentId, allowed_modules: ALL_MODULES.filter((k) => k !== "analytics"),
+  }).select(TEAM_COLS).single();
+  if (error) return { error: error.code === "23505" ? "This mobile number already has a login." : error.message };
+  return { member: data as TeamMember };
+}
 
 export const TEAM_GROUPS: FieldGroup[] = [
   { title: "Work", fields: [

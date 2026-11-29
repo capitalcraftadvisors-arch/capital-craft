@@ -11,6 +11,9 @@ export type QuoteTemplate = { storage_path: string; serial_next: number | null; 
 
 let cached: { id: string; tpl: QuoteTemplate | null } | null = null;
 
+/** The next serial no. moved on (a quotation downloaded): the next read asks again. */
+export function forgetQuoteTemplate() { cached = null; }
+
 /** null = no template. `fresh` re-reads (the dashboard, on each load). Throws if the read fails. */
 export async function fetchQuoteTemplate(fresh = false): Promise<QuoteTemplate | null> {
   const id = getBusiness()?.id ?? "";

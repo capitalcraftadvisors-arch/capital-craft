@@ -13,6 +13,7 @@ import { NAVY } from "@/components/partner/PartnerShell";
 import ProjectMoney from "@/components/partner/ProjectMoney";
 import ProjectDocuments from "@/components/partner/ProjectDocuments";
 import ProjectInvoices from "@/components/partner/ProjectInvoices";
+import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
 import Modal, { OVERLAY } from "@/components/ui/Modal";
 import { input, decimal, digits, Field } from "@/components/quotation/form-kit";
 import { getBusiness } from "@/lib/auth";
@@ -81,66 +82,58 @@ export default function ProjectsPage() {
   };
 
   return (
-    <div className="max-w-[1150px]">
-      <div className="flex items-center gap-3 flex-wrap mb-4">
-        <div className="flex gap-1.5 flex-wrap">
-          {(["all", ...PROJECT_STAGES] as Filter[]).map((k) => (
-            <button key={k} type="button" onClick={() => setFilter(k)}
-              className={["px-3.5 py-1.5 rounded-full text-[13px] font-semibold border", filter === k ? "text-white border-transparent" : "bg-white border-line text-text-mid"].join(" ")}
-              style={filter === k ? { background: NAVY } : undefined}>
-              {k === "all" ? "All" : STAGE_LABEL[k]} <span className="opacity-70">{count(k)}</span>
-            </button>
-          ))}
-        </div>
-        <input className={input + " max-w-[240px] ml-auto"} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, mobile, city" aria-label="Search name, mobile, city" />
+    <div>
+      <ListToolbar>
+        <SearchBox q={q} onQ={setQ} placeholder="Search name, mobile, city" />
         {work && (
-          <button type="button" onClick={() => setOpen("new")} className="px-4 py-2.5 rounded-xl text-white text-[13.5px] font-semibold" style={{ background: NAVY }}>
+          <button type="button" onClick={() => setOpen("new")} className={LIST_BTN} style={{ background: NAVY }}>
             + New project
           </button>
         )}
-      </div>
+      </ListToolbar>
 
       {failed ? (
         <p className="text-[13px] text-red-600">Couldn&apos;t load your projects. Please refresh.</p>
       ) : !rows ? (
         <p className="text-[13px] text-text-muted">Loading…</p>
       ) : (
-        <div className="bg-white rounded-2xl border border-line overflow-x-auto">
-          <table className="w-full text-[13.5px] min-w-[760px]">
-            <thead>
-              <tr className="text-left text-[12px] uppercase tracking-wide text-text-muted border-b border-line">
-                <th className="px-4 py-3 font-semibold">Customer</th>
-                <th className="px-4 py-3 font-semibold">City</th>
-                <th className="px-4 py-3 font-semibold text-right">Size</th>
-                {!site && <th className="px-4 py-3 font-semibold text-right">Project cost</th>}
-                <th className="px-4 py-3 font-semibold">Payment</th>
-                <th className="px-4 py-3 font-semibold">Stage</th>
-                <th className="px-4 py-3 font-semibold">In stage</th>
-                {seeCrew && <th className="px-4 py-3 font-semibold">Site staff</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((r) => (
-                <tr key={r.id} onClick={() => setOpen(r)} className="border-b border-line last:border-0 hover:bg-bg-soft cursor-pointer">
-                  <td className="px-4 py-3">
-                    <div className="font-medium text-text">{r.customer_name}</div>
-                    {r.mobile && <div className="text-[12px] text-text-muted">+91 {r.mobile}</div>}
-                  </td>
-                  <td className="px-4 py-3 text-text-mid">{r.city || "—"}</td>
-                  <td className="px-4 py-3 text-right whitespace-nowrap">{r.kw ? `${+Number(r.kw).toFixed(2)} kW` : "—"}</td>
-                  {!site && <td className="px-4 py-3 text-right whitespace-nowrap">{r.project_cost ? fmtRupees(r.project_cost) : "—"}</td>}
-                  <td className="px-4 py-3 text-text-mid whitespace-nowrap">{PAYMENT_LABEL[r.payment_mode]}</td>
-                  <td className="px-4 py-3"><span className={`px-2.5 py-1 rounded-full text-[12px] font-semibold whitespace-nowrap ${STAGE_PILL(r.stage)}`}>{STAGE_LABEL[r.stage]}</span></td>
-                  <td className="px-4 py-3 text-text-mid whitespace-nowrap">{r.stage === "closed" ? "—" : days(daysInStage(r.stage_at))}</td>
-                  {seeCrew && <td className="px-4 py-3 text-text-mid whitespace-nowrap">{r.site?.name || "—"}</td>}
+        <ListCard tabs={<FilterTabs label="Stage" active={filter} onPick={setFilter}
+          tabs={(["all", ...PROJECT_STAGES] as Filter[]).map((k) => ({ key: k, label: k === "all" ? "All" : STAGE_LABEL[k], count: count(k) }))} />}>
+            <table className="w-full text-[13.5px] min-w-[860px]">
+              <thead className={LIST_THEAD}>
+                <tr className={LIST_HEAD_ROW}>
+                  <th className="pl-5 pr-4 py-3 font-semibold">Customer</th>
+                  <th className="px-4 py-3 font-semibold">City</th>
+                  <th className="px-4 py-3 font-semibold text-right">Size</th>
+                  {!site && <th className="px-4 py-3 font-semibold text-right">Project cost</th>}
+                  <th className="px-4 py-3 font-semibold">Payment</th>
+                  <th className="px-4 py-3 font-semibold">Stage</th>
+                  <th className="px-4 py-3 font-semibold">In stage</th>
+                  {seeCrew && <th className="pl-4 pr-5 py-3 font-semibold">Site staff</th>}
                 </tr>
-              ))}
-              {shown.length === 0 && (
-                <tr><td colSpan={8} className="px-4 py-10 text-center text-[13px] text-text-muted">No projects.</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {shown.map((r) => (
+                  <tr key={r.id} onClick={() => setOpen(r)} className={LIST_ROW}>
+                    <td className="pl-5 pr-4 py-3.5">
+                      <div className="font-semibold text-text">{r.customer_name}</div>
+                      {r.mobile && <div className="text-[12px] text-text-muted mt-0.5">+91 {r.mobile}</div>}
+                    </td>
+                    <td className="px-4 py-3.5 text-text-mid">{r.city || "—"}</td>
+                    <td className="px-4 py-3.5 text-right whitespace-nowrap">{r.kw ? `${+Number(r.kw).toFixed(2)} kW` : "—"}</td>
+                    {!site && <td className="px-4 py-3.5 text-right whitespace-nowrap font-semibold text-cc-ink">{r.project_cost ? fmtRupees(r.project_cost) : "—"}</td>}
+                    <td className="px-4 py-3.5 text-text-mid whitespace-nowrap">{PAYMENT_LABEL[r.payment_mode]}</td>
+                    <td className="px-4 py-3.5"><span className={`px-2.5 py-1 rounded-full text-[12px] font-semibold whitespace-nowrap ${STAGE_PILL(r.stage)}`}>{STAGE_LABEL[r.stage]}</span></td>
+                    <td className="px-4 py-3.5 text-text-mid whitespace-nowrap">{r.stage === "closed" ? "—" : days(daysInStage(r.stage_at))}</td>
+                    {seeCrew && <td className="pl-4 pr-5 py-3.5 text-text-mid whitespace-nowrap">{r.site?.name || "—"}</td>}
+                  </tr>
+                ))}
+                {shown.length === 0 && (
+                  <tr><td colSpan={8} className="px-5 py-14 text-center text-[13px] text-text-muted">No projects.</td></tr>
+                )}
+              </tbody>
+            </table>
+        </ListCard>
       )}
 
       {open && rows && (

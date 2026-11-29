@@ -58,8 +58,8 @@ export function summaryRows(
     ["Install address", installAddress(loan)],
     ["System type", loan.system_type ?? "—"],
     ["Project size", loan.project_size ? `${loan.project_size} ${(loan.project_size_unit ?? "kw").toUpperCase()}` : "—"],
-    ["Project cost", rupees(loan.total_project_cost)],
-    ["Loan amount required", rupees(loan.loan_amount_required)],
+    ["Gross project cost", rupees(loan.total_project_cost)],
+    ["Net loan amount required", rupees(loan.loan_amount_required)],
     ["Monthly bill", rupees(loan.monthly_bill_amount)],
     ["DISCOM", loan.discom_name ?? "—"],
     ["CA number", loan.ca_number ?? "—"],
@@ -112,7 +112,7 @@ export function epcSummaryRows(epc: Record<string, any>): Array<[string, string]
 // Credit Fair email body — the applicant-detail table Credit Fair asked for.
 // Used ONLY to compose the Credit Fair email (send-to-lender); the attached
 // summary.xlsx stays the general layout above for every lender.
-//   Notes: Project cost is the FULL system cost (total_project_cost) — NOT the
+//   Notes: Gross project cost is the FULL system cost (total_project_cost) — NOT the
 //   loan amount; the borrower's down payment is the difference. Merchant ID is
 //   blank for Credit Fair; Address statuses default to "Owned".
 export function creditFairEmailRows(loan: Record<string, any>, epcName?: string | null): Array<[string, string]> {
@@ -128,8 +128,8 @@ export function creditFairEmailRows(loan: Record<string, any>, epcName?: string 
     ["Co-applicant mobile", loan.coapp_mobile ? `+91 ${loan.coapp_mobile}` : "—"],
     ["Co-applicant email", loan.coapp_email ?? "—"],
     ["EPC name", epcName || "—"],
-    ["Project cost", rupees(loan.total_project_cost)],
-    ["Loan amount required", rupees(loan.loan_amount_required)],
+    ["Gross project cost", rupees(loan.total_project_cost)],
+    ["Net loan amount required", rupees(loan.loan_amount_required)],
     ["Product", loan.system_type ? (SYSTEM_LABEL[loan.system_type] ?? loan.system_type) : "—"],
     ["Tenure", loan.selected_tenure_years ? `${loan.selected_tenure_years} years` : "—"],
     ["Profession", loan.profession === "Other" && loan.profession_other ? `Other — ${loan.profession_other}` : (loan.profession ?? "—")],

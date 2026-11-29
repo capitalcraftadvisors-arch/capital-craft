@@ -56,6 +56,14 @@ export function localIsoDate(v: DateInput): string {
   return d ? `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}` : "";
 }
 
+/** "YYYY-MM-DD" n calendar days later ("" when empty) — a quotation's valid-till, an invoice's due date. */
+export function addDays(iso: string, days: number): string {
+  const d = parseLocal(iso);
+  if (!d) return "";
+  d.setDate(d.getDate() + days);
+  return localIsoDate(d);
+}
+
 /** Timestamp moved to calendar day `iso` ("YYYY-MM-DD"), keeping its local time of day. */
 export function withLocalDate(ts: DateInput, iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);

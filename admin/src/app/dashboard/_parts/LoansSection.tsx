@@ -1,6 +1,6 @@
 "use client";
 
-// Partner dashboard · the Loans section (search, filter chips, the 9-column table).
+// Partner dashboard · the Loans section (search, status tabs, the 10-column table — components/partner/ListKit).
 
 import { useState } from "react";
 import { NAVY_ACCENT } from "@/components/partner/PartnerShell";
@@ -8,7 +8,7 @@ import { deadlineState, DEADLINE_PILL } from "@/lib/disbursement";
 import { fmtDate } from "@/lib/dates";
 import { fmtRupees } from "@/lib/money";
 import { STAGE4_LABEL, STAGE4_PILL, appliedAmount, borrower, canEpcEdit, capacity, fmtDateTimeOrBlank, stage4, statusChangedAt, type AppRow, type FilterKey } from "./rows";
-import SearchChips from "./SearchChips";
+import { FilterTabs, ListCard, ListTitle, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
 
 // ── Loans ─────────────────────────────────────────────────────────────────────
 export default function LoansSection({ loans, loading, canLoan, readOnly, initial = "all", onOpenCase, onApply, onEdit, onTranche }: {
@@ -33,32 +33,29 @@ export default function LoansSection({ loans, loading, canLoan, readOnly, initia
     { key: "tranche_pending", label: "2nd tranche pending" }, { key: "rejected", label: "Rejected" },
   ];
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div><h2 className="font-display text-[20px] font-bold text-cc-ink">Your loan applications</h2></div>
-        {canLoan && <button onClick={onApply} className="px-4 py-2 rounded-xl text-white text-[13px] font-semibold" style={{ background: NAVY_ACCENT }}>Apply for loan</button>}
-      </div>
+    <div>
+      <ListToolbar left={<ListTitle>Your loan applications</ListTitle>}>
+        <SearchBox q={q} onQ={setQ} placeholder="Search by borrower or loan ID…" />
+        {canLoan && <button type="button" onClick={onApply} className={LIST_BTN} style={{ background: NAVY_ACCENT }}>Apply for loan</button>}
+      </ListToolbar>
 
-      {/* Search + status filters */}
-      <SearchChips q={q} onQ={setQ} placeholder="Search by borrower or loan ID…" chips={CHIPS} active={sf} onPick={setSf} count={count} />
-
-      <div className="bg-white rounded-2xl border border-line overflow-x-auto">
-        <table className="w-full text-[13.5px] min-w-[820px]">
-          <thead className="bg-bg-soft border-b border-line">
-            <tr className="text-left text-text-muted text-[12px]">
-              <th className="px-4 py-3 font-medium">Borrower</th><th className="px-3 py-3 font-medium">Plant capacity</th><th className="px-3 py-3 font-medium">Status</th>
-              <th className="px-3 py-3 font-medium">Loan amount</th><th className="px-3 py-3 font-medium">Loan approved</th><th className="px-3 py-3 font-medium">1st tranche</th>
-              <th className="px-3 py-3 font-medium">2nd tranche</th><th className="px-3 py-3 font-medium">Days remaining</th><th className="px-3 py-3 font-medium">Action</th>
+      <ListCard tabs={<FilterTabs label="Status" tabs={CHIPS.map((c) => ({ ...c, count: count(c.key) }))} active={sf} onPick={setSf} />}>
+        <table className="w-full text-[13.5px] min-w-[900px]">
+          <thead className={LIST_THEAD}>
+            <tr className={LIST_HEAD_ROW}>
+              <th className="px-4 py-3 font-semibold">Borrower</th><th className="px-3 py-3 font-semibold">Plant capacity</th><th className="px-3 py-3 font-semibold">Status</th>
+              <th className="px-3 py-3 font-semibold">Project cost</th><th className="px-3 py-3 font-semibold">Loan amount</th><th className="px-3 py-3 font-semibold">Loan approved</th><th className="px-3 py-3 font-semibold">1st tranche</th>
+              <th className="px-3 py-3 font-semibold">2nd tranche</th><th className="px-3 py-3 font-semibold">Days remaining</th><th className="px-3 py-3 font-semibold">Action</th>
             </tr>
           </thead>
           <tbody>
-            {loading ? <tr><td colSpan={9} className="px-5 py-8 text-center text-text-muted">Loading…</td></tr>
-              : loans.length === 0 ? <tr><td colSpan={9} className="px-5 py-12 text-center text-text-muted">No applications yet. Click <span className="text-text font-semibold">Apply for loan</span> to start one.</td></tr>
-              : filtered.length === 0 ? <tr><td colSpan={9} className="px-5 py-12 text-center text-text-muted">No applications match your search or filter.</td></tr>
+            {loading ? <tr><td colSpan={10} className="px-5 py-8 text-center text-text-muted">Loading…</td></tr>
+              : loans.length === 0 ? <tr><td colSpan={10} className="px-5 py-12 text-center text-text-muted">No applications yet. Click <span className="text-text font-semibold">Apply for loan</span> to start one.</td></tr>
+              : filtered.length === 0 ? <tr><td colSpan={10} className="px-5 py-12 text-center text-text-muted">No applications match your search or filter.</td></tr>
               : filtered.map((r) => {
                 const stg = stage4(r); const approved = stg === "approved"; const rejected = stg === "rejected"; const changedAt = statusChangedAt(r);
                 return (
-                  <tr key={r.id} onClick={() => onOpenCase(r)} className="border-b border-line hover:bg-cc-wash cursor-pointer">
+                  <tr key={r.id} onClick={() => onOpenCase(r)} className={LIST_ROW}>
                     <td className="px-4 py-3.5 align-top">
                       <div className="flex items-center gap-1.5">{r.attention_status === "open" && <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" title="Capital Craft messaged you" />}<span className="font-semibold text-text">{borrower(r)}</span></div>
                       {r.loan_display_id && <div className="text-[11px] font-mono text-cc-blue mt-0.5">{r.loan_display_id}</div>}
@@ -66,6 +63,7 @@ export default function LoansSection({ loans, loading, canLoan, readOnly, initia
                     </td>
                     <td className="px-3 py-3.5 align-top whitespace-nowrap">{capacity(r)}</td>
                     <td className="px-3 py-3.5 align-top"><span className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-semibold ${STAGE4_PILL[stg]}`}>{STAGE4_LABEL[stg]}</span>{changedAt && <div className="text-[10.5px] text-text-muted mt-1 whitespace-nowrap">{fmtDateTimeOrBlank(changedAt)}</div>}</td>
+                    <td className="px-3 py-3.5 align-top whitespace-nowrap">{r.total_project_cost != null ? fmtRupees(r.total_project_cost) : <span className="text-text-muted">—</span>}</td>
                     <td className="px-3 py-3.5 align-top font-semibold text-cc-ink whitespace-nowrap">{appliedAmount(r)}</td>
                     <td className="px-3 py-3.5 align-top whitespace-nowrap">{approved && r.sanctioned_amount != null ? <span className="font-semibold text-cc-green">{fmtRupees(r.sanctioned_amount)}</span> : <span className="text-text-muted">—</span>}</td>
                     <td className="px-3 py-3.5 align-top whitespace-nowrap">{r.first_disbursement_amount != null ? <><div className="font-semibold text-cc-ink">{fmtRupees(r.first_disbursement_amount)}</div><div className="text-[10.5px] text-text-muted">{fmtDate(r.first_disbursement_date)}</div></> : <span className="text-text-muted">—</span>}</td>
@@ -82,7 +80,7 @@ export default function LoansSection({ loans, loading, canLoan, readOnly, initia
               })}
           </tbody>
         </table>
-      </div>
+      </ListCard>
     </div>
   );
 }

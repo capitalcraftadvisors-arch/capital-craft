@@ -10,6 +10,7 @@
 import { centralSubsidyFor, computeEmi, DEFAULT_INDICATIVE_ROI } from "./emi";
 import { STANDARD, standardBom, withBattery, type PaymentStage, type Segment } from "./quotation-brands";
 import { resolveQuoteDefaults, type OrgProfile } from "./org-profile";
+import { addDays, localIsoDate } from "./dates";
 
 export type QuoteItem = {
   key?: string;            // a standard BOM row (std_*), else a row the EPC added
@@ -50,8 +51,6 @@ export type QuoteDoc = {
 
 export const GST_RATES = [0, 5, 12, 18, 28];
 
-const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-export const addDays = (iso: string, days: number) => { const d = new Date(`${iso}T00:00:00`); d.setDate(d.getDate() + days); return isoDay(d); };
 
 /** The standard bill of material as item rows (lump-sum rates empty). */
 export function standardItems(kw: number, phase: string, systemType: string): QuoteItem[] {
@@ -66,7 +65,7 @@ export function standardItems(kw: number, phase: string, systemType: string): Qu
 /** A new quotation from the EPC's preferences (Settings → Quotation preferences). */
 export function newQuoteDoc(segment: Segment, org: OrgProfile | null): QuoteDoc {
   const d = resolveQuoteDefaults(org, segment);
-  const today = isoDay(new Date());
+  const today = localIsoDate(new Date());
   const resi = segment === "residential";
   const phase = resi ? STANDARD.phases[0] : STANDARD.phases[1];
   return {
