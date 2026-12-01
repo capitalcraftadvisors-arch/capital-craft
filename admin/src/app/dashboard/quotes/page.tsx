@@ -10,6 +10,9 @@ import { useRouter } from "next/navigation";
 import { NAVY } from "@/components/partner/PartnerShell";
 import NewQuoteChooser from "@/components/partner/NewQuoteChooser";
 import BillToQuote from "@/components/partner/BillToQuote";
+import LockedAction from "@/components/partner/LockedAction";
+import { showPlanLock } from "@/components/partner/PlanLock";
+import { PLAN_LOCKED_MSG, planLocked } from "@/lib/subscription";
 import CustomTemplateBanner from "@/components/partner/CustomTemplateBanner";
 import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
 import { downloadQuotation } from "@/components/quotation/form-kit";
@@ -110,12 +113,15 @@ export default function QuotesList() {
         </div>
       }>
         <SearchBox q={q} onQ={setQ} placeholder="Search number, customer, mobile" />
-        {work && v2 && (
+        {work && v2 && (planLocked(getBusiness(), "bill_photo") ? (
+          <LockedAction label="From bill photo" why={PLAN_LOCKED_MSG} onClick={() => showPlanLock("Quotation from bill photo")}
+            className="h-11 px-4 inline-flex items-center gap-2 rounded-xl border border-line bg-white text-[13.5px] font-semibold text-text-muted whitespace-nowrap" />
+        ) : (
           <button type="button" onClick={() => setFromBill(true)}
             className="h-11 px-4 rounded-xl border border-line bg-white text-[13.5px] font-semibold text-cc-ink hover:bg-bg-soft whitespace-nowrap">
             From bill photo
           </button>
-        )}
+        ))}
         {work && (
           <button type="button" onClick={() => setChoose(true)} className={LIST_BTN} style={{ background: NAVY }}>
             + New quotation

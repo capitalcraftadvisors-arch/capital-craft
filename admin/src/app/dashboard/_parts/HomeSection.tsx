@@ -5,6 +5,7 @@
 import { useMemo, useState } from "react";
 import { NAVY_ACCENT } from "@/components/partner/PartnerShell";
 import { Donut } from "@/components/partner/DashboardV2";
+import LockedAction from "@/components/partner/LockedAction";
 import { inrPlain } from "@/lib/money";
 import { RMS, STAGE4_LABEL, STAGE4_PILL, borrower, fmtDateTimeOrBlank, lastChangeTs, stage4, statusChangedAt, type AppRow } from "./rows";
 
@@ -49,9 +50,9 @@ function homeMetrics(list: AppRow[]) {
   };
 }
 
-export default function HomeSection({ loans, loading, attnCount, canLoan, canInsurance, onApplyLoan, onApplyInsurance, applyingInsurance, onOpenCase, onEmi, canQuote, onQuotation, onAttention }: {
+export default function HomeSection({ loans, loading, attnCount, canLoan, loanLocked, canInsurance, onApplyLoan, onApplyInsurance, applyingInsurance, onOpenCase, onEmi, canQuote, onQuotation, onAttention }: {
   loans: AppRow[]; loading: boolean; attnCount: number;
-  canLoan: boolean; canInsurance: boolean;
+  canLoan: boolean; loanLocked: boolean; canInsurance: boolean;
   onApplyLoan: () => void; onApplyInsurance: () => void; applyingInsurance: boolean;
   onOpenCase: (r: AppRow) => void; onEmi: () => void; canQuote: boolean; onQuotation: () => void; onAttention: () => void;
 }) {
@@ -101,6 +102,7 @@ export default function HomeSection({ loans, loading, attnCount, canLoan, canIns
               Apply for loan
             </button>
           )}
+          {loanLocked && <LockedAction label="Apply for loan" />}
           {canInsurance && (
             <button onClick={onApplyInsurance} disabled={applyingInsurance}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-navy text-navy text-[13.5px] font-semibold hover:bg-navy/[0.06] active:scale-[0.98] transition disabled:opacity-60">

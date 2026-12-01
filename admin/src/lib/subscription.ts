@@ -5,10 +5,11 @@
 // (epc_has_feature). One small read, kept for a while in the tab.
 
 import { supabase } from "./supabase";
-import { getBusiness } from "./auth";
+import { getBusiness, type Business } from "./auth";
+import { CUSTOM_LOCKED_MSG, CUSTOM_PLAN_LOCKED_MSG, PLAN_LOCKED_MSG, SUBSCRIPTION_MSG } from "./custom-template";
 import { getCached, setCached } from "./list-cache";
 
-export { SUBSCRIPTION_MSG } from "./custom-template";
+export { SUBSCRIPTION_MSG, PLAN_LOCKED_MSG } from "./custom-template";
 
 export type Feature = "whatsapp" | "invoices";
 export type Subscription = { whatsapp: boolean; invoices: boolean; valid_until: string | null };
@@ -35,3 +36,28 @@ export async function fetchSubscription(): Promise<Subscription> {
 
 /** Does the signed-in EPC have WhatsApp today? */
 export const fetchWhatsAppOn = async () => hasFeature(await fetchSubscription(), "whatsapp");
+
+// ── The Partner Portal plan (the user, 02/12/2026) ───────────────────────────
+// Free for every registered EPC: Business profile, Basic dashboard, Quotation
+// Builder, EMI Calculator, Basic lead management, Invoice generation, Basic
+// project tracking, Access to financial services. Everything else is locked and
+// says to contact the Capital Craft team. For now only the demo EPC (Pri Solars,
+// is_demo) is on the plan — every other EPC is unchanged.
+// WhatsApp, Invoices and the custom template keep their own switches (CC unlocks
+// them per EPC, and the server checks them); the features below have no switch
+// yet, so on the plan they are simply locked.
+export type PlanFeature = "customer_db" | "insights" | "reports" | "team" | "bill_photo";
+const PLAN_LOCKED: ReadonlySet<PlanFeature> = new Set<PlanFeature>(["customer_db", "insights", "reports", "team", "bill_photo"]);
+
+/** On the plan (the grouped sidebar + the plan locks). */
+export const planOn = (me: Business | null | undefined): boolean => !!me?.is_demo;
+
+/** A plan feature this EPC can't use. */
+export function planLocked(me: Business | null | undefined, f: PlanFeature): boolean {
+  return planOn(me) && PLAN_LOCKED.has(f);
+}
+
+/** What a locked paid button says (WhatsApp, Invoices). */
+export const lockedMsg = (me: Business | null | undefined = getBusiness()): string => (planOn(me) ? PLAN_LOCKED_MSG : SUBSCRIPTION_MSG);
+/** What a ready-but-locked custom template says. */
+export const customLockedMsg = (me: Business | null | undefined = getBusiness()): string => (planOn(me) ? CUSTOM_PLAN_LOCKED_MSG : CUSTOM_LOCKED_MSG);

@@ -13,8 +13,9 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import AuthGuard from "@/components/AuthGuard";
 import LoginWelcome from "@/components/LoginWelcome";
-import PartnerShell, { PARTNER_SECTIONS, type PartnerSection } from "@/components/partner/PartnerShell";
-import { authHeaders, getBusiness, greetingName, loanAccess, insuranceAccess } from "@/lib/auth";
+import PartnerShell, { PARTNER_SECTIONS, planLockedTab, type PartnerSection } from "@/components/partner/PartnerShell";
+import { PlanLockedPanel } from "@/components/partner/PlanLock";
+import { authHeaders, getBusiness, greetingName, loanAccess, loanLocked, insuranceAccess } from "@/lib/auth";
 import { canWork, hasModule, isSiteStaff, portalV2 } from "@/lib/epc-roles";
 import DashboardV2 from "@/components/partner/DashboardV2";
 import { fetchEpcName, shortEpcName } from "@/lib/epc-name";
@@ -27,6 +28,8 @@ import CustomTemplateBanner from "@/components/partner/CustomTemplateBanner";
 import { RMS, lastChangeTs, type AppRow, type FilterKey, type InsFilter, type InsRow } from "./_parts/rows";
 import HomeSection from "./_parts/HomeSection";
 import LoansSection from "./_parts/LoansSection";
+import { CaseTracking, LenderOptions } from "./_parts/FinanceSections";
+import { EligibilitySection, PlanSection, SupportSection } from "./_parts/AccountSections";
 import InsuranceSection from "./_parts/InsuranceSection";
 import EmiSection from "./_parts/EmiSection";
 import DocumentsSection from "./_parts/DocumentsSection";
@@ -66,6 +69,8 @@ function DashboardInner() {
   const me = getBusiness();
   // A staff login (0119): its modules narrow the sections; a Viewer only reads.
   const canLoan = loanAccess(me) && hasModule(me, "loans");
+  // Before approval loans show locked (lib/auth loanLocked).
+  const lockedLoan = loanLocked(me) && hasModule(me, "loans");
   const canInsurance = insuranceAccess(me) && hasModule(me, "insurance");
   const work = canWork(me);
   const v2 = portalV2(me);
@@ -124,6 +129,7 @@ function DashboardInner() {
     + insRows.filter((r) => r.attention_status === "open").length;
 
   const sortedLoans = useMemo(() => [...rows].sort((a, b) => lastChangeTs(b) - lastChangeTs(a)), [rows]);
+  const lockedTab = planLockedTab(me, section);
 
   return (
     <PartnerShell active={section} onSection={open} badge={attnCount} quoteTpl={quoteTpl}
@@ -142,14 +148,14 @@ function DashboardInner() {
         )}
         {section === "home" && !v2 && (
           <HomeSection loans={rows} loading={loading} attnCount={attnCount}
-            canLoan={canLoan && work} canInsurance={canInsurance && work}
+            canLoan={canLoan && work} loanLocked={lockedLoan && work} canInsurance={canInsurance && work}
             onApplyLoan={() => router.push("/dashboard/apply/chat")}
             onApplyInsurance={() => void startInsurance()} applyingInsurance={insBusy}
             onOpenCase={(r) => setOpenCase(r)} onEmi={() => show("emi")}
             canQuote={hasModule(me, "quotes")} onQuotation={() => (customers ? show("customers") : router.push("/dashboard/quotes"))} onAttention={() => show("documents")} />
         )}
         {section === "loans" && (
-          <LoansSection loans={sortedLoans} loading={loading} canLoan={canLoan && work} readOnly={!work} initial={loanFilter}
+          <LoansSection loans={sortedLoans} loading={loading} canLoan={canLoan && work} loanLocked={lockedLoan && work} readOnly={!work} initial={loanFilter}
             onOpenCase={(r) => setOpenCase(r)} onApply={() => router.push("/dashboard/apply/chat")}
             onEdit={(r) => router.push(`/dashboard/apply/chat?id=${r.id}&edit=1`)}
             onTranche={(r) => router.push(`/dashboard/${r.id}/disbursement`)} />
@@ -161,6 +167,13 @@ function DashboardInner() {
             onOpen={(id) => router.push(`/dashboard/insurance/${id}/${insRows.find((r) => r.id === id)?.status === "draft" ? "chat" : "step-1"}`)} />
         )}
         {section === "emi" && <EmiSection />}
+        {/* The plan's grouped sidebar (PartnerShell): its own tabs, and the locked ones. */}
+        {section === "tracking" && <CaseTracking loans={sortedLoans} loading={loading} onOpenCase={(r) => setOpenCase(r)} />}
+        {section === "lenders" && <LenderOptions canApply={canLoan && work} locked={lockedLoan && work} onApply={() => router.push("/dashboard/apply/chat")} />}
+        {section === "eligibility" && <EligibilitySection />}
+        {section === "plan" && <PlanSection tpl={quoteTpl} />}
+        {section === "support" && <SupportSection />}
+        {lockedTab && <PlanLockedPanel what={lockedTab} />}
         {section === "customers" && customers && <CustomerApplications serialNext={quoteTpl.serial_next} whatsapp={!!quoteTpl.unlocked}
           onSerial={(n) => setQuoteTpl((t) => t && { ...t, serial_next: Math.max(t.serial_next ?? 1, n) })} />}
         {section === "documents" && <DocumentsSection loans={rows} insRows={insRows} onOpenMessage={(kind, id) => router.push(`/dashboard/messages/${kind}/${id}`)} />}

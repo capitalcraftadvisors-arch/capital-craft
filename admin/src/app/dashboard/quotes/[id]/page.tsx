@@ -27,7 +27,8 @@ import { addDays, todayIST } from "@/lib/dates";
 import { rupeesInWords } from "@/lib/numberToWords";
 import { getBusiness } from "@/lib/auth";
 import { canWork, portalV2 } from "@/lib/epc-roles";
-import { fetchSubscription, fetchWhatsAppOn, hasFeature, SUBSCRIPTION_MSG } from "@/lib/subscription";
+import { fetchSubscription, fetchWhatsAppOn, hasFeature, lockedMsg, planOn } from "@/lib/subscription";
+import { showPlanLock } from "@/components/partner/PlanLock";
 import { useQuotePrefill, withPrefill } from "@/lib/quote-prefill";
 import { invoiceStartOfQuote } from "@/lib/invoices";
 import { InvoiceModal } from "@/components/partner/ProjectInvoices";
@@ -287,7 +288,8 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
             </>
           )}
           {row && v2 && row.status === "accepted" && (
-            <button type="button" onClick={() => void toInvoice()} disabled={!invOn || busy !== null} title={invOn ? undefined : SUBSCRIPTION_MSG} className={ghost}>Invoice</button>
+            <button type="button" onClick={() => (invOn ? void toInvoice() : showPlanLock("Invoices"))}
+              disabled={busy !== null || (!invOn && !planOn(getBusiness()))} aria-disabled={!invOn || undefined} title={invOn ? undefined : lockedMsg()} className={ghost}>Invoice</button>
           )}
           {/* A viewer downloads the saved quotation as it is. */}
           <button type="button" onClick={() => void (work ? pdf() : row && downloadQuotePdf(row.id).catch((e) => setError((e as Error).message)))} disabled={busy !== null} className={ghost}>{busy === "pdf" ? "Preparing…" : "Download PDF"}</button>

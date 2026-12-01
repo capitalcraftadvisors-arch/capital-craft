@@ -1,3 +1,5 @@
+import { toIsoDate } from "./dates";
+
 // EPC members (epc_business.stakeholders) and references
 // (epc_business.business_references): the stored shapes, the read-back
 // normaliser and the dropdown options shared by the onboarding steps, the
@@ -56,6 +58,29 @@ export const REFERRAL_OPTIONS = [
   { value: "epc_partner", label: "EPC Partner" },
   { value: "others", label: "Others (Please specify)" },
 ];
+
+/** "How did you hear about us?" as the team reads it ("Others — <what they typed>"). */
+export function referralLabel(src: string | null | undefined, other: string | null | undefined): string | null {
+  if (!src) return null;
+  if (src === "others") return other?.trim() ? `Others — ${other.trim()}` : "Others";
+  return REFERRAL_OPTIONS.find((o) => o.value === src)?.label ?? src;
+}
+
+/** Which member document was read (POST /api/admin/epc/[id]/extract-stakeholder). */
+export type StakeholderDocKind = "pan" | "aadhaar_front" | "aadhaar_back";
+
+/** What a PAN / Aadhaar read fills on a member: only the EMPTY fields (never over what
+ *  someone typed), the DOB only as a full date (ISO, what DateField shows). */
+export function ocrPatch(s: Stakeholder, fx: Record<string, string>): Partial<Stakeholder> {
+  const p: Partial<Stakeholder> = {};
+  if (fx.name && !s.name) p.name = fx.name;
+  if (fx.father_name && !s.father_name) p.father_name = fx.father_name;
+  const dob = toIsoDate(fx.dob);
+  if (dob && !s.dob) p.dob = dob;
+  if (fx.aadhaar_number && !s.aadhaar_number) p.aadhaar_number = fx.aadhaar_number;
+  if (fx.address && !s.aadhaar_address) p.aadhaar_address = fx.address;
+  return p;
+}
 
 /** The contact person's designation. */
 export const DESIGNATION_OPTIONS = [

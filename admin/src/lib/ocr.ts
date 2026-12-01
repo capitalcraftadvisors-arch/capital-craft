@@ -1,4 +1,5 @@
 import { authHeaders } from "./auth";
+import type { StakeholderDocKind } from "./epc-stakeholders";
 
 // PAN / GST / GSTR-3B OCR now goes through the same-origin Node route
 // /api/ocr, which reads the document with Gemini (primary) and falls back to
@@ -119,4 +120,20 @@ function fileToBase64(file: File): Promise<string> {
     r.onerror = () => reject(r.error);
     r.readAsDataURL(file);
   });
+}
+
+/** Reads a member's just-uploaded PAN / Aadhaar (an EPC: its own members, onboarding
+ *  Step 3; the Capital Craft team: any EPC). The fields read, {} on a miss — never throws;
+ *  the fields are simply typed by hand then. */
+export async function readStakeholderDoc(epcId: string, kind: StakeholderDocKind, file: File): Promise<Record<string, string>> {
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("kind", kind);
+    const res = await fetch(`/api/admin/epc/${epcId}/extract-stakeholder`, { method: "POST", headers: authHeaders(), body: fd });
+    const j = await res.json().catch(() => ({}));
+    return res.ok && j?.ok && j.fields ? (j.fields as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
 }

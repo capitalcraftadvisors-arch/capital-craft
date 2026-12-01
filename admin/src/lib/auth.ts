@@ -26,6 +26,7 @@ export type Business = {
   loan_app_unlocked?: boolean;
   // Admin-set service on an approved EPC. Governs the portal buttons:
   //   insurance needs NO lender approval; loan still needs loan_app_unlocked.
+  //   null (not picked yet) → insurance open once submitted (insuranceAccess).
   service_type?: "loans" | "insurance" | "both" | null;
   // Hierarchy (0066). Only meaningful for admin-type accounts.
   //   role            — MAIN_ADMIN sees all 6 dashboards incl Analytics;
@@ -88,18 +89,34 @@ export function greetingName(b: Business | null | undefined): string {
 }
 
 // ── Portal access gating ──────────────────────────────────────────────
-// Insurance unlocks purely from the service selection. Loan keeps its
-// existing rule (a lender "Approved" tick, via loan_app_unlocked) AND now
-// also requires the service to include loans.
+// An EPC has its Partner Portal from the moment it submits onboarding (the user,
+// 02/12/2026): everything shows, loans stay locked until a lender approves it
+// (loan_app_unlocked, after the Capital Craft team's approval) and the service
+// includes loans. Insurance is open once submitted, until the team picks a
+// Service that leaves it out (the DB gate, 0148, says the same). A draft is in
+// the wizard; a rejected EPC stays on /status.
+const SUBMITTED: Business["status"][] = ["under_review", "on_hold", "approved"];
+function submitted(b: Business | null | undefined): boolean {
+  return !!b && SUBMITTED.includes(b.status);
+}
 export function insuranceAccess(b: Business | null | undefined): boolean {
-  return b?.service_type === "insurance" || b?.service_type === "both";
+  if (b?.service_type === "insurance" || b?.service_type === "both") return true;
+  return !b?.service_type && submitted(b);
 }
 export function loanAccess(b: Business | null | undefined): boolean {
   return b?.loan_app_unlocked === true && (b?.service_type === "loans" || b?.service_type === "both");
 }
 export function portalAccess(b: Business | null | undefined): boolean {
-  return loanAccess(b) || insuranceAccess(b);
+  return loanAccess(b) || insuranceAccess(b) || submitted(b);
 }
+/** Loans show on the portal but can't be applied for yet (an insurance-only EPC sees no loans). */
+export function loanLocked(b: Business | null | undefined): boolean {
+  return portalAccess(b) && !loanAccess(b) && b?.service_type !== "insurance";
+}
+export const LOAN_LOCKED_MSG = "Unlocks after your profile is approved";
+
+/** The onboarding wizard's steps; current_step past the last one = the Review page. */
+export const ONBOARDING_STEPS = ["Identity", "Business", "Stakeholders", "Office"] as const;
 
 const TOKEN_KEY = "cc_token";
 const BUSINESS_KEY = "cc_business";
@@ -240,20 +257,17 @@ export function getImpersonatedBusiness(): Business | null {
 
 // Decides where a user should land after login (or on any page mount).
 //
-// The EPC-facing routing is DECOUPLED from admin's internal `status`:
-//   - draft            → onboarding wizard
-//   - loan_app_unlocked → /dashboard (loan-app view)
-//   - anything else    → /status ("Under review")
-// This means an EPC with admin status='approved' but no lender approval
-// AND no grandfather flag stays on /status. Conversely, an EPC whose
-// admin status stays under_review but who's been ticked "approved" by
-// any lender gets the /dashboard immediately.
+// The EPC-facing routing:
+//   - draft     → onboarding wizard (the step it is on, then Review)
+//   - submitted → /dashboard, its Partner Portal (loans locked until unlocked)
+//   - rejected  → /status
 export function routeForBusiness(b: Business): string {
   if (b.business_type === "admin") return b.is_owner ? "/admin/pri" : "/admin"; // owner lands on Pri
-  // Step 6 saves current_step 7 = "all steps done" → the Review page (there is no step-7).
-  if (b.status === "draft") return (b.current_step ?? 1) >= 7 ? "/onboarding/review" : `/onboarding/step-${Math.max(1, b.current_step || 1)}`;
-  // The dashboard is reachable when EITHER loans or insurance is unlocked;
-  // the dashboard itself shows whichever apply buttons the EPC is entitled to.
+  // The last step saves current_step 5 = "all steps done" → the Review page (there is no step-5).
+  if (b.status === "draft") {
+    const n = b.current_step || 1;
+    return n > ONBOARDING_STEPS.length ? "/onboarding/review" : `/onboarding/step-${Math.max(1, n)}`;
+  }
   if (portalAccess(b)) return "/dashboard";
   return "/status";
 }

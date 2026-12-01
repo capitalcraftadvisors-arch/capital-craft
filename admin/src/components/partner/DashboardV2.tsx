@@ -15,7 +15,8 @@ import { useRouter } from "next/navigation";
 import { NAVY_ACCENT } from "@/components/partner/PartnerShell";
 import WhatsAppButton from "@/components/partner/WhatsAppButton";
 import InsuranceDue from "@/components/partner/InsuranceDue";
-import { getBusiness, loanAccess, insuranceAccess } from "@/lib/auth";
+import { getBusiness, loanAccess, loanLocked, insuranceAccess } from "@/lib/auth";
+import LockedAction from "@/components/partner/LockedAction";
 import { canManageOrg, canWork, hasModule } from "@/lib/epc-roles";
 import { fetchSubscription, hasFeature } from "@/lib/subscription";
 import { remindPayment } from "@/lib/project-payments";
@@ -73,6 +74,7 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
   const me = getBusiness();
   const work = canWork(me), manage = canManageOrg(me);
   const seeLoans = loanAccess(me) && hasModule(me, "loans");
+  const lockedLoans = loanLocked(me) && hasModule(me, "loans");
   const seeIns = insuranceAccess(me) && hasModule(me, "insurance");
   const quotes = hasModule(me, "quotes");
 
@@ -186,6 +188,7 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
               Apply for loan
             </button>
           )}
+          {work && lockedLoans && <LockedAction label="Apply for loan" />}
         </div>
         <div className="relative shrink-0">
           <select value={period} onChange={(e) => pick(e.target.value as DashPeriod)}

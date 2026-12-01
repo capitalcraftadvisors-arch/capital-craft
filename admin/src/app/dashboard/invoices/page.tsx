@@ -14,7 +14,8 @@ import { InvoiceModal, CancelInvoice, PaidButton } from "@/components/partner/Pr
 import { NAVY } from "@/components/partner/PartnerShell";
 import { getBusiness } from "@/lib/auth";
 import { canManageOrg, canWork, isSiteStaff, portalV2 } from "@/lib/epc-roles";
-import { fetchSubscription, hasFeature, SUBSCRIPTION_MSG } from "@/lib/subscription";
+import { fetchSubscription, hasFeature, lockedMsg, planOn } from "@/lib/subscription";
+import { showPlanLock } from "@/components/partner/PlanLock";
 import { fmtDate } from "@/lib/dates";
 import { fmtRupees } from "@/lib/money";
 import { notify } from "@/lib/notify";
@@ -68,7 +69,8 @@ export default function InvoicesPage() {
       <ListToolbar>
         <SearchBox q={q} onQ={setQ} placeholder="Search number, customer" />
         {work && (
-          <button type="button" onClick={() => setForm({ invoice: null, start: {} })} disabled={!on} title={on ? undefined : SUBSCRIPTION_MSG}
+          <button type="button" onClick={() => (on ? setForm({ invoice: null, start: {} }) : showPlanLock("Invoices"))}
+            disabled={!on && !planOn(getBusiness())} aria-disabled={!on || undefined} title={on ? undefined : lockedMsg()}
             className={LIST_BTN} style={{ background: NAVY }}>
             + New invoice
           </button>

@@ -26,7 +26,12 @@ import { authHeaders, getBusiness, isMainAdmin } from "@/lib/auth";
 import { epcReviewPatch, approveEpcReview, epcLocked, invalidatePendingCount, saveEpcLenderState } from "@/lib/review";
 import AdminPendingPill from "@/components/AdminPendingPill";
 import { getDocumentUrl, deleteDocument, downloadDocument, saveDownload } from "@/lib/storage";
-import { BUSINESS_TYPE_LABEL, EPC_STATUS_LABEL, maskAcct, peopleHeading } from "@/lib/epc-labels";
+import {
+  BUSINESS_TYPE_LABEL, EPC_STATUS_LABEL, MONTHLY_INSTALLS_OPTIONS, SEGMENT_OPTIONS, SOLAR_EXPERIENCE_OPTIONS,
+  cityState, maskAcct, optionLabel, peopleHeading,
+} from "@/lib/epc-labels";
+import { referralLabel } from "@/lib/epc-stakeholders";
+import { fmtDob } from "@/lib/dates";
 import { logAudit } from "@/lib/auditLog";
 import { Period, inPeriod } from "@/lib/period";
 import LenderCell, { LenderMap } from "@/components/LenderCell";
@@ -165,14 +170,7 @@ function Inner() {
   const customers = refs.filter((r) => r.type === "customer");
   const suppliers = refs.filter((r) => r.type === "supplier");
   // "How did you know about us?" (referral_source is stored as a key).
-  const REFERRAL_LABELS: Record<string, string> = { facebook: "Facebook", instagram: "Instagram", website: "Website", linkedin: "LinkedIn", friend: "Friend", epc_partner: "EPC Partner", others: "Others" };
-  const referral = (() => {
-    const src = (biz?.referral_source as string | undefined) || "";
-    if (!src) return null;
-    const label = REFERRAL_LABELS[src] ?? src;
-    const other = (biz?.referral_source_other as string | undefined) || "";
-    return src === "others" && other ? `Others — ${other}` : label;
-  })();
+  const referral = referralLabel(biz?.referral_source, biz?.referral_source_other);
 
   // Shape the loaded lender rows into the LenderMap the shared dropdown expects.
   const lenderMap: LenderMap = useMemo(() => {
@@ -388,6 +386,7 @@ function Inner() {
     { k: "Mobile", v: biz.contact_mobile ? `+91 ${biz.contact_mobile}` : null, copy: biz.contact_mobile },
     { k: "Email", v: biz.contact_email, copy: biz.contact_email },
     { k: "PAN", v: biz.pan_number, copy: biz.pan_number },
+    { k: "How did you know about us?", v: referral, wrap: true },
     { k: "PM Surya Ghar", v: biz.pm_surya_ghar === "other" ? `Other · ${biz.pm_surya_ghar_other || "—"}` : biz.pm_surya_ghar ? cap(biz.pm_surya_ghar) : null },
     ...(biz.pm_surya_ghar === "yes" ? [{ k: "Surya Ghar installs", v: biz.pm_surya_ghar_capacity }] : []),
   ];
@@ -404,23 +403,29 @@ function Inner() {
       { k: "Father's Name", v: sx.father_name },
       { k: "Mobile No.", v: s.mobile ? `+91 ${s.mobile}` : null, copy: s.mobile },
       { k: "Email ID", v: s.email, copy: s.email },
-      { k: "DOB", v: sx.dob },
+      { k: "DOB", v: sx.dob ? fmtDob(sx.dob) : null },
       { k: "Aadhaar No.", v: sx.aadhaar_number },
       { k: "Address", v: sx.aadhaar_address, wrap: true },
     ];
   });
   const bankRows: FieldRow[] = [
-    { k: "Account", v: biz.bank_account_number ? maskAcct(biz.bank_account_number) : null, copy: biz.bank_account_number },
-    { k: "IFSC", v: biz.bank_ifsc, copy: biz.bank_ifsc },
-    { k: "Bank", v: biz.bank_name },
-    { k: "GST username", v: biz.gst_username, copy: biz.gst_username },
+    { k: "Account", v: biz.bank_account_number ? maskAcct(biz.bank_account_number) : null, copy: biz.bank_account_number, optional: true },
+    { k: "IFSC", v: biz.bank_ifsc, copy: biz.bank_ifsc, optional: true },
+    { k: "Bank", v: biz.bank_name, optional: true },
+    { k: "GST username", v: biz.gst_username, copy: biz.gst_username, optional: true },
   ];
+  const hasBank = bankRows.some((r) => r.v);
+  // References left onboarding too — shown only for EPCs that gave them.
   const referenceRows: FieldRow[] = [
-    { k: "How did you know about us?", v: referral, wrap: true },
     { k: "Customers", v: customers.map((c) => c.name).join(" · "), wrap: true, optional: true },
     { k: "Suppliers", v: suppliers.map((s) => s.name).join(" · "), wrap: true, optional: true },
   ];
   const infoRows: FieldRow[] = [
+    // The EPC's own answers (onboarding Step 2, 0148).
+    { k: "Location", v: cityState(biz.business_city, biz.business_state) },
+    { k: "Years in solar", v: optionLabel(SOLAR_EXPERIENCE_OPTIONS, biz.solar_experience) },
+    { k: "Monthly installs", v: optionLabel(MONTHLY_INSTALLS_OPTIONS, biz.avg_monthly_installations) },
+    { k: "Segment", v: optionLabel(SEGMENT_OPTIONS, biz.primary_segment) },
     { k: "Team size", v: fmtTeam(adminInfo) },
     { k: "Resi cap.", v: fmtCapacity(adminInfo?.capacity_residential, adminInfo?.capacity_residential_unit) },
     { k: "Comm cap.", v: fmtCapacity(adminInfo?.capacity_commercial, adminInfo?.capacity_commercial_unit) },
@@ -567,12 +572,16 @@ function Inner() {
                       </div>
                     )}
                   </Section>
-                  <Section card dropdown inline={stacked} icon={I.bank} title="Bank details" summary={fillOf(bankRows)}>
-                    <FieldCol title="Bank details" rows={bankRows} />
-                  </Section>
-                  <Section card dropdown inline={stacked} icon={I.star} title="References" summary={fillOf(referenceRows)}>
-                    <FieldCol title="References" rows={referenceRows} />
-                  </Section>
+                  {hasBank && (
+                    <Section card dropdown inline={stacked} icon={I.bank} title="Bank details">
+                      <FieldCol title="Bank details" rows={bankRows} />
+                    </Section>
+                  )}
+                  {refs.length > 0 && (
+                    <Section card dropdown inline={stacked} icon={I.star} title="References">
+                      <FieldCol title="References" rows={referenceRows} />
+                    </Section>
+                  )}
                   <Section card dropdown inline={stacked} icon={I.lock} title="Business info" summary={fillOf(infoRows)}>
                     <FieldCol title="Business info" rows={infoRows} />
                   </Section>

@@ -7,11 +7,11 @@ import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import Select from "@/components/ui/Select";
 import Card from "@/components/ui/Card";
-import WizardProgress from "@/components/WizardProgress";
+import StepShell, { STEP_CARD, nextStep } from "../_parts/StepShell";
 import { getBusiness, setBusiness, isImpersonating } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { EMAIL_RE } from "@/lib/validators";
-import { DESIGNATION_OPTIONS as STANDARD_OPTIONS } from "@/lib/epc-stakeholders";
+import { DESIGNATION_OPTIONS as STANDARD_OPTIONS, REFERRAL_OPTIONS } from "@/lib/epc-stakeholders";
 import { notify } from "@/lib/notify";
 
 // Designation choices for the dropdown. "Other" reveals a free-text field
@@ -55,6 +55,8 @@ type Form = {
   contact_mobile: string;       // read-only, set from login
   designation_choice: string;   // one of DESIGNATION_OPTIONS' values, or ""
   designation_custom: string;   // only used when designation_choice === "Other"
+  referral_source: string;      // "How did you know about us?" (moved here from the old References step)
+  referral_source_other: string;
 };
 
 // Split "First Last Rest" into { first: "First", last: "Last Rest" }.
@@ -88,11 +90,14 @@ export default function Step1Page() {
       contact_mobile: "",
       designation_choice: "",
       designation_custom: "",
+      referral_source: "",
+      referral_source_other: "",
     },
   });
 
   const designationChoice = watch("designation_choice");
   const showCustom = designationChoice === "Other";
+  const referral = watch("referral_source");
 
   useEffect(() => {
     const biz = getBusiness();
@@ -100,7 +105,7 @@ export default function Step1Page() {
     (async () => {
       const { data } = await supabase()
         .from("epc_business")
-        .select("contact_name, contact_email, contact_mobile, contact_designation")
+        .select("contact_name, contact_email, contact_mobile, contact_designation, referral_source, referral_source_other")
         .eq("id", biz.id)
         .maybeSingle();
 
@@ -116,6 +121,8 @@ export default function Step1Page() {
         designation_choice:
           stored === "" ? "" : isStandard ? stored : "Other",
         designation_custom: isStandard ? "" : stored,
+        referral_source: data?.referral_source ?? "",
+        referral_source_other: data?.referral_source_other ?? "",
       });
     })();
   }, [reset]);
@@ -130,6 +137,7 @@ export default function Step1Page() {
         : values.designation_choice;
 
     const contact_name = joinName(values.first_name, values.last_name);
+    const current_step = nextStep(biz.current_step, 1);
 
     setSaving(true);
     const { error } = await supabase()
@@ -138,12 +146,14 @@ export default function Step1Page() {
         contact_name,
         contact_email: values.contact_email.trim(),
         contact_designation: designation,
-        current_step: 2,
+        referral_source: values.referral_source || null,
+        referral_source_other: values.referral_source === "others" ? values.referral_source_other.trim() || null : null,
+        current_step,
       })
       .eq("id", biz.id);
     setSaving(false);
     if (error) return notify.error(error.message);
-    setBusiness({ ...biz, current_step: 2 });
+    setBusiness({ ...biz, current_step });
     router.push("/onboarding/step-2");
   }
 
@@ -154,36 +164,26 @@ export default function Step1Page() {
   const bypass = isImpersonating();
 
   return (
-    <>
-      {inSelfEdit && (
-        <button
-          type="button"
-          onClick={() => router.push("/status")}
-          className="inline-flex items-center gap-1 text-[13px] text-text-mid hover:text-text mb-4"
-        >
-          <span aria-hidden>←</span> Back to status
-        </button>
-      )}
-      <div className="mb-8"><WizardProgress current={1} /></div>
-
-      <div className="mb-6">
-        <h1 className="font-display text-[24px] sm:text-[28px] font-bold">
-          Identity details
-        </h1>
-        <p className="text-text-mid mt-1">
-          Tell us who we&rsquo;ll be working with.
-        </p>
-      </div>
-
-      <Card className="p-6 sm:p-7">
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-          <div>
+    <StepShell
+      title="Identity details"
+      subtitle={<>Tell us who we&rsquo;ll be working with.</>}
+      back={inSelfEdit ? { href: "/status", label: "Back to status" } : undefined}
+      actions={
+        <Button type="submit" form="onboarding-step-1" variant="primary" loading={saving}>
+          Save &amp; continue
+        </Button>
+      }
+    >
+      <Card className={STEP_CARD}>
+        <form id="onboarding-step-1" onSubmit={handleSubmit(onSubmit)} className="grid gap-4 lg:grid-cols-3">
+          <div className="lg:col-span-2">
             <label className="block mb-1.5 text-[13px] font-medium text-text-mid">
               POC Name (Point of Contact)
             </label>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-2">
               <Input
                 placeholder="First name"
+                aria-label="First name"
                 leftIcon={IconUser}
                 {...register("first_name", {
                   required: bypass ? false : "First name is required",
@@ -193,6 +193,7 @@ export default function Step1Page() {
               />
               <Input
                 placeholder="Last name"
+                aria-label="Last name"
                 leftIcon={IconUser}
                 {...register("last_name", {
                   required: bypass ? false : "Last name is required",
@@ -256,13 +257,21 @@ export default function Step1Page() {
             />
           )}
 
-          <div className="flex justify-end pt-2">
-            <Button type="submit" variant="primary" loading={saving}>
-              Save &amp; continue
-            </Button>
-          </div>
+          <Select
+            label="How did you know about us?"
+            placeholder="Select…"
+            options={REFERRAL_OPTIONS}
+            {...register("referral_source")}
+          />
+          {referral === "others" && (
+            <Input
+              label="Please specify"
+              {...register("referral_source_other", { maxLength: { value: 120, message: "Too long" } })}
+              error={errors.referral_source_other?.message}
+            />
+          )}
         </form>
       </Card>
-    </>
+    </StepShell>
   );
 }

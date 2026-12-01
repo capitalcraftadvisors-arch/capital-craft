@@ -19,7 +19,8 @@ import DateField from "@/components/ui/DateField";
 import Modal, { OVERLAY } from "@/components/ui/Modal";
 import { getBusiness } from "@/lib/auth";
 import { canManageOrg, isSiteStaff, portalV2 } from "@/lib/epc-roles";
-import { fetchSubscription, hasFeature, SUBSCRIPTION_MSG } from "@/lib/subscription";
+import { fetchSubscription, hasFeature, lockedMsg, planOn } from "@/lib/subscription";
+import { showPlanLock } from "@/components/partner/PlanLock";
 import { fetchKyc, fetchOrgSettings } from "@/lib/org-settings";
 import { INDIA_STATES, stateOfGstin } from "@/lib/india-states";
 import { addDays, localIsoDate, fmtDate } from "@/lib/dates";
@@ -31,11 +32,14 @@ import {
   INVOICE_STATUS_LABEL, INVOICE_STATUS_PILL, type InvoiceStart, type InvoiceRow,
 } from "@/lib/invoices";
 
-/** A paid-feature action: a link-style button, or a lock with SUBSCRIPTION_MSG without the subscription. */
-export function PaidButton({ on, busy, label, onClick, className = "" }: { on: boolean; busy?: boolean; label: string; onClick: () => void; className?: string }) {
+/** A paid-feature action (Invoices): a link-style button, or a lock that says whom to contact
+ *  without the subscription (on the plan it opens the pop-up). */
+export function PaidButton({ on, busy, label, onClick, className = "", feature = "Invoices" }: { on: boolean; busy?: boolean; label: string; onClick: () => void; className?: string; feature?: string }) {
+  const plan = !on && planOn(getBusiness());
   return (
-    <button type="button" onClick={(e) => { e.stopPropagation(); if (on) onClick(); }} disabled={!on || busy}
-      title={on ? undefined : SUBSCRIPTION_MSG}
+    <button type="button" onClick={(e) => { e.stopPropagation(); if (on) onClick(); else if (plan) showPlanLock(feature); }}
+      disabled={busy || (!on && !plan)} aria-disabled={plan || undefined}
+      title={on ? undefined : lockedMsg()}
       className={["inline-flex items-center gap-1.5 text-[13px] font-semibold whitespace-nowrap disabled:opacity-60",
         on ? "text-navy hover:underline" : "text-text-muted cursor-not-allowed", className].join(" ")}>
       {!on && <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>}

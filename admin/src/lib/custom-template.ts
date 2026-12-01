@@ -18,6 +18,9 @@ export function customState(t: CustomTemplateRow): CustomState {
 // stays locked, and WhatsApp sending stays closed (e-mail is open).
 export const SUBSCRIPTION_MSG = "Please contact your relationship manager for services.";
 export const CUSTOM_LOCKED_MSG = "Your custom template is ready. Buy the premium subscription to use it.";
+// The same two on the Partner Portal plan (lib/subscription planOn — for now the demo EPC only).
+export const PLAN_LOCKED_MSG = "Contact the Capital Craft team to unlock this.";
+export const CUSTOM_PLAN_LOCKED_MSG = "Your custom template is ready. Contact the Capital Craft team to unlock it.";
 
 /** What the main admin is asked before Ready / Unlock (EPC profile + Pendings). */
 export const READY_CONFIRM = `Mark the custom template ready?\n\nThe EPC sees "${CUSTOM_LOCKED_MSG}" It stays locked until you unlock it.`;

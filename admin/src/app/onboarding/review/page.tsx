@@ -4,24 +4,40 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
-import WizardProgress from "@/components/WizardProgress";
-import { getBusiness, setBusiness, isImpersonating, authHeaders } from "@/lib/auth";
+import StepShell from "../_parts/StepShell";
+import { getBusiness, setBusiness, isImpersonating, endImpersonation, authHeaders, routeForBusiness } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { PAN_RE } from "@/lib/validators";
 import { notify } from "@/lib/notify";
+import { referralLabel } from "@/lib/epc-stakeholders";
+import {
+  BUSINESS_TYPE_LABEL, MONTHLY_INSTALLS_OPTIONS, SEGMENT_OPTIONS, SOLAR_EXPERIENCE_OPTIONS,
+  cityState, optionLabel, peopleHeading,
+} from "@/lib/epc-labels";
 
 type BizFull = {
   contact_name: string | null;
   contact_mobile: string | null;
+  contact_email: string | null;
   contact_designation: string | null;
+  referral_source: string | null;
+  referral_source_other: string | null;
   business_type: string | null;
+  trade_name: string | null;
   pan_number: string | null;
+  gstin_number: string | null;
+  business_city: string | null;
+  business_state: string | null;
+  solar_experience: string | null;
+  avg_monthly_installations: string | null;
+  primary_segment: string | null;
   stakeholders: { id: string; name: string; designation: string }[] | null;
-  business_references: { type: string; name: string; mobile: string }[] | null;
-  bank_account_number: string | null;
-  bank_ifsc: string | null;
-  bank_name: string | null;
 };
+
+const COLS =
+  "contact_name, contact_mobile, contact_email, contact_designation, referral_source, referral_source_other, " +
+  "business_type, trade_name, pan_number, gstin_number, business_city, business_state, solar_experience, " +
+  "avg_monthly_installations, primary_segment, stakeholders";
 
 export default function ReviewPage() {
   const router = useRouter();
@@ -32,14 +48,8 @@ export default function ReviewPage() {
     const b = getBusiness();
     if (!b) return;
     (async () => {
-      const { data } = await supabase()
-        .from("epc_business")
-        .select(
-          "contact_name, contact_mobile, contact_designation, business_type, pan_number, stakeholders, business_references, bank_account_number, bank_ifsc, bank_name",
-        )
-        .eq("id", b.id)
-        .maybeSingle();
-      setBiz(data as BizFull);
+      const { data } = await supabase().from("epc_business").select(COLS).eq("id", b.id).maybeSingle();
+      setBiz(data as unknown as BizFull);
     })();
   }, []);
 
@@ -70,7 +80,7 @@ export default function ReviewPage() {
 
     // Two paths:
     //   1. Initial submit (status='draft' coming in) — flip status to
-    //      under_review + submitted_at, redirect to /status as before.
+    //      under_review + submitted_at; the EPC lands in its Partner Portal.
     //   2. Self-edit submit (status='under_review' AND a snapshot exists in
     //      localStorage from the "Edit Dashboard" click) — call
     //      /api/epc/submit-self-edit which writes audit rows for whatever
@@ -81,9 +91,9 @@ export default function ReviewPage() {
     if (isSelfEdit) {
       let snap: string | null = null;
       try { snap = localStorage.getItem("cc_self_edit_snapshot"); } catch { /* blocked */ }
-      // No snapshot = not an edit started from Status → Edit (e.g. Back from /status
-      // after the first submit) — nothing to send, and the one-time edit stays unused.
-      if (!snap) { setSubmitting(false); router.replace("/status"); return; }
+      // No snapshot = not an edit started from Status → Edit — nothing to send,
+      // and the one-time edit stays unused.
+      if (!snap) { setSubmitting(false); router.replace(routeForBusiness(b)); return; }
       const before = JSON.parse(snap);
       const res = await fetch("/api/epc/submit-self-edit", {
         method: "POST",
@@ -97,20 +107,27 @@ export default function ReviewPage() {
       }
       localStorage.removeItem("cc_self_edit_snapshot");
       // Update cached business so AuthGuard reflects the lock.
-      setBusiness({ ...b, status: "under_review", epc_self_edited: true });
-      router.replace("/status"); // Back doesn't return to the submitted review
+      const next = { ...b, status: "under_review" as const, epc_self_edited: true };
+      setBusiness(next);
+      router.replace(routeForBusiness(next)); // Back doesn't return to the submitted review
       return;
     }
 
-    // Initial submit — preserves the original behavior.
     const { error } = await supabase()
       .from("epc_business")
       .update({ status: "under_review", submitted_at: new Date().toISOString() })
       .eq("id", b.id);
     setSubmitting(false);
     if (error) return notify.error(error.message);
+    if (isImpersonating()) {
+      // The Capital Craft team added this EPC on its behalf — back to the team's
+      // own login, on the EPC's profile (never the EPC's portal under the team's login).
+      endImpersonation();
+      router.replace(`/admin/epc/${b.id}/view`);
+      return;
+    }
     setBusiness({ ...b, status: "under_review" });
-    router.replace("/status"); // Back doesn't return to the submitted review
+    router.replace("/dashboard"); // straight into the Partner Portal; Back doesn't return here
   }
 
   if (!biz) {
@@ -118,80 +135,66 @@ export default function ReviewPage() {
   }
 
   const missing = missingRequired(biz);
+  const people = biz.stakeholders ?? [];
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => router.push("/onboarding/step-6")}
-        className="inline-flex items-center gap-1 text-[13px] text-text-mid hover:text-text mb-4"
-      >
-        <span aria-hidden>←</span> Back
-      </button>
-      <div className="mb-8"><WizardProgress current={7} /></div>
-
-      <div className="mb-6">
-        <h1 className="font-display text-[24px] sm:text-[28px] font-bold">Review &amp; submit</h1>
-        <p className="text-text-mid mt-1">
-          Check everything before you send your profile for verification.
-        </p>
-      </div>
-
+    <StepShell
+      title="Review & submit"
+      subtitle="Check everything before you send your profile for verification."
+      back={{ href: "/onboarding/step-4" }}
+      actions={
+        <>
+          <Button type="button" variant="outline" onClick={() => router.push("/onboarding/step-1")}>
+            Edit details
+          </Button>
+          <Button type="button" variant="grad" loading={submitting} onClick={submit}>
+            {getBusiness()?.status === "under_review" ? "Submit changes" : "Submit for verification"}
+          </Button>
+        </>
+      }
+    >
       {missing.length > 0 && (
-        <Card className="p-5 mb-5 border-red-200 bg-red-50">
+        <Card className="p-4 mb-4 border-red-200 bg-red-50">
           <p className="text-[13px] text-red-700">
             Missing required fields: {missing.join(", ")}.
           </p>
         </Card>
       )}
 
-      <div className="space-y-5">
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 items-start">
         <Section title="Identity">
           <Row k="Name" v={biz.contact_name} />
           <Row k="Mobile" v={biz.contact_mobile} />
+          <Row k="Email" v={biz.contact_email} />
           <Row k="Designation" v={biz.contact_designation} />
+          <Row k="How did you know about us?" v={referralLabel(biz.referral_source, biz.referral_source_other)} />
         </Section>
 
         <Section title="Business">
-          <Row k="Type" v={biz.business_type} />
+          <Row k="Type" v={biz.business_type ? BUSINESS_TYPE_LABEL[biz.business_type] ?? biz.business_type : null} />
+          <Row k="Trade name" v={biz.trade_name} />
           <Row k="PAN" v={biz.pan_number} />
+          <Row k="GSTIN" v={biz.gstin_number} />
+          <Row k="Location" v={cityState(biz.business_city, biz.business_state)} />
+          <Row k="Years in solar" v={optionLabel(SOLAR_EXPERIENCE_OPTIONS, biz.solar_experience)} />
+          <Row k="Monthly installations" v={optionLabel(MONTHLY_INSTALLS_OPTIONS, biz.avg_monthly_installations)} />
+          <Row k="Segment" v={optionLabel(SEGMENT_OPTIONS, biz.primary_segment)} />
         </Section>
 
-        <Section title="Stakeholders">
-          {(biz.stakeholders ?? []).length === 0 ? <Empty /> : (biz.stakeholders ?? []).map((s) => (
+        <Section title={peopleHeading(biz.business_type)}>
+          {people.length === 0 ? <Empty /> : people.map((s) => (
             <Row key={s.id} k={s.name} v={s.designation} />
           ))}
         </Section>
-
-        <Section title="Bank">
-          <Row k="Account" v={biz.bank_account_number} />
-          <Row k="IFSC" v={biz.bank_ifsc} />
-          <Row k="Bank Name" v={biz.bank_name} />
-        </Section>
-
-        <Section title="References">
-          {(biz.business_references ?? []).length === 0 ? <Empty /> : (biz.business_references ?? []).map((r, i) => (
-            <Row key={i} k={`${r.type} — ${r.name}`} v={r.mobile} />
-          ))}
-        </Section>
       </div>
-
-      <div className="mt-6 flex flex-col sm:flex-row gap-3 sm:justify-end">
-        <Button type="button" variant="outline" onClick={() => router.push("/onboarding/step-1")}>
-          Edit details
-        </Button>
-        <Button type="button" variant="grad" loading={submitting} onClick={submit}>
-          {getBusiness()?.status === "under_review" ? "Submit changes" : "Submit for verification"}
-        </Button>
-      </div>
-    </>
+    </StepShell>
   );
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <Card className="p-6">
-      <h3 className="font-display font-semibold text-[16px] mb-3">{title}</h3>
+    <Card className="p-5">
+      <h3 className="font-display font-semibold text-[16px] text-navy-ink mb-3">{title}</h3>
       <dl className="grid gap-1.5">{children}</dl>
     </Card>
   );
@@ -199,7 +202,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 function Row({ k, v }: { k: string; v: string | null | undefined }) {
   return (
     <div className="flex gap-4 text-[13px]">
-      <dt className="text-text-muted min-w-[100px]">{k}</dt>
+      <dt className="text-text-muted min-w-[140px]">{k}</dt>
       <dd className="text-text">{v || <span className="text-text-muted">—</span>}</dd>
     </div>
   );

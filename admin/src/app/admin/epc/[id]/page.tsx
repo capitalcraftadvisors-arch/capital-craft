@@ -32,7 +32,10 @@ import { supabase } from "@/lib/supabase";
 import { logAudit } from "@/lib/auditLog";
 import { notify } from "@/lib/notify";
 import { EMAIL_RE, PAN_RE, IFSC_RE, ACCOUNT_RE, GSTIN_RE } from "@/lib/validators";
-import { EPC_STATUS_LABEL } from "@/lib/epc-labels";
+import {
+  BUSINESS_TYPE_OPTIONS, EPC_STATUS_LABEL, MONTHLY_INSTALLS_OPTIONS, SEGMENT_OPTIONS, SOLAR_EXPERIENCE_OPTIONS, optionLabel,
+} from "@/lib/epc-labels";
+import { INDIA_STATES } from "@/lib/india-states";
 import {
   DESIGNATION_OPTIONS, REFERRAL_OPTIONS, normalizeStakeholderKeepId,
   type EpcReference as Reference, type Stakeholder,
@@ -42,12 +45,7 @@ import ReferencesEditor from "./_parts/ReferencesEditor";
 
 type Biz = Record<string, any>;
 
-const BUSINESS_TYPE_OPTIONS = [
-  { value: "proprietorship", label: "Proprietorship" },
-  { value: "pvt_ltd",        label: "Private Limited" },
-  { value: "partnership",    label: "Partnership" },
-  { value: "llp",            label: "LLP" },
-];
+const STATE_OPTIONS = INDIA_STATES.map((s) => ({ value: s, label: s }));
 
 const PM_SURYA_GHAR_OPTIONS = [
   { value: "yes",   label: "Yes" },
@@ -258,6 +256,43 @@ function Inner() {
               hint="Number of installations — e.g. 25."
             />
           )}
+          {/* The business profile answers (onboarding Step 2, 0148). */}
+          <EditableField
+            label="City"
+            value={biz.business_city}
+            onSave={saveField("business_city")}
+          />
+          <EditableField
+            label="State"
+            value={biz.business_state}
+            options={STATE_OPTIONS}
+            inlineSelect
+            onSave={saveField("business_state")}
+          />
+          <EditableField
+            label="Years in solar business"
+            value={biz.solar_experience}
+            display={(v) => optionLabel(SOLAR_EXPERIENCE_OPTIONS, v) ?? ""}
+            options={SOLAR_EXPERIENCE_OPTIONS}
+            inlineSelect
+            onSave={saveField("solar_experience")}
+          />
+          <EditableField
+            label="Average monthly installations"
+            value={biz.avg_monthly_installations}
+            display={(v) => optionLabel(MONTHLY_INSTALLS_OPTIONS, v) ?? ""}
+            options={MONTHLY_INSTALLS_OPTIONS}
+            inlineSelect
+            onSave={saveField("avg_monthly_installations")}
+          />
+          <EditableField
+            label="Primary business segment"
+            value={biz.primary_segment}
+            display={(v) => optionLabel(SEGMENT_OPTIONS, v) ?? ""}
+            options={SEGMENT_OPTIONS}
+            inlineSelect
+            onSave={saveField("primary_segment")}
+          />
           <EditableField
             label="Service"
             value={biz.service_type}

@@ -14,13 +14,11 @@ type Props = {
   //   any        — anyone with a valid session
   //   admin      — matches business_type='admin'
   //   draft      — matches status='draft'
-  //   approved   — DECOUPLED from admin.status. Matches iff loan_app_unlocked=true
-  //                (grandfathered OR any lender approved). Used only by
-  //                /dashboard.
-  //   status     — the "Under review" page. Matches iff loan_app_unlocked
-  //                is NOT true and status is one of under_review/on_hold/
-  //                rejected/approved (admin still tracks the last two
-  //                internally; the EPC just sees "Under review").
+  //   approved   — the Partner Portal (/dashboard…). Matches iff portalAccess:
+  //                any submitted EPC (under_review / on_hold / approved) or one
+  //                with loans / insurance open (lib/auth). Locked parts show locked.
+  //   status     — the "Under review" page. Matches a submitted EPC WITHOUT
+  //                portal access — in practice a rejected one.
   //   self_edit  — epc_self_edited=false, for the one-time wizard re-entry.
   //                Available across submitted statuses (under_review /
   //                on_hold / approved / rejected). Once the EPC uses the
@@ -116,8 +114,7 @@ function matches(b: Business, allow: Allow[]): boolean {
   if (b.business_type === "admin") return allow.includes("admin");
   if (b.status === "draft") return allow.includes("draft");
 
-  // Portal dashboard: decoupled from admin.status. Loan OR insurance access
-  // grants entry to a page tagged "approved".
+  // Partner Portal: a submitted EPC, or one with loans / insurance open.
   if (allow.includes("approved") && portalAccess(b)) return true;
 
   // Everything else routes through the "Under review" bucket. If the EPC has

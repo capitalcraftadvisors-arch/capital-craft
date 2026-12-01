@@ -8,7 +8,7 @@
 import { supabase } from "./supabase";
 import { getBusiness } from "./auth";
 import { getCached, invalidate, setCached } from "./list-cache";
-import { fetchSubscription, hasFeature, SUBSCRIPTION_MSG } from "./subscription";
+import { fetchSubscription, hasFeature, lockedMsg } from "./subscription";
 import { fetchEpcName } from "./epc-name";
 import { fmtRupees } from "./money";
 import { ORG_V2_COLS, type OrgProfile } from "./org-profile";
@@ -152,7 +152,7 @@ export async function remindPayment(p: { customer: string; mobile: string | null
   if (win) win.opener = null;
   try {
     const [sub, upi, org] = await Promise.all([fetchSubscription(), fetchUpiId(), fetchEpcName()]);
-    if (!hasFeature(sub, "whatsapp")) throw new Error(SUBSCRIPTION_MSG);
+    if (!hasFeature(sub, "whatsapp")) throw new Error(lockedMsg());
     const lines = [`Namaste ${p.customer.trim()} ji,`, "",
       `Aapke solar project ka ${fmtRupees(p.balance)} ka payment abhi baaki hai. Kripya jald se jald payment kar dein.`];
     if (upi) lines.push("", `UPI ID: ${upi}`);

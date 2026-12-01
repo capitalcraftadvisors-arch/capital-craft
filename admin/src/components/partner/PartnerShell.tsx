@@ -5,10 +5,18 @@
 // Settings, Log out). The dashboard switches its own sections in place
 // (onSection); every other page links back to them (/dashboard?s=<section>).
 // The name and logo come from the cached read in lib/epc-name — no extra request.
+//
+// An EPC on the plan (lib/subscription planOn — for now the demo EPC, Pri Solars)
+// gets a grouped sidebar instead: 5 groups (Overview, My Business, Financing &
+// Insurance, Business Insights, My Account), the open group's tabs under the
+// header. A tab outside the plan shows a lock and opens a "locked" panel.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
-import { logout, getBusiness, greetingName, loanAccess, insuranceAccess } from "@/lib/auth";
+import { usePathname, useRouter } from "next/navigation";
+import { logout, getBusiness, greetingName, loanAccess, loanLocked, insuranceAccess, LOAN_LOCKED_MSG, type Business } from "@/lib/auth";
+import { PLAN_LOCKED_MSG, planLocked, planOn, type PlanFeature } from "@/lib/subscription";
+import { PlanLockHost } from "@/components/partner/PlanLock";
+import { I } from "@/components/view/ViewKit";
 import { fetchEpcName, fetchEpcLogo, shortEpcName } from "@/lib/epc-name";
 import { orgImageUrl } from "@/lib/org-profile";
 import { fetchQuoteTemplate, type QuoteTemplate } from "@/lib/quotation-template";
@@ -19,10 +27,18 @@ import { useCloseOnOutsideClick } from "@/lib/use-close-on-outside-click";
 
 export const NAVY = "#14235c", NAVY_ACCENT = "#1e3a8a";
 
-export type PartnerSection = "home" | "loans" | "insurance" | "emi" | "documents" | "quotation" | "customers" | "leads" | "projects" | "invoices" | "settings";
-export const PARTNER_SECTIONS: PartnerSection[] = ["home", "loans", "insurance", "emi", "documents", "customers"];
+export type PartnerSection = "home" | "loans" | "insurance" | "emi" | "documents" | "quotation" | "customers" | "leads" | "projects" | "invoices" | "settings"
+  // The plan's grouped sidebar: its in-place tabs on /dashboard …
+  | "tracking" | "lenders" | "eligibility" | "plan" | "support"
+  // … and its tabs outside the plan (a locked panel; "team" is the Users page).
+  | "customer_db" | "lead_insights" | "quote_insights" | "project_insights" | "finance_insights" | "reports" | "team";
+export const PARTNER_SECTIONS: PartnerSection[] = [
+  "home", "loans", "insurance", "emi", "documents", "customers",
+  "tracking", "lenders", "eligibility", "plan", "support",
+  "customer_db", "lead_insights", "quote_insights", "project_insights", "finance_insights", "reports",
+];
 
-const ICON: Record<PartnerSection, ReactNode> = {
+const ICON: Partial<Record<PartnerSection, ReactNode>> = {
   home: <path d="M3 10.5 12 3l9 7.5M5 9.5V21h14V9.5" />,
   loans: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></>,
   insurance: <path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z" />,
@@ -37,6 +53,73 @@ const ICON: Record<PartnerSection, ReactNode> = {
 };
 
 const SETTINGS_HREF = "/dashboard/settings/organization";
+const USERS_HREF = "/dashboard/settings/users";
+
+// ── The plan's grouped sidebar ───────────────────────────────────────────────
+type Tab = {
+  key: PartnerSection; label: string; show: boolean; href?: string;
+  /** Outside the plan → a locked panel, and the pop-up / panel name it by `name`. */
+  plan?: PlanFeature; name?: string;
+  /** Why it shows a lock (outside the plan, or loans before approval). */
+  why?: string;
+};
+type Group = { key: string; label: string; icon: ReactNode; tabs: Tab[] };
+
+const GROUP_ICON = {
+  business: <><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M16 20V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v15" /></>,
+  finance: <><path d="M3 10h18M5 10V20M19 10V20M9 10v10M15 10v10M3 20h18" /><path d="M12 3 3 8h18z" /></>,
+  insights: <><path d="M3 3v18h18" /><path d="M7 15l4-4 3 3 6-7" /></>,
+  account: <><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>,
+};
+
+function planGroups(me: Business | null, o: { quotes: boolean; manage: boolean }): Group[] {
+  const locked = (key: PartnerSection, label: string, plan: PlanFeature, name = label): Tab =>
+    ({ key, label, show: true, plan, name, why: planLocked(me, plan) ? PLAN_LOCKED_MSG : undefined });
+  const loans = hasModule(me, "loans") && (loanAccess(me) || loanLocked(me));
+  return [
+    { key: "overview", label: "Overview", icon: ICON.home, tabs: [
+      { key: "home", label: "Overview", show: true },
+      { key: "documents", label: "Document pending", show: true },
+    ] },
+    { key: "business", label: "My Business", icon: GROUP_ICON.business, tabs: [
+      { key: "leads", label: "Leads Management", show: true, href: "/dashboard/leads" },
+      { key: "quotation", label: "Quotation Builder", show: o.quotes, href: "/dashboard/quotes" },
+      { key: "invoices", label: "Invoice Management", show: true, href: "/dashboard/invoices" },
+      { key: "projects", label: "Project Management", show: true, href: "/dashboard/projects" },
+      locked("customer_db", "Customer Database", "customer_db"),
+    ] },
+    { key: "finance", label: "Financing & Insurance", icon: GROUP_ICON.finance, tabs: [
+      { key: "loans", label: "Loan Applications", show: loans, why: loanLocked(me) ? LOAN_LOCKED_MSG : undefined },
+      { key: "tracking", label: "Loan Case Tracking", show: loans },
+      { key: "lenders", label: "Lender Options", show: true },
+      { key: "insurance", label: "Insurance", show: insuranceAccess(me) && hasModule(me, "insurance") },
+      { key: "emi", label: "EMI Calculator", show: true },
+    ] },
+    { key: "insights", label: "Business Insights", icon: GROUP_ICON.insights, tabs: [
+      locked("lead_insights", "Lead Conversion", "insights"),
+      locked("quote_insights", "Quotation", "insights", "Quotation insights"),
+      locked("project_insights", "Project", "insights", "Project insights"),
+      locked("finance_insights", "Financing Analytics", "insights"),
+      locked("reports", "Business Reports", "reports"),
+    ] },
+    { key: "account", label: "My Account", icon: GROUP_ICON.account, tabs: [
+      { key: "settings", label: "Business Profile", show: o.manage, href: SETTINGS_HREF },
+      { ...locked("team", "Team Members", "team"), show: o.manage, href: USERS_HREF },
+      { key: "eligibility", label: "Financial Eligibility Status", show: true },
+      { key: "plan", label: "Subscription & Billing", show: true },
+      { key: "support", label: "Help & Support", show: true },
+    ] },
+  ];
+}
+
+/** The name of a plan tab this EPC can't open (its locked panel shows it), or null. */
+export function planLockedTab(me: Business | null, key: PartnerSection): string | null {
+  for (const g of planGroups(me, { quotes: true, manage: true })) {
+    const t = g.tabs.find((x) => x.key === key);
+    if (t?.plan && planLocked(me, t.plan)) return t.name ?? t.label;
+  }
+  return null;
+}
 
 export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, title, children }: {
   active: PartnerSection | null;
@@ -65,12 +148,12 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
   const badgeOf = (k: PartnerSection) => (k === "documents" ? badge : k === "leads" ? due : 0);
   // A staff login sees only its modules (lib/epc-roles); Settings is the owner's / admins';
   // Site staff (0128) only their projects.
-  const nav: { key: PartnerSection; label: string; show: boolean; href?: string }[] = [
+  const nav: { key: PartnerSection; label: string; show: boolean; href?: string; locked?: boolean }[] = [
     { key: "home", label: "Dashboard", show: !site },
     { key: "leads", label: "Leads", show: v2 && !site, href: "/dashboard/leads" },
     { key: "projects", label: "Projects", show: v2, href: "/dashboard/projects" },
     { key: "invoices", label: "Invoices", show: v2 && !site, href: "/dashboard/invoices" },
-    { key: "loans", label: "Loans", show: loanAccess(me) && hasModule(me, "loans") },
+    { key: "loans", label: "Loans", show: (loanAccess(me) || loanLocked(me)) && hasModule(me, "loans"), locked: loanLocked(me) },
     { key: "insurance", label: "Insurance", show: insuranceAccess(me) && hasModule(me, "insurance") },
     { key: "documents", label: "Document pending", show: !site },
     { key: "emi", label: "EMI calculator", show: !site },
@@ -87,6 +170,27 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
     else router.push(n.key === "home" ? "/dashboard" : `/dashboard?s=${n.key}`);
   };
   const countPill = (n: number) => (n > 9 ? "9+" : String(n));
+
+  // On the plan: the groups, and the open group's tabs (Site staff keep their one page).
+  const path = usePathname();
+  const grouped = planOn(me) && !site;
+  const here: PartnerSection | null = path?.startsWith(USERS_HREF) ? "team" : active;
+  const groups = grouped
+    ? planGroups(me, { quotes, manage }).map((g) => ({ ...g, tabs: g.tabs.filter((t) => t.show) })).filter((g) => g.tabs.length > 0)
+    : [];
+  const openGroup = groups.find((g) => g.tabs.some((t) => t.key === here)) ?? null;
+  type RailItem = { key: string; label: string; icon: ReactNode; on: boolean; badge: number; why?: string; go: () => void };
+  const rail: RailItem[] = grouped
+    ? groups.map((g) => ({
+        key: g.key, label: g.label, icon: g.icon, on: g === openGroup,
+        badge: g.tabs.reduce((n, t) => n + badgeOf(t.key), 0),
+        why: g.tabs.every((t) => t.plan && t.why) ? PLAN_LOCKED_MSG : undefined,
+        go: () => go(g.tabs[0]),
+      }))
+    : items.map((n) => ({
+        key: n.key, label: n.label, icon: ICON[n.key], on: active === n.key, badge: badgeOf(n.key),
+        why: n.locked ? LOAN_LOCKED_MSG : undefined, go: () => go(n),
+      }));
 
   return (
     <div className="min-h-screen flex bg-bg-soft">
@@ -105,19 +209,20 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
             </span>
           </a>
           <nav className="flex flex-col gap-1 flex-1">
-            {items.map((n) => {
-              const on = active === n.key;
-              const b = badgeOf(n.key);
+            {rail.map((n) => {
+              const on = n.on;
+              const b = n.badge;
               return (
-                <button key={n.key} onClick={() => go(n)} title={n.label} aria-label={n.label}
+                <button key={n.key} onClick={n.go} title={n.why ? `${n.label} · ${n.why}` : n.label} aria-label={n.label} aria-current={on ? "page" : undefined}
                   className={["relative w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-medium transition-colors justify-center group-hover/side:justify-start", on ? "bg-white/15 text-white" : "text-white/70 hover:bg-white/10 hover:text-white"].join(" ")}>
                   <span className="relative shrink-0">
-                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{ICON[n.key]}</svg>
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{n.icon}</svg>
                     {b > 0 && (
                       <span className="group-hover/side:hidden absolute -top-2 -right-2 min-w-[16px] h-[16px] px-1 grid place-items-center rounded-full bg-red-600 text-white text-[9px] font-bold leading-none">{countPill(b)}</span>
                     )}
                   </span>
                   <span className="hidden group-hover/side:inline whitespace-nowrap">{n.label}</span>
+                  {n.why && <span aria-hidden className="hidden group-hover/side:inline-flex ml-auto text-white/50">{I.lock}</span>}
                   {b > 0 && (
                     <span className="hidden group-hover/side:grid ml-auto min-w-[18px] h-[18px] px-1 place-items-center rounded-full bg-red-600 text-white text-[10px] font-bold leading-none">{countPill(b)}</span>
                   )}
@@ -136,11 +241,12 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
         {/* Mobile top nav */}
         <div className="md:hidden text-white px-4 py-3 flex items-center gap-3 overflow-x-auto" style={{ background: NAVY }}>
           <img src="/brand/capital-craft-mark.png" alt="" className="w-7 h-7 rounded-md bg-white object-contain p-0.5 shrink-0" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />
-          {items.map((n) => (
-            <button key={n.key} onClick={() => go(n)} className={["relative text-[13px] whitespace-nowrap px-2 py-1 rounded-lg", active === n.key ? "bg-white/20" : "text-white/70"].join(" ")}>
+          {rail.map((n) => (
+            <button key={n.key} onClick={n.go} aria-current={n.on ? "page" : undefined} className={["relative text-[13px] whitespace-nowrap px-2 py-1 rounded-lg", n.on ? "bg-white/20" : "text-white/70"].join(" ")}>
               {n.label}
-              {badgeOf(n.key) > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 grid place-items-center rounded-full bg-red-600 text-white text-[9px] font-bold leading-none">{countPill(badgeOf(n.key))}</span>
+              {n.why && <span aria-hidden className="inline-flex ml-1 align-middle text-white/50">{I.lock}</span>}
+              {n.badge > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 grid place-items-center rounded-full bg-red-600 text-white text-[9px] font-bold leading-none">{countPill(n.badge)}</span>
               )}
             </button>
           ))}
@@ -152,7 +258,28 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
             onSettings={manage ? () => router.push(SETTINGS_HREF) : null} onLogout={() => { logout(); router.replace("/login"); }} />
         </header>
 
+        {openGroup && openGroup.tabs.length > 1 && (
+          <nav aria-label={openGroup.label} className="px-5 sm:px-8 pt-1">
+            <div className="flex gap-1 overflow-x-auto border-b border-line">
+              {openGroup.tabs.map((t) => {
+                const on = t.key === here;
+                const b = badgeOf(t.key);
+                return (
+                  <button key={t.key} type="button" onClick={() => go(t)} aria-current={on ? "page" : undefined} title={t.why}
+                    className={["inline-flex items-center gap-1.5 px-3.5 py-2.5 -mb-px border-b-2 text-[13.5px] font-semibold whitespace-nowrap transition-colors",
+                      on ? "border-navy text-navy" : "border-transparent text-text-mid hover:text-text"].join(" ")}>
+                    {t.why && <span aria-hidden className="inline-flex text-text-muted">{I.lock}</span>}
+                    {t.label}
+                    {b > 0 && <span className="min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-red-600 text-white text-[10px] font-bold leading-none">{countPill(b)}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        )}
+
         {children}
+        <PlanLockHost />
       </div>
     </div>
   );

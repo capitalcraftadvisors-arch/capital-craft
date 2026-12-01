@@ -1,20 +1,27 @@
 // POST /api/admin/epc/[id]/extract-stakeholder   multipart { file, kind }
 //   kind: 'pan' | 'aadhaar_front' | 'aadhaar_back'
 //
-// Reads a stakeholder's just-uploaded PAN or Aadhaar with Gemini (Vision
-// fallback) and returns the extracted fields — the client merges them into the
-// stakeholder's epc_business.stakeholders JSONB (filling only empty fields).
-// NO DB write here. Admin-only.
+// Reads a member's just-uploaded PAN or Aadhaar — Gemini first, Google Vision +
+// the regex parsers when Gemini gives nothing — and returns the fields read; the
+// client fills that member's EMPTY fields (lib/epc-stakeholders ocrPatch). NO DB
+// or storage write here.
 //
-//   pan           → { name, father_name, dob }
-//   aadhaar_front → { name, dob, gender, aadhaar_number }
-//   aadhaar_back  → { care_of, address }
+// Who: the Capital Craft team for any EPC; an EPC only for its own members
+// ([id] = its own business — onboarding Step 3 reads the documents first).
+//
+//   pan           → { name, father_name, dob, pan }
+//   aadhaar_front → { name, dob, aadhaar_number, address }   (an e-Aadhaar has both sides)
+//   aadhaar_back  → { address, … }
 
 import { NextRequest, NextResponse } from "next/server";
 import sharp from "sharp";
 import { err, requireLogin } from "@/lib/api";
+import { UUID_RE } from "@/lib/validators";
 import { geminiExtractPan } from "@/lib/doc-extractors";
-import { geminiExtractAadhaar } from "@/lib/aadhaar";
+import { extractAadhaar, geminiExtractAadhaar } from "@/lib/aadhaar";
+import { parsePanFields } from "@/lib/pan-parser";
+import { visionDocumentText } from "@/lib/vision-server";
+import { readDoc } from "@/lib/extract-server";
 import { errText } from "@/lib/errors";
 
 export const runtime = "nodejs";
@@ -31,10 +38,12 @@ async function compress(file: File): Promise<{ buffer: Buffer; mime: string }> {
   return { buffer: out, mime: "image/jpeg" };
 }
 
-export async function POST(req: NextRequest) {
+export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const auth = await requireLogin(req, { role: "admin" });
+    const auth = await requireLogin(req);
     if (auth instanceof Response) return auth;
+    if (!UUID_RE.test(params.id)) return err("Invalid id.", 400);
+    if (auth.claims.business_type !== "admin" && auth.claims.business_id !== params.id) return err("forbidden", 403);
 
     const form = await req.formData();
     const file = form.get("file");
@@ -43,22 +52,29 @@ export async function POST(req: NextRequest) {
     if (!ACCEPTED.has(file.type)) return err("File must be JPEG, PNG, WebP, or PDF.", 400);
     if (!KINDS.has(kind)) return err("Invalid kind.", 400);
 
-    const { buffer, mime } = await compress(file);
+    const doc = await compress(file);
     let fields: Record<string, string | null> = {};
 
     if (kind === "pan") {
-      const g = await geminiExtractPan([{ buffer, mime }]);
-      if (g) fields = { name: g.name, father_name: g.father_name, dob: g.dob };
+      const { fields: f } = await readDoc(
+        doc,
+        { pan: null, name: null, father_name: null, dob: null },
+        geminiExtractPan,
+        async (buf, m) => { const raw_text = await visionDocumentText(buf, m); return { fields: parsePanFields(raw_text), raw_text }; },
+        "[extract-stakeholder] pan vision error:",
+      );
+      fields = { name: f.name, father_name: f.father_name, dob: f.dob, pan: f.pan };
     } else {
-      // aadhaar (front or back) — Gemini reads whichever side is given.
-      const g = await geminiExtractAadhaar([{ buffer, mime }]);
-      if (g) {
-        if (kind === "aadhaar_front") {
-          fields = { name: g.name, dob: g.dob, gender: g.gender, aadhaar_number: g.aadhaar_number ?? g.aadhaar_masked };
-        } else {
-          fields = { care_of: g.care_of, address: g.address };
-        }
-      }
+      // Either side: whatever is printed on it is returned (an e-Aadhaar PDF in
+      // the front slot carries the address too).
+      const { fields: f } = await readDoc(
+        doc,
+        { name: null, dob: null, gender: null, aadhaar_number: null, aadhaar_masked: null, care_of: null, address: null },
+        (images) => geminiExtractAadhaar(images, { backOnly: kind === "aadhaar_back" }),
+        extractAadhaar,
+        "[extract-stakeholder] aadhaar vision error:",
+      );
+      fields = { name: f.name, dob: f.dob, aadhaar_number: f.aadhaar_number, address: f.address };
     }
 
     // Drop nulls so the client only fills what was actually read.

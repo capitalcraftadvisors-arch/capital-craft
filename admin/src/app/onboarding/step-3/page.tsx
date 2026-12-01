@@ -1,32 +1,32 @@
 "use client";
 
-// Step 3 — Directors / Partners / Proprietor / generic Members.
+// Step 3 — Proprietor / Directors / Partners (labels by business type).
 //
-// Labels branch on epc_business.business_type. Stakeholders JSONB shape:
-// { id, name, designation, mobile, email }. Backward-compat: legacy rows
-// missing mobile/email surface as "".
+// Each person's PAN and Aadhaar (front, back) are uploaded FIRST: reading them
+// (POST /api/admin/epc/[id]/extract-stakeholder) fills name, father's name, DOB,
+// Aadhaar number and address — only the empty fields, all still editable. Mobile
+// and email are typed. Nothing is copied from the Step-1 contact person (the
+// user, 02/12/2026). Two or more people → one tab each, so the page doesn't scroll.
 //
-// Aadhaar layout: TWO SEPARATE slots per member — front + back — using the
-// new epc_doc_category enum values from migration 0015:
-//   stakeholder_aadhaar_front, stakeholder_aadhaar_back
-// Old-shape uploads (stakeholder_aadhaar) are NEVER deleted or migrated;
-// they surface as a "Legacy Aadhaar" slot on the admin detail page. Step 3
-// itself only exposes the two new slots for new onboarding.
-//
-// Required-ness on new fields is enforced ONLY when status='draft'.
+// Stakeholders JSONB shape: lib/epc-stakeholders Stakeholder. Aadhaar = TWO slots
+// (front + back, 0015); an old single-file upload (stakeholder_aadhaar) shows as
+// "Legacy Aadhaar" on the team's page. Required-ness only for an EPC's own draft.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import DateField from "@/components/ui/DateField";
 import Card from "@/components/ui/Card";
-import WizardProgress from "@/components/WizardProgress";
 import FileUpload from "@/components/FileUpload";
+import StepShell, { STEP_CARD, nextStep } from "../_parts/StepShell";
 import { getBusiness, setBusiness, isImpersonating } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { MOBILE_RE, EMAIL_RE } from "@/lib/validators";
-import { normalizeStakeholder, type Stakeholder } from "@/lib/epc-stakeholders";
+import { toIsoDate } from "@/lib/dates";
+import { normalizeStakeholder, ocrPatch, type Stakeholder, type StakeholderDocKind } from "@/lib/epc-stakeholders";
+import { readStakeholderDoc } from "@/lib/ocr";
+import { askConfirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
 
 type BizType = "proprietorship" | "pvt_ltd" | "partnership" | "llp" | null;
@@ -56,13 +56,36 @@ function configFor(bt: BizType): RoleConfig {
   }
 }
 
+// The documents each person uploads first, in this order.
+const DOCS: { cat: "stakeholder_pan" | "stakeholder_aadhaar_front" | "stakeholder_aadhaar_back"; kind: StakeholderDocKind; label: string }[] = [
+  { cat: "stakeholder_pan",           kind: "pan",           label: "PAN card" },
+  { cat: "stakeholder_aadhaar_front", kind: "aadhaar_front", label: "Aadhaar card (front)" },
+  { cat: "stakeholder_aadhaar_back",  kind: "aadhaar_back",  label: "Aadhaar card (back)" },
+];
+
+function blankPerson(designation: string): Stakeholder {
+  return { id: crypto.randomUUID(), name: "", designation, mobile: "", email: "", father_name: "", dob: "", aadhaar_number: "", aadhaar_address: "" };
+}
+
+function persist(businessId: string, rows: Stakeholder[]) {
+  return supabase().from("epc_business").update({ stakeholders: rows }).eq("id", businessId);
+}
+
 export default function Step3Page() {
   const router = useRouter();
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [businessType, setBusinessType] = useState<BizType>(null);
   const [stakeholders, setStakeholders] = useState<Stakeholder[]>([]);
+  const [tab, setTab] = useState(0);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // Files uploaded per "<person id>:<category>" (each FileUpload reports its count).
+  const [docCount, setDocCount] = useState<Record<string, number>>({});
+  // A change not saved yet (typed, read from a document, a person added / removed):
+  // saved once typing pauses, and when the page closes — not on every key.
+  const dirty = useRef(false);
+  const latest = useRef<{ id: string | null; rows: Stakeholder[] }>({ id: null, rows: [] });
+  latest.current = { id: businessId, rows: stakeholders };
 
   const cfg = configFor(businessType);
   // Admin (impersonating) → relaxed like a non-draft self-edit: no required
@@ -76,62 +99,43 @@ export default function Step3Page() {
     (async () => {
       const { data } = await supabase()
         .from("epc_business")
-        .select(
-          "stakeholders, business_type, contact_name, contact_designation, contact_mobile, contact_email",
-        )
+        .select("stakeholders, business_type")
         .eq("id", biz.id)
         .maybeSingle();
-
       const bt = ((data?.business_type as BizType) ?? null) as BizType;
       const c = configFor(bt);
       setBusinessType(bt);
-
-      const rawExisting = (data?.stakeholders as unknown[] | null) ?? [];
-      const existing = rawExisting.map(normalizeStakeholder);
-
+      const existing = ((data?.stakeholders as unknown[] | null) ?? []).map(normalizeStakeholder);
       if (existing.length === 0) {
-        // Only pre-fill the proprietor from the POC when the POC IS the
-        // proprietor. A "Manager" (or any other) POC leaves the proprietor
-        // row blank. The designation always comes from the entity type
-        // (Proprietor), never inherited from the POC's designation.
-        const pocIsProprietor =
-          ((data?.contact_designation as string | null) ?? "").trim().toLowerCase() === "proprietor";
-        const seeded: Stakeholder =
-          bt === "proprietorship"
-            ? {
-                id: crypto.randomUUID(),
-                name:   pocIsProprietor ? ((data?.contact_name   as string | null) ?? "") : "",
-                designation: c.defaultDesignation,
-                mobile: pocIsProprietor ? ((data?.contact_mobile as string | null) ?? "") : "",
-                email:  pocIsProprietor ? ((data?.contact_email  as string | null) ?? "") : "",
-                father_name: "", dob: "", aadhaar_number: "", aadhaar_address: "",
-              }
-            : {
-                id: crypto.randomUUID(),
-                name: "",
-                designation: c.defaultDesignation,
-                mobile: "",
-                email: "",
-                father_name: "", dob: "", aadhaar_number: "", aadhaar_address: "",
-              };
-        setStakeholders([seeded]);
+        // Blank people, saved straight away — their documents attach to these ids.
+        const seeded = Array.from({ length: c.minRows }, () => blankPerson(c.defaultDesignation));
+        setStakeholders(seeded);
+        void persist(biz.id, seeded);
       } else {
         setStakeholders(existing);
       }
     })();
   }, []);
 
-  async function persistJsonb(next: Stakeholder[]) {
-    if (!businessId) return;
-    await supabase().from("epc_business").update({ stakeholders: next }).eq("id", businessId);
+  useEffect(() => {
+    if (!dirty.current || !businessId) return;
+    const t = setTimeout(() => {
+      dirty.current = false;
+      void persist(businessId, latest.current.rows);
+    }, 800);
+    return () => clearTimeout(t);
+  }, [stakeholders, businessId]);
+  useEffect(() => () => {
+    if (dirty.current && latest.current.id) void persist(latest.current.id, latest.current.rows);
+  }, []);
+
+  function change(fn: (arr: Stakeholder[]) => Stakeholder[]) {
+    dirty.current = true;
+    setStakeholders(fn);
   }
 
   function updateField(id: string, key: keyof Omit<Stakeholder, "id">, value: string) {
-    setStakeholders((arr) => {
-      const next = arr.map((s) => (s.id === id ? { ...s, [key]: value } : s));
-      void persistJsonb(next);
-      return next;
-    });
+    change((arr) => arr.map((s) => (s.id === id ? { ...s, [key]: value } : s)));
     if (errors[`${id}.${key}`]) {
       setErrors((e) => {
         const c = { ...e };
@@ -141,19 +145,33 @@ export default function Step3Page() {
     }
   }
 
+  // A just-uploaded PAN / Aadhaar → fill that person's empty fields. Silent on a miss.
+  async function readDoc(id: string, kind: StakeholderDocKind, file: File) {
+    if (!businessId) return;
+    const fx = await readStakeholderDoc(businessId, kind, file);
+    if (Object.keys(fx).length === 0) return;
+    change((arr) => arr.map((s) => (s.id === id ? { ...s, ...ocrPatch(s, fx) } : s)));
+  }
+
+  function countDoc(id: string, cat: string, n: number) {
+    const k = `${id}:${cat}`;
+    setDocCount((m) => (m[k] === n ? m : { ...m, [k]: n }));
+  }
+
+  const displayed = businessType === "proprietorship" ? stakeholders.slice(0, 1) : stakeholders;
+  const trimmed   = businessType === "proprietorship" ? stakeholders.slice(1)   : [];
+  const at = Math.min(tab, Math.max(0, displayed.length - 1));
+  const personLabel = (i: number) => (businessType === "proprietorship" ? cfg.roleLabel : `${cfg.roleLabel} ${i + 1}`);
+
   function addPerson() {
-    setStakeholders((arr) => {
-      const next = [
-        ...arr,
-        { id: crypto.randomUUID(), name: "", designation: cfg.defaultDesignation, mobile: "", email: "", father_name: "", dob: "", aadhaar_number: "", aadhaar_address: "" },
-      ];
-      void persistJsonb(next);
-      return next;
-    });
+    change((arr) => [...arr, blankPerson(cfg.defaultDesignation)]);
+    setTab(displayed.length);
   }
 
   async function removePerson(id: string) {
     if (!businessId) return;
+    const who = stakeholders.find((s) => s.id === id)?.name.trim() || "this person";
+    if (!(await askConfirm(`Delete ${who} and their documents? This can't be undone.`, { danger: true }))) return;
     const { data: docs } = await supabase()
       .from("epc_documents")
       .select("storage_path")
@@ -164,15 +182,9 @@ export default function Step3Page() {
       await supabase().storage.from("epc-docs").remove(paths);
       await supabase().from("epc_documents").delete().eq("business_id", businessId).eq("stakeholder_id", id);
     }
-    setStakeholders((arr) => {
-      const next = arr.filter((s) => s.id !== id);
-      void persistJsonb(next);
-      return next;
-    });
+    change((arr) => arr.filter((s) => s.id !== id));
+    setTab((t) => Math.max(0, t - 1));
   }
-
-  const displayed = businessType === "proprietorship" ? stakeholders.slice(0, 1) : stakeholders;
-  const trimmed   = businessType === "proprietorship" ? stakeholders.slice(1)   : [];
 
   function validateRows(rows: Stakeholder[]): Record<string, string> {
     const errs: Record<string, string> = {};
@@ -192,34 +204,36 @@ export default function Step3Page() {
     });
     return errs;
   }
+  const hasError = (s: Stakeholder, errs = errors) => Object.keys(errs).some((k) => k.startsWith(`${s.id}.`));
+  const docsIn = (s: Stakeholder) => DOCS.every((d) => (docCount[`${s.id}:${d.cat}`] ?? 0) > 0);
+  const complete = (s: Stakeholder) => docsIn(s) && !hasError(s, validateRows([s]));
 
-  // Draft-only: every member must have PAN + Aadhaar front + Aadhaar back
-  // uploaded. Returns a list of human-readable missing-doc messages.
-  async function missingMemberDocs(): Promise<string[]> {
-    if (!businessId) return [];
+  // Draft-only: every person must have PAN + Aadhaar front + Aadhaar back
+  // uploaded (read from the database, not the page). The missing ones, and the
+  // first person missing any.
+  async function missingMemberDocs(): Promise<{ list: string[]; first: number }> {
+    if (!businessId) return { list: [], first: -1 };
     const { data: docs } = await supabase()
       .from("epc_documents")
       .select("stakeholder_id, category")
       .eq("business_id", businessId)
-      .in("category", [
-        "stakeholder_pan",
-        "stakeholder_aadhaar_front",
-        "stakeholder_aadhaar_back",
-      ]);
+      .in("category", DOCS.map((d) => d.cat));
     const bySh: Record<string, Set<string>> = {};
     for (const d of (docs ?? []) as { stakeholder_id: string | null; category: string }[]) {
       if (!d.stakeholder_id) continue;
       (bySh[d.stakeholder_id] ??= new Set()).add(d.category);
     }
-    const missing: string[] = [];
+    const list: string[] = [];
+    let first = -1;
     displayed.forEach((s, i) => {
       const cats = bySh[s.id] ?? new Set<string>();
-      const who = businessType === "proprietorship" ? "Proprietor" : `${cfg.roleLabel} ${i + 1}`;
-      if (!cats.has("stakeholder_pan"))            missing.push(`${who}: PAN card`);
-      if (!cats.has("stakeholder_aadhaar_front"))  missing.push(`${who}: Aadhaar (front)`);
-      if (!cats.has("stakeholder_aadhaar_back"))   missing.push(`${who}: Aadhaar (back)`);
+      for (const d of DOCS) {
+        if (cats.has(d.cat)) continue;
+        list.push(`${personLabel(i)}: ${d.label}`);
+        if (first < 0) first = i;
+      }
     });
-    return missing;
+    return { list, first };
   }
 
   async function handleContinue() {
@@ -227,11 +241,7 @@ export default function Step3Page() {
     if (!biz || !businessId) return;
 
     if (displayed.length < cfg.minRows && !isImpersonating()) {
-      notify.error(
-        businessType === "proprietorship"
-          ? "Please add the proprietor's details."
-          : `Please add at least ${cfg.minRows} ${cfg.roleLabel.toLowerCase()}s' details.`,
-      );
+      notify.error(`Please add at least ${cfg.minRows} ${cfg.roleLabel.toLowerCase()}s' details.`);
       return;
     }
 
@@ -239,14 +249,16 @@ export default function Step3Page() {
     setErrors(errs);
     // Admin (impersonating) may proceed with whatever is filled.
     if (Object.keys(errs).length > 0 && !isImpersonating()) {
+      setTab(Math.max(0, displayed.findIndex((s) => hasError(s, errs))));
       notify.error("Please fix the highlighted fields.");
       return;
     }
 
     if (isDraft) {
       const missing = await missingMemberDocs();
-      if (missing.length > 0) {
-        notify.error("Please upload the following documents:\n\n" + missing.join("\n"));
+      if (missing.list.length > 0) {
+        setTab(missing.first);
+        notify.error("Please upload the following documents:\n\n" + missing.list.join("\n"));
         return;
       }
     }
@@ -278,47 +290,88 @@ export default function Step3Page() {
       aadhaar_address: s.aadhaar_address.trim(),
     }));
 
+    const current_step = nextStep(biz.current_step, 3);
+    dirty.current = false;
     const { error } = await supabase()
       .from("epc_business")
-      .update({ stakeholders: cleaned, current_step: 4 })
+      .update({ stakeholders: cleaned, current_step })
       .eq("id", biz.id);
     setSaving(false);
     if (error) return notify.error(error.message);
-    setBusiness({ ...biz, current_step: 4 });
+    setBusiness({ ...biz, current_step });
     router.push("/onboarding/step-4");
   }
 
+  const multi = !!cfg.addButtonLabel || displayed.length > 1;
+
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => router.push("/onboarding/step-2")}
-        className="inline-flex items-center gap-1 text-[13px] text-text-mid hover:text-text mb-4"
-      >
-        <span aria-hidden>←</span> Back
-      </button>
-      <div className="mb-8"><WizardProgress current={3} /></div>
+    <StepShell
+      title={cfg.heading}
+      subtitle={
+        businessType === "proprietorship"
+          ? "Upload the PAN and Aadhaar first. The details below fill in from them."
+          : `Add at least ${cfg.minRows} ${cfg.roleLabel.toLowerCase()}s. Upload each one's PAN and Aadhaar first; the details fill in from them.`
+      }
+      back={{ href: "/onboarding/step-2" }}
+      actions={
+        <Button type="button" variant="primary" loading={saving} onClick={handleContinue}>
+          Save &amp; continue
+        </Button>
+      }
+    >
+      {multi && (
+        <div role="tablist" aria-label={cfg.heading} className="mb-3 flex items-center gap-2 flex-wrap">
+          {displayed.map((s, i) => {
+            const on = i === at;
+            const bad = hasError(s);
+            const ok = complete(s);
+            return (
+              <button
+                key={s.id}
+                type="button"
+                role="tab"
+                id={`person-tab-${s.id}`}
+                aria-selected={on}
+                aria-controls={`person-${s.id}`}
+                onClick={() => setTab(i)}
+                className={[
+                  "inline-flex items-center gap-2 h-10 px-4 rounded-xl border text-[13.5px] font-semibold transition-colors",
+                  on ? "bg-navy text-white border-navy" : "bg-white text-text-mid border-line hover:border-navy hover:text-navy",
+                ].join(" ")}
+              >
+                <span aria-hidden className={["w-2 h-2 rounded-full", bad ? "bg-red-500" : ok ? "bg-green" : on ? "bg-white/50" : "bg-line"].join(" ")} />
+                {s.name.trim() || personLabel(i)}
+              </button>
+            );
+          })}
+          {cfg.addButtonLabel && stakeholders.length < cfg.maxRows && (
+            <button
+              type="button"
+              onClick={addPerson}
+              className="inline-flex items-center h-10 px-4 rounded-xl border border-dashed border-navy/40 text-navy text-[13.5px] font-semibold hover:bg-navy-wash"
+            >
+              {cfg.addButtonLabel}
+            </button>
+          )}
+        </div>
+      )}
 
-      <div className="mb-6">
-        <h1 className="font-display text-[24px] sm:text-[28px] font-bold">{cfg.heading}</h1>
-        <p className="text-text-mid mt-1">
-          {businessType === "proprietorship"
-            ? "Confirm or correct the proprietor's details."
-            : `At least one ${cfg.roleLabel.toLowerCase()} is required.`}
-        </p>
-      </div>
-
-      <div className="space-y-5">
-        {displayed.map((s, i) => (
-          <Card key={s.id} className="p-6 sm:p-7">
-            <div className="flex items-start justify-between mb-5">
-              <h3 className="font-display font-semibold text-[18px]">
-                {businessType === "proprietorship" ? cfg.roleLabel : `${cfg.roleLabel} ${i + 1}`}
-              </h3>
+      {/* Every person stays mounted (only the open tab shows), so their uploads load once. */}
+      {displayed.map((s, i) => (
+        <div
+          key={s.id}
+          id={`person-${s.id}`}
+          role={multi ? "tabpanel" : undefined}
+          aria-labelledby={multi ? `person-tab-${s.id}` : undefined}
+          hidden={i !== at}
+        >
+          <Card className={STEP_CARD}>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-display font-semibold text-[16px] text-navy-ink">{personLabel(i)}</h3>
               {displayed.length > 1 && businessType !== "proprietorship" && (
                 <button
                   type="button"
-                  onClick={() => removePerson(s.id)}
+                  onClick={() => void removePerson(s.id)}
                   className="text-[13px] text-text-muted hover:text-red-500 transition-colors"
                 >
                   Delete
@@ -326,13 +379,61 @@ export default function Step3Page() {
               )}
             </div>
 
-            <div className="grid gap-5 sm:grid-cols-2">
+            {businessId && (
+              <div className="grid gap-4 sm:grid-cols-3">
+                {DOCS.map((d) => (
+                  <FileUpload
+                    key={d.cat}
+                    businessId={businessId}
+                    stakeholderId={s.id}
+                    table="epc_documents"
+                    category={d.cat}
+                    maxFiles={1}
+                    compact
+                    label={d.label}
+                    onUploaded={({ file }) => void readDoc(s.id, d.kind, file)}
+                    onCountChange={(n) => countDoc(s.id, d.cat, n)}
+                  />
+                ))}
+              </div>
+            )}
+
+            <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <Input
                 label="Name"
                 placeholder="Full name"
                 value={s.name}
                 onChange={(e) => updateField(s.id, "name", e.target.value)}
                 error={errors[`${s.id}.name`]}
+              />
+              <Input
+                label="Father's Name"
+                placeholder="Father's full name"
+                value={s.father_name}
+                onChange={(e) => updateField(s.id, "father_name", e.target.value)}
+              />
+              <div className="w-full">
+                <label className="block mb-1.5 text-[13px] font-medium text-text-mid">Date of Birth</label>
+                <DateField
+                  ariaLabel="Date of Birth"
+                  value={toIsoDate(s.dob) ?? ""}
+                  onChange={(iso) => updateField(s.id, "dob", iso)}
+                  className="rounded-input border bg-white py-3 text-[15px] text-text px-3.5 outline-none border-line focus:border-blue"
+                />
+              </div>
+              <Input
+                label="Aadhaar No."
+                placeholder="12-digit Aadhaar number"
+                inputMode="numeric"
+                maxLength={12}
+                value={s.aadhaar_number}
+                onChange={(e) => updateField(s.id, "aadhaar_number", e.target.value.replace(/\D/g, ""))}
+              />
+              <Input
+                label="Address (as per Aadhaar)"
+                placeholder="Residential address"
+                value={s.aadhaar_address}
+                onChange={(e) => updateField(s.id, "aadhaar_address", e.target.value)}
               />
               <Input
                 label="Designation"
@@ -358,90 +459,10 @@ export default function Step3Page() {
                 onChange={(e) => updateField(s.id, "email", e.target.value)}
                 error={errors[`${s.id}.email`]}
               />
-              <Input
-                label="Father's Name"
-                placeholder="Father's full name"
-                value={s.father_name}
-                onChange={(e) => updateField(s.id, "father_name", e.target.value)}
-              />
-              <div className="w-full">
-                <label className="block mb-1.5 text-[13px] font-medium text-text-mid">Date of Birth</label>
-                <DateField
-                  ariaLabel="Date of Birth"
-                  value={s.dob}
-                  onChange={(iso) => updateField(s.id, "dob", iso)}
-                  className="rounded-input border bg-white py-3 text-[15px] text-text px-3.5 outline-none border-line focus:border-blue"
-                />
-              </div>
-              <Input
-                label="Aadhaar No."
-                placeholder="12-digit Aadhaar number"
-                inputMode="numeric"
-                maxLength={12}
-                value={s.aadhaar_number}
-                onChange={(e) => updateField(s.id, "aadhaar_number", e.target.value.replace(/\D/g, ""))}
-              />
-              <Input
-                label="Address (as per Aadhaar)"
-                placeholder="Residential address"
-                value={s.aadhaar_address}
-                onChange={(e) => updateField(s.id, "aadhaar_address", e.target.value)}
-              />
             </div>
-
-            {businessId && (
-              <div className="mt-5 space-y-3">
-                <p className="text-[12px] font-semibold text-text-mid uppercase tracking-wide">
-                  Documents
-                </p>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="p-4 bg-bg-soft rounded-input border border-line">
-                    <FileUpload
-                      businessId={businessId}
-                      stakeholderId={s.id}
-                      table="epc_documents"
-                      category="stakeholder_pan"
-                      maxFiles={1}
-                      label="PAN card"
-                    />
-                  </div>
-                  <div className="p-4 bg-bg-soft rounded-input border border-line">
-                    <FileUpload
-                      businessId={businessId}
-                      stakeholderId={s.id}
-                      table="epc_documents"
-                      category="stakeholder_aadhaar_front"
-                      maxFiles={1}
-                      label="Aadhaar card (front)"
-                    />
-                  </div>
-                  <div className="p-4 bg-bg-soft rounded-input border border-line sm:col-start-2">
-                    <FileUpload
-                      businessId={businessId}
-                      stakeholderId={s.id}
-                      table="epc_documents"
-                      category="stakeholder_aadhaar_back"
-                      maxFiles={1}
-                      label="Aadhaar card (back)"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
           </Card>
-        ))}
-      </div>
-
-      <div className="mt-5 flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
-        {cfg.addButtonLabel && stakeholders.length < cfg.maxRows ? (
-          <Button type="button" variant="outline" onClick={addPerson}>{cfg.addButtonLabel}</Button>
-        ) : (
-          <span />
-        )}
-        <Button type="button" variant="primary" loading={saving} onClick={handleContinue}>
-          Save & continue
-        </Button>
-      </div>
-    </>
+        </div>
+      ))}
+    </StepShell>
   );
 }

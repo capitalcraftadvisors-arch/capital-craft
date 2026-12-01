@@ -4,8 +4,8 @@
 
 import { useEffect, useState } from "react";
 import AdminDocSlot from "@/components/AdminDocSlot";
-import { authHeaders } from "@/lib/auth";
-import type { Stakeholder } from "@/lib/epc-stakeholders";
+import { ocrPatch, type Stakeholder, type StakeholderDocKind } from "@/lib/epc-stakeholders";
+import { readStakeholderDoc } from "@/lib/ocr";
 import { FIELD, SaveCancel, useSectionSave } from "./editor-kit";
 
 // ── Members editor (edit-only per spec; no add/delete) ────────────────────
@@ -46,24 +46,11 @@ export default function MembersEditor({
   // Gemini. Fills only EMPTY fields (never overwrites what a human typed), then
   // persists the stakeholders JSONB. Fully non-fatal — a miss just leaves the
   // fields blank for manual entry.
-  async function ocrFill(s: Stakeholder, kind: "pan" | "aadhaar_front" | "aadhaar_back", file: File) {
+  async function ocrFill(s: Stakeholder, kind: StakeholderDocKind, file: File) {
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("kind", kind);
-      const res = await fetch(`/api/admin/epc/${businessId}/extract-stakeholder`, {
-        method: "POST", headers: authHeaders(), body: fd,
-      });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok || !j?.ok || !j.fields) return;
-      const f = j.fields as Record<string, string>;
+      const f = await readStakeholderDoc(businessId, kind, file);
       const cur = value.find((x) => x.id === s.id) ?? s;
-      const patch: Partial<Stakeholder> = {};
-      if (f.name && !cur.name) patch.name = f.name;
-      if (f.father_name && !cur.father_name) patch.father_name = f.father_name;
-      if (f.dob && !cur.dob) patch.dob = f.dob;
-      if (f.aadhaar_number && !cur.aadhaar_number) patch.aadhaar_number = f.aadhaar_number;
-      if (f.address && !cur.aadhaar_address) patch.aadhaar_address = f.address;
+      const patch = ocrPatch(cur, f);
       if (Object.keys(patch).length === 0) return;
       await onSave(value.map((x) => (x.id === s.id ? { ...x, ...patch } : x)));
     } catch { /* non-fatal */ }

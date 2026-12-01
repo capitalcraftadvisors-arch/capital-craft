@@ -1,6 +1,7 @@
 // Analytics — data shapes, period math and the rule-based "intelligence" (no AI): KPIs, deltas, summaries, health scores, geography.
 
 import { lenderOutcome } from "@/lib/loan-status";
+import { ONBOARDING_STEPS } from "@/lib/auth";
 import type { Win, Windows } from "@/lib/periods";
 
 // Thresholds (deterministic intelligence).
@@ -316,7 +317,7 @@ export function computeEpcSection(biz: Biz[], lenders: LenderRow[], w: Windows):
     const flags: boolean[] = [];
     for (const r of a) {
       const ts = r.step_timestamps ?? {}; const times: number[] = []; let missing = false;
-      for (let i = 1; i <= 6; i++) { const v = ts[`step_${i}_completed_at`]; if (!v) { missing = true; break; } times.push(new Date(v).getTime()); }
+      for (let i = 1; i <= ONBOARDING_STEPS.length; i++) { const v = ts[`step_${i}_completed_at`]; if (!v) { missing = true; break; } times.push(new Date(v).getTime()); }
       if (missing || !r.submitted_at) continue;
       times.push(t(r.submitted_at));
       let maxGap = 0; for (let i = 1; i < times.length; i++) maxGap = Math.max(maxGap, (times[i] - times[i - 1]) / 60000);

@@ -18,7 +18,7 @@ import { getCached, setCached } from "./list-cache";
 import { invoiceFigures, INVOICE_TERMS } from "./invoice-calc";
 import type { QuoteDoc } from "./quote-calc";
 import { customOf } from "./quotes";
-import { SUBSCRIPTION_MSG } from "./subscription";
+import { lockedMsg } from "./subscription";
 import { saveDownload } from "./storage";
 
 export type InvoiceStatus = "issued" | "cancelled";
@@ -59,7 +59,7 @@ const row = ({ project, ...r }: Raw): InvoiceRow => {
 // The database's refusals (0129) in plain words.
 function friendly(e: { message?: string; code?: string } | null): Error {
   const m = e?.message || "";
-  if (/invoices_locked/.test(m)) return new Error(SUBSCRIPTION_MSG);
+  if (/invoices_locked/.test(m)) return new Error(lockedMsg());
   if (/install_first/.test(m)) return new Error("Invoice after Installation done.");
   if (/invoice_final/.test(m)) return new Error("An issued invoice can't be changed. Cancel it and re-issue.");
   if (/replace_cancelled_only/.test(m)) return new Error("Only a cancelled invoice of this project can be re-issued.");

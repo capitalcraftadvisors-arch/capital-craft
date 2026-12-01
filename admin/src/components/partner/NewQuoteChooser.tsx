@@ -14,7 +14,8 @@ import FileUpload from "@/components/FileUpload";
 import Modal from "@/components/ui/Modal";
 import { getBusiness } from "@/lib/auth";
 import { canManageOrg } from "@/lib/epc-roles";
-import { customState, CUSTOM_LOCKED_MSG } from "@/lib/custom-template";
+import { customState } from "@/lib/custom-template";
+import { customLockedMsg } from "@/lib/subscription";
 import { markCustomTemplateSeen } from "@/components/partner/CustomTemplateBanner";
 import { SARVATRA } from "@/lib/quotation-brands";
 import type { QuoteTemplate } from "@/lib/quotation-template";
@@ -72,7 +73,7 @@ export default function NewQuoteChooser({ segment, tpl, prefill = null, onClose 
               </button>
             </>
           ) : state === "locked" ? (
-            <p className={note + " text-warn-ink bg-warn-wash border border-warn-line rounded-xl px-3 py-2.5"}>🔒 {CUSTOM_LOCKED_MSG}</p>
+            <p className={note + " text-warn-ink bg-warn-wash border border-warn-line rounded-xl px-3 py-2.5"}>🔒 {customLockedMsg()}</p>
           ) : state === "making" ? (
             <p className={note + " text-cc-ink"}>We&apos;re making your custom template. We&apos;ll let you know when it&apos;s ready.</p>
           ) : canManageOrg(me) ? (

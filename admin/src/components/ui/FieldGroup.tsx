@@ -23,11 +23,11 @@ export default function FieldGroup({
     <section
       className={[
         "rounded-input border-2 border-blue/25 bg-blue-50/40",
-        "p-5 sm:p-6",
+        "p-4 sm:p-5",
         className,
       ].join(" ")}
     >
-      <header className="mb-4 flex items-start gap-3">
+      <header className="mb-3 flex items-start gap-3">
         {leftIcon && (
           <span className="text-blue-dark shrink-0 mt-0.5">{leftIcon}</span>
         )}

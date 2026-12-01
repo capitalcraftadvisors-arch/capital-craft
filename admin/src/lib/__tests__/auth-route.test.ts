@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GREET_KEY, afterLoginRoute, loginHref, pageOpened, routeForBusiness, safeNext, type Business } from "../auth";
+import { GREET_KEY, afterLoginRoute, insuranceAccess, loanAccess, loanLocked, loginHref, pageOpened, portalAccess, routeForBusiness, safeNext, type Business } from "../auth";
 
 const epc = (over: Partial<Business>): Business =>
   ({ id: "b1", status: "draft", business_type: "proprietorship", current_step: 1, contact_name: null, ...over }) as Business;
@@ -7,13 +7,13 @@ const epc = (over: Partial<Business>): Business =>
 describe("routeForBusiness", () => {
   it("sends a draft EPC to the step it is on", () => {
     expect(routeForBusiness(epc({ current_step: 1 }))).toBe("/onboarding/step-1");
+    expect(routeForBusiness(epc({ current_step: 3 }))).toBe("/onboarding/step-3");
     expect(routeForBusiness(epc({ current_step: 4 }))).toBe("/onboarding/step-4");
-    expect(routeForBusiness(epc({ current_step: 6 }))).toBe("/onboarding/step-6");
   });
 
-  it("sends a draft that finished step 6 (current_step 7) to Review — there is no step-7 page", () => {
+  it("sends a draft that finished step 4 (current_step 5) to Review — there is no step-5 page", () => {
+    expect(routeForBusiness(epc({ current_step: 5 }))).toBe("/onboarding/review");
     expect(routeForBusiness(epc({ current_step: 7 }))).toBe("/onboarding/review");
-    expect(routeForBusiness(epc({ current_step: 9 }))).toBe("/onboarding/review");
   });
 
   it("starts a draft with no step at step 1", () => {
@@ -25,8 +25,41 @@ describe("routeForBusiness", () => {
     expect(routeForBusiness(epc({ business_type: "admin", status: "approved" }))).toBe("/admin");
   });
 
-  it("sends a submitted EPC without portal access to Status", () => {
-    expect(routeForBusiness(epc({ status: "under_review", current_step: 7 }))).toBe("/status");
+  it("sends a submitted EPC straight to its Partner Portal", () => {
+    expect(routeForBusiness(epc({ status: "under_review", current_step: 5 }))).toBe("/dashboard");
+    expect(routeForBusiness(epc({ status: "on_hold", current_step: 5 }))).toBe("/dashboard");
+    expect(routeForBusiness(epc({ status: "approved", current_step: 5, service_type: "loans" }))).toBe("/dashboard");
+  });
+
+  it("keeps a rejected EPC on Status", () => {
+    expect(routeForBusiness(epc({ status: "rejected", current_step: 5 }))).toBe("/status");
+  });
+});
+
+describe("portal access", () => {
+  it("a submitted EPC: portal + insurance open, loans locked", () => {
+    const b = epc({ status: "under_review", current_step: 5 });
+    expect(portalAccess(b)).toBe(true);
+    expect(insuranceAccess(b)).toBe(true);
+    expect(loanAccess(b)).toBe(false);
+    expect(loanLocked(b)).toBe(true);
+  });
+
+  it("the team's Service pick wins: loans-only closes insurance, insurance-only hides loans", () => {
+    expect(insuranceAccess(epc({ status: "approved", service_type: "loans" }))).toBe(false);
+    expect(loanLocked(epc({ status: "approved", service_type: "insurance" }))).toBe(false);
+  });
+
+  it("loans open once unlocked with a loan service", () => {
+    const b = epc({ status: "approved", service_type: "both", loan_app_unlocked: true });
+    expect(loanAccess(b)).toBe(true);
+    expect(loanLocked(b)).toBe(false);
+  });
+
+  it("a draft or rejected EPC has no portal", () => {
+    expect(portalAccess(epc({}))).toBe(false);
+    expect(insuranceAccess(epc({}))).toBe(false);
+    expect(portalAccess(epc({ status: "rejected" }))).toBe(false);
   });
 });
 

@@ -10,7 +10,8 @@ import { useRouter } from "next/navigation";
 import { NAVY } from "@/components/partner/PartnerShell";
 import { getBusiness } from "@/lib/auth";
 import { canWork } from "@/lib/epc-roles";
-import { customState, CUSTOM_LOCKED_MSG } from "@/lib/custom-template";
+import { customState } from "@/lib/custom-template";
+import { customLockedMsg } from "@/lib/subscription";
 import { SARVATRA } from "@/lib/quotation-brands";
 import type { QuoteTemplate } from "@/lib/quotation-template";
 
@@ -34,7 +35,7 @@ export default function CustomTemplateBanner({ tpl }: { tpl: QuoteTemplate | nul
   return (
     <div className="mb-4 flex items-center gap-3 flex-wrap rounded-2xl border border-cc-line bg-cc-wash px-4 py-3">
       <span className="grid place-items-center w-8 h-8 rounded-full bg-cc-green text-white text-[15px] font-bold shrink-0">✓</span>
-      <p className="text-[14px] font-semibold text-cc-ink">{usable ? "Your custom template is ready. You can use it now." : CUSTOM_LOCKED_MSG}</p>
+      <p className="text-[14px] font-semibold text-cc-ink">{usable ? "Your custom template is ready. You can use it now." : customLockedMsg()}</p>
       <div className="ml-auto flex items-center gap-2">
         {usable && canWork(getBusiness()) && (
           <button type="button" onClick={() => { close(); router.push("/dashboard/quotation"); }}

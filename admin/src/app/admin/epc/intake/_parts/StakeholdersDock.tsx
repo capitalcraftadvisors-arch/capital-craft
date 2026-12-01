@@ -8,8 +8,9 @@ import { authHeaders } from "@/lib/auth";
 import FileUpload from "@/components/FileUpload";
 import DateField from "@/components/ui/DateField";
 import { toIsoDate } from "@/lib/dates";
+import { readStakeholderDoc } from "@/lib/ocr";
 import { clearChatDraft, loadChatDraft, saveChatDraft } from "@/lib/chat-draft";
-import type { Stakeholder } from "@/lib/epc-stakeholders";
+import { ocrPatch, type Stakeholder, type StakeholderDocKind } from "@/lib/epc-stakeholders";
 
 // ── Stakeholders dock — mirrors classic onboarding step-3 (cards per member,
 // PAN/Aadhaar upload with OCR via the extract-stakeholder route). ──
@@ -58,7 +59,7 @@ export default function StakeholdersDock({ epcId, businessType, initial, busy, o
         const j = await res.json().catch(() => ({}));
         if (!j?.ok || !j.copied) return;
         setPanKey((k) => k + 1);
-        fillMember(id, "pan", (j.fields ?? {}) as Record<string, string>);
+        fillMember(id, (j.fields ?? {}) as Record<string, string>);
       } catch { /* the PAN slot stays a normal upload */ }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -71,36 +72,13 @@ export default function StakeholdersDock({ epcId, businessType, initial, busy, o
   function remove(id: string) { setList((arr) => arr.filter((s) => s.id !== id)); }
 
   // OCR a just-uploaded member document and fill that member's empty fields.
-  async function ocrMember(id: string, kind: "pan" | "aadhaar_front" | "aadhaar_back", file: File) {
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("kind", kind);
-      const res = await fetch(`/api/admin/epc/${epcId}/extract-stakeholder`, { method: "POST", headers: authHeaders(), body: fd });
-      const j = await res.json().catch(() => ({}));
-      if (!j?.ok || !j.fields) return;
-      fillMember(id, kind, j.fields as Record<string, string>);
-    } catch { /* silent — the RM can type the fields */ }
+  async function ocrMember(id: string, kind: StakeholderDocKind, file: File) {
+    fillMember(id, await readStakeholderDoc(epcId, kind, file));
   }
 
   // Fill a member's EMPTY fields from what a PAN / Aadhaar read returned.
-  function fillMember(id: string, kind: "pan" | "aadhaar_front" | "aadhaar_back", fx: Record<string, string>) {
-    setList((arr) => arr.map((s) => {
-      if (s.id !== id) return s;
-      const n = { ...s };
-      if (kind === "pan") {
-        if (!n.name && fx.name) n.name = fx.name;
-        if (!n.father_name && fx.father_name) n.father_name = fx.father_name;
-        if (!n.dob && fx.dob) n.dob = toIsoDate(fx.dob) || fx.dob;
-      } else if (kind === "aadhaar_front") {
-        if (!n.name && fx.name) n.name = fx.name;
-        if (!n.dob && fx.dob) n.dob = toIsoDate(fx.dob) || fx.dob;
-        if (!n.aadhaar_number && fx.aadhaar_number) n.aadhaar_number = fx.aadhaar_number;
-      } else if (kind === "aadhaar_back") {
-        if (!n.aadhaar_address && fx.address) n.aadhaar_address = fx.address;
-      }
-      return n;
-    }));
+  function fillMember(id: string, fx: Record<string, string>) {
+    setList((arr) => arr.map((s) => (s.id === id ? { ...s, ...ocrPatch(s, fx) } : s)));
   }
 
   function cont() {

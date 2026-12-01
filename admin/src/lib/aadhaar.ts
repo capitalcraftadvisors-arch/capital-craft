@@ -97,7 +97,9 @@ function normalizeGender(g: string | null | undefined): string | null {
   return null;
 }
 
-export async function geminiExtractAadhaar(images: GeminiImage[]): Promise<AadhaarFields | null> {
+// opts.backOnly: the image is the back of the card alone (no name or number on it),
+// so an address read on its own counts as a result.
+export async function geminiExtractAadhaar(images: GeminiImage[], opts: { backOnly?: boolean } = {}): Promise<AadhaarFields | null> {
   const g = await geminiExtract<Partial<AadhaarFields>>({
     images, prompt: AADHAAR_PROMPT, schema: AADHAAR_SCHEMA, label: "aadhaar",
   });
@@ -113,8 +115,9 @@ export async function geminiExtractAadhaar(images: GeminiImage[]): Promise<Aadha
     care_of:        g.care_of?.trim() || null,
     address:        g.address?.trim() || null, // Gemini output is faithful — trust it
   };
-  // Consider it a real result only if it got at least a name or a valid number.
-  return fields.name || fields.aadhaar_number ? fields : null;
+  // Consider it a real result only if it got at least a name or a valid number
+  // (or, for the back alone, the address).
+  return fields.name || fields.aadhaar_number || (opts.backOnly && fields.address) ? fields : null;
 }
 
 // Attempts to detect a face on the FRONT-side buffer and, if one is

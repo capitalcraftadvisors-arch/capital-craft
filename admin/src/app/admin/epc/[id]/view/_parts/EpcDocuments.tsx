@@ -125,7 +125,9 @@ function epcDocGroups(docs: Doc[], stakeholders: Stakeholder[], businessType: st
     ? ["pan_business", "gstin", "extra_doc"]
     : ["pan_business", "gstin"];
   const bizSlots    = buildSlots(bizDocs, bizExpected, (c) => businessDocLabel(c, businessType));
-  const bankSlots   = buildSlots(bankDocs, ["cancelled_cheque"], (c) => c === "cancelled_cheque" ? "Empty cheque copy / picture" : DOC_LABEL(c));
+  // Bank documents are not asked for in onboarding any more (02/12/2026) — the
+  // ones already uploaded still show; none is expected.
+  const bankSlots   = buildSlots(bankDocs, [], (c) => c === "cancelled_cheque" ? "Empty cheque copy / picture" : DOC_LABEL(c));
   const officeSlots = buildSlots(
     officeDocs,
     ["office_exterior", "office_interior", "office_selfie"],
@@ -148,7 +150,7 @@ export function expectedEpcSlots(docs: Doc[], stakeholders: Stakeholder[], busin
     const combined = x.slots.some((s) => s.doc?.category === "stakeholder_aadhaar");
     return x.slots.filter((s) => !(combined && /^stakeholder_aadhaar_(front|back)-/.test(s.key)));
   });
-  return [...g.bizSlots, ...stk, ...g.bankSlots, ...g.officeSlots];
+  return [...g.bizSlots, ...stk, ...g.officeSlots];
 }
 
 // Labels of the expected documents not uploaded yet.
@@ -203,13 +205,15 @@ export function DocumentsBySteps({
         </StepBlock>
       )}
 
-      <StepBlock title="Bank (Step 4)">
-        <DocGrid slots={toViewSlots(bankSlots, openDoc, removeDoc, downloadDoc)} eyeIcon={eyeIcon} />
-      </StepBlock>
-
-      <StepBlock title="Office (Step 5)">
+      <StepBlock title="Office (Step 4)">
         <DocGrid slots={toViewSlots(officeSlots, openDoc, removeDoc, downloadDoc)} eyeIcon={eyeIcon} />
       </StepBlock>
+
+      {bankSlots.length > 0 && (
+        <StepBlock title="Bank">
+          <DocGrid slots={toViewSlots(bankSlots, openDoc, removeDoc, downloadDoc)} eyeIcon={eyeIcon} />
+        </StepBlock>
+      )}
 
       {otherDocs.length > 0 && (
         <StepBlock title="Other">

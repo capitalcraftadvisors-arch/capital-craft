@@ -8,12 +8,14 @@ import Input from "@/components/ui/Input";
 import Select from "@/components/ui/Select";
 import Card from "@/components/ui/Card";
 import FieldGroup from "@/components/ui/FieldGroup";
-import WizardProgress from "@/components/WizardProgress";
+import StepShell, { STEP_CARD, nextStep } from "../_parts/StepShell";
 import FileUpload from "@/components/FileUpload";
 import { getBusiness, setBusiness, isImpersonating, logout } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { extractPan, extractGstLegalName } from "@/lib/ocr";
 import { GSTIN_RE, PAN_RE } from "@/lib/validators";
+import { INDIA_STATES, stateOfGstin } from "@/lib/india-states";
+import { BUSINESS_TYPE_OPTIONS, MONTHLY_INSTALLS_OPTIONS, SEGMENT_OPTIONS, SOLAR_EXPERIENCE_OPTIONS } from "@/lib/epc-labels";
 import { notify } from "@/lib/notify";
 
 type SuryaGhar = "yes" | "no" | "other" | "";
@@ -28,14 +30,15 @@ type Form = {
   pm_surya_ghar: SuryaGhar;
   pm_surya_ghar_other: string;
   pm_surya_ghar_capacity: string;
+  // The business profile questions (0148).
+  business_city: string;
+  business_state: string;
+  solar_experience: string;
+  avg_monthly_installations: string;
+  primary_segment: string;
 };
 
-const BUSINESS_OPTIONS = [
-  { value: "proprietorship", label: "Proprietorship" },
-  { value: "pvt_ltd",        label: "Private Limited" },
-  { value: "partnership",    label: "Partnership" },
-  { value: "llp",            label: "LLP" },
-];
+const STATE_OPTIONS = INDIA_STATES.map((s) => ({ value: s, label: s }));
 
 const SURYA_GHAR_OPTIONS = [
   { value: "yes",   label: "Yes" },
@@ -103,6 +106,11 @@ export default function Step2Page() {
       pm_surya_ghar: "",
       pm_surya_ghar_other: "",
       pm_surya_ghar_capacity: "",
+      business_city: "",
+      business_state: "",
+      solar_experience: "",
+      avg_monthly_installations: "",
+      primary_segment: "",
     },
   });
 
@@ -117,7 +125,7 @@ export default function Step2Page() {
       const { data } = await supabase()
         .from("epc_business")
         .select(
-          "business_type, pan_number, legal_name, trade_name, gstin_number, gst_address, pm_surya_ghar, pm_surya_ghar_other, pm_surya_ghar_capacity",
+          "business_type, pan_number, legal_name, trade_name, gstin_number, gst_address, pm_surya_ghar, pm_surya_ghar_other, pm_surya_ghar_capacity, business_city, business_state, solar_experience, avg_monthly_installations, primary_segment",
         )
         .eq("id", biz.id)
         .maybeSingle();
@@ -131,6 +139,12 @@ export default function Step2Page() {
         pm_surya_ghar: ((data?.pm_surya_ghar as SuryaGhar) ?? "") as SuryaGhar,
         pm_surya_ghar_other: data?.pm_surya_ghar_other ?? "",
         pm_surya_ghar_capacity: data?.pm_surya_ghar_capacity ?? "",
+        business_city: data?.business_city ?? "",
+        // The state the GST registration is in, until the EPC picks one.
+        business_state: data?.business_state || stateOfGstin(data?.gstin_number),
+        solar_experience: data?.solar_experience ?? "",
+        avg_monthly_installations: data?.avg_monthly_installations ?? "",
+        primary_segment: data?.primary_segment ?? "",
       });
     })();
   }, [reset]);
@@ -168,6 +182,7 @@ export default function Step2Page() {
       if (r.trade_name) setValue("trade_name", r.trade_name, { shouldValidate: true });
       if (r.gstin)      setValue("gstin_number", r.gstin,      { shouldValidate: true });
       if (r.address)    setValue("gst_address", r.address,     { shouldValidate: true });
+      if (r.gstin && !watch("business_state")) setValue("business_state", stateOfGstin(r.gstin), { shouldValidate: true });
       if (r.gstin) await alreadyRegistered(watch("pan_number") || "", r.gstin);
       // Persist OCR audit trail on the gstin doc row for future debugging.
       try {
@@ -241,6 +256,7 @@ export default function Step2Page() {
     // Typed (not read) PAN / GSTIN too — checked before anything is saved.
     if (await alreadyRegistered(values.pan_number, values.gstin_number)) return;
 
+    const current_step = nextStep(biz.current_step, 2);
     setSaving(true);
     const { error } = await supabase()
       .from("epc_business")
@@ -260,12 +276,17 @@ export default function Step2Page() {
           values.pm_surya_ghar === "yes"
             ? values.pm_surya_ghar_capacity.trim() || null
             : null,
-        current_step: 3,
+        business_city: values.business_city.trim() || null,
+        business_state: values.business_state || null,
+        solar_experience: values.solar_experience || null,
+        avg_monthly_installations: values.avg_monthly_installations || null,
+        primary_segment: values.primary_segment || null,
+        current_step,
       })
       .eq("id", biz.id);
     setSaving(false);
     if (error) return notify.error(error.message);
-    setBusiness({ ...biz, current_step: 3 });
+    setBusiness({ ...biz, current_step });
     router.push("/onboarding/step-3");
   }
 
@@ -295,45 +316,78 @@ export default function Step2Page() {
     );
   }
 
+  const need = (msg: string) => (isDraft ? msg : false);
+
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => router.push("/onboarding/step-1")}
-        className="inline-flex items-center gap-1 text-[13px] text-text-mid hover:text-text mb-4"
-      >
-        <span aria-hidden>←</span> Back
-      </button>
-      <div className="mb-8"><WizardProgress current={2} /></div>
-
-      <div className="mb-6">
-        <h1 className="font-display text-[24px] sm:text-[28px] font-bold">Business details</h1>
-        <p className="text-text-mid mt-1">
-          Tell us about your EPC entity. {isDraft ? "PAN and GST documents are required." : "Document uploads are optional."}
-        </p>
-      </div>
-
-      <Card className="p-6 sm:p-7">
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-          {/* 1. Business type */}
+    <StepShell
+      title="Business details"
+      subtitle={<>Tell us about your EPC entity. {isDraft ? "PAN and GST documents are required." : "Document uploads are optional."}</>}
+      back={{ href: "/onboarding/step-1" }}
+      actions={
+        <Button type="submit" form="onboarding-step-2" variant="primary" loading={saving}>
+          Save &amp; continue
+        </Button>
+      }
+    >
+      <form id="onboarding-step-2" onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        {/* 1. The business profile — two rows. */}
+        <Card className={`${STEP_CARD} grid gap-4 sm:grid-cols-2 xl:grid-cols-4`}>
           <Select
             label="Business type"
             placeholder="Select…"
-            options={BUSINESS_OPTIONS}
+            options={BUSINESS_TYPE_OPTIONS}
             leftIcon={IconBriefcase}
             {...register("business_type", { required: "Pick a business type" })}
             error={errors.business_type?.message}
           />
-
-          {/* 2. PM Surya Ghar */}
+          <div className="sm:col-span-2">
+            <label className="block mb-1.5 text-[13px] font-medium text-text-mid">Business location</label>
+            <div className="grid gap-4 grid-cols-2">
+              <Input
+                placeholder="City"
+                aria-label="City"
+                {...register("business_city", {
+                  required: need("City is required"),
+                  maxLength: { value: 80, message: "Too long" },
+                })}
+                error={errors.business_city?.message}
+              />
+              <Select
+                aria-label="State"
+                placeholder="State"
+                options={STATE_OPTIONS}
+                {...register("business_state", { required: need("State is required") })}
+                error={errors.business_state?.message}
+              />
+            </div>
+          </div>
+          <Select
+            label="Years in solar business"
+            placeholder="Select…"
+            options={SOLAR_EXPERIENCE_OPTIONS}
+            {...register("solar_experience", { required: need("Please pick one") })}
+            error={errors.solar_experience?.message}
+          />
+          <Select
+            label="Average monthly installations"
+            placeholder="Select…"
+            options={MONTHLY_INSTALLS_OPTIONS}
+            {...register("avg_monthly_installations", { required: need("Please pick one") })}
+            error={errors.avg_monthly_installations?.message}
+          />
+          <Select
+            label="Primary business segment"
+            placeholder="Select…"
+            options={SEGMENT_OPTIONS}
+            {...register("primary_segment", { required: need("Please pick one") })}
+            error={errors.primary_segment?.message}
+          />
           <Select
             label="Are you registered with PM Surya Ghar?"
             placeholder="Select…"
             options={SURYA_GHAR_OPTIONS}
             leftIcon={IconSun}
-            {...register("pm_surya_ghar", {
-              required: isDraft ? "Please answer this question" : false,
-            })}
+            {...register("pm_surya_ghar", { required: need("Please answer this question") })}
             error={errors.pm_surya_ghar?.message}
           />
           {suryaGhar === "other" && (
@@ -362,123 +416,123 @@ export default function Step2Page() {
               error={errors.pm_surya_ghar_capacity?.message}
             />
           )}
+        </Card>
 
-          {/* 3. PAN GROUP — upload on top, number below, one highlighted box. */}
-          {businessId && (
-            <FieldGroup
-              title="PAN card"
-              subtitle="Upload a clear photo or scan of your PAN card."
-              leftIcon={IconIdCard}
-              required={isDraft}
-            >
-              <FileUpload
-                businessId={businessId}
-                table="epc_documents"
-                category="pan_business"
-                maxFiles={1}
-                label="Upload PAN card"
-                onUploaded={handlePanUploaded}
-              />
-              <Input
-                label="PAN number"
-                placeholder="ABCDE1234F"
-                maxLength={10}
-                leftIcon={IconHash}
-                {...register("pan_number", {
-                  required: isDraft ? "PAN is required" : false,
-                  pattern: { value: PAN_RE, message: "Invalid PAN format (AAAAA9999A)" },
-                  onChange: (e) => setValue("pan_number", e.target.value.toUpperCase()),
-                })}
-                error={errors.pan_number?.message}
-              />
-            </FieldGroup>
-          )}
+        {/* 2. PAN (+ the business-type document) beside GST — each upload is read and fills the fields beside it. */}
+        {businessId && (
+          <div className="grid gap-4 lg:grid-cols-3 items-start">
+            <div className="space-y-4">
+              <FieldGroup
+                title="PAN card"
+                subtitle="Upload a clear photo or scan of your PAN card."
+                leftIcon={IconIdCard}
+                required={isDraft}
+              >
+                <FileUpload
+                  businessId={businessId}
+                  table="epc_documents"
+                  category="pan_business"
+                  maxFiles={1}
+                  compact
+                  onUploaded={handlePanUploaded}
+                />
+                <Input
+                  label="PAN number"
+                  placeholder="ABCDE1234F"
+                  maxLength={10}
+                  leftIcon={IconHash}
+                  {...register("pan_number", {
+                    required: need("PAN is required"),
+                    pattern: { value: PAN_RE, message: "Invalid PAN format (AAAAA9999A)" },
+                    onChange: (e) => setValue("pan_number", e.target.value.toUpperCase()),
+                  })}
+                  error={errors.pan_number?.message}
+                />
+              </FieldGroup>
 
-          {/* 4. GST GROUP — upload on top, then Legal + Trade + GSTIN. */}
-          {businessId && (
+              {extraLabel && (
+                <div className="p-4 bg-white rounded-input border border-line">
+                  <FileUpload
+                    businessId={businessId}
+                    table="epc_documents"
+                    category="extra_doc"
+                    maxFiles={1}
+                    compact
+                    label={extraLabel}
+                  />
+                </div>
+              )}
+            </div>
+
             <FieldGroup
+              className="lg:col-span-2"
               title="GST registration"
               subtitle="Upload your GST registration certificate."
               leftIcon={IconReceipt}
               required={isDraft}
             >
-              <FileUpload
-                businessId={businessId}
-                table="epc_documents"
-                category="gstin"
-                maxFiles={1}
-                label="Upload GST registration document"
-                onUploaded={handleGstUploaded}
-              />
-              <Input
-                label="Legal name of business"
-                placeholder="e.g. Acme Solar Pvt Ltd"
-                leftIcon={IconTag}
-                {...register("legal_name", {
-                  required: isDraft ? "Legal name is required" : false,
-                  maxLength: { value: 120, message: "Too long" },
-                })}
-                error={errors.legal_name?.message}
-              />
-              <Input
-                label="Trade name"
-                placeholder="e.g. Acme Solar"
-                leftIcon={IconTag}
-                {...register("trade_name", {
-                  required: isDraft ? "Trade name is required" : false,
-                  maxLength: { value: 120, message: "Too long" },
-                })}
-                error={errors.trade_name?.message}
-              />
-              <Input
-                label="GSTIN"
-                placeholder="08ATMPS8478D1ZY"
-                maxLength={15}
-                leftIcon={IconHash}
-                {...register("gstin_number", {
-                  required: isDraft ? "GSTIN is required" : false,
-                  validate: (v) => {
-                    if (!isDraft && !v) return true;
-                    if (!v) return "GSTIN is required";
-                    if (!GSTIN_RE.test(v.trim().toUpperCase())) return "Invalid GSTIN (15 chars)";
-                    return true;
-                  },
-                  onChange: (e) => setValue("gstin_number", e.target.value.toUpperCase()),
-                })}
-                error={errors.gstin_number?.message}
-              />
-              <Input
-                label="GST Address"
-                placeholder="Principal place of business (as on GST)"
-                leftIcon={IconTag}
-                {...register("gst_address", {
-                  maxLength: { value: 300, message: "Too long" },
-                })}
-                error={errors.gst_address?.message}
-              />
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="sm:row-span-2">
+                  <FileUpload
+                    businessId={businessId}
+                    table="epc_documents"
+                    category="gstin"
+                    maxFiles={1}
+                    compact
+                    onUploaded={handleGstUploaded}
+                  />
+                </div>
+                <Input
+                  label="Legal name of business"
+                  placeholder="e.g. Acme Solar Pvt Ltd"
+                  leftIcon={IconTag}
+                  {...register("legal_name", {
+                    required: need("Legal name is required"),
+                    maxLength: { value: 120, message: "Too long" },
+                  })}
+                  error={errors.legal_name?.message}
+                />
+                <Input
+                  label="Trade name"
+                  placeholder="e.g. Acme Solar"
+                  leftIcon={IconTag}
+                  {...register("trade_name", {
+                    required: need("Trade name is required"),
+                    maxLength: { value: 120, message: "Too long" },
+                  })}
+                  error={errors.trade_name?.message}
+                />
+                <Input
+                  label="GSTIN"
+                  placeholder="08ATMPS8478D1ZY"
+                  maxLength={15}
+                  leftIcon={IconHash}
+                  {...register("gstin_number", {
+                    required: need("GSTIN is required"),
+                    validate: (v) => {
+                      if (!isDraft && !v) return true;
+                      if (!v) return "GSTIN is required";
+                      if (!GSTIN_RE.test(v.trim().toUpperCase())) return "Invalid GSTIN (15 chars)";
+                      return true;
+                    },
+                    onChange: (e) => setValue("gstin_number", e.target.value.toUpperCase()),
+                  })}
+                  error={errors.gstin_number?.message}
+                />
+                <Input
+                  label="GST Address"
+                  placeholder="Principal place of business (as on GST)"
+                  leftIcon={IconTag}
+                  {...register("gst_address", {
+                    maxLength: { value: 300, message: "Too long" },
+                  })}
+                  error={errors.gst_address?.message}
+                />
+              </div>
             </FieldGroup>
-          )}
-
-          {/* 5. Extra doc (conditional on business type) */}
-          {businessId && extraLabel && (
-            <div className="p-4 bg-bg-soft rounded-input border border-line">
-              <FileUpload
-                businessId={businessId}
-                table="epc_documents"
-                category="extra_doc"
-                maxFiles={1}
-                label={extraLabel}
-              />
-            </div>
-          )}
-
-          <div className="flex justify-end pt-2">
-            <Button type="submit" variant="primary" loading={saving}>
-              Save &amp; continue
-            </Button>
           </div>
-        </form>
-      </Card>
-    </>
+        )}
+      </form>
+    </StepShell>
   );
 }

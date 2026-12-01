@@ -18,7 +18,8 @@ import Modal, { OVERLAY } from "@/components/ui/Modal";
 import WhatsAppButton from "@/components/partner/WhatsAppButton";
 import NewQuoteChooser from "@/components/partner/NewQuoteChooser";
 import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
-import { getBusiness, loanAccess } from "@/lib/auth";
+import { getBusiness, loanAccess, loanLocked } from "@/lib/auth";
+import LockedAction from "@/components/partner/LockedAction";
 import { canManageOrg, canWork, epcRole, hasModule, portalV2 } from "@/lib/epc-roles";
 import { fetchEpcName } from "@/lib/epc-name";
 import { fetchWhatsAppOn } from "@/lib/subscription";
@@ -62,6 +63,7 @@ export default function LeadsPage() {
   const [org, setOrg] = useState("");
   useEffect(() => { if (v2) { fetchWhatsAppOn().then(setWa, () => {}); void fetchEpcName().then(setOrg); } }, [v2]);
   const canLoan = loanAccess(me) && hasModule(me, "loans");
+  const lockedLoan = loanLocked(me) && hasModule(me, "loans");
   useEffect(() => { fetchLeads().then(setRows, () => setFailed(true)); }, []);
   // Sustera (the gozerobils company): the Meta / Cold call / Reference tabs — its
   // template is a cached read the portal already makes.
@@ -195,7 +197,7 @@ export default function LeadsPage() {
       {open && rows && (
         <LeadEditor lead={open === "new" ? null : open} rows={rows} members={members} ownerName={ownerName}
           source={gzb ? (tab === "meta" ? "cold_call" : tab) : null}
-          assign={assign} readOnly={!work} wa={wa} org={org} canLoan={canLoan && work}
+          assign={assign} readOnly={!work} wa={wa} org={org} canLoan={canLoan && work} loanLocked={lockedLoan && work}
           onQuote={canQuote && open !== "new" ? () => { setQuoteFor(open); setOpen(null); } : null}
           onGo={(href) => router.push(href)}
           onSaved={(r) => { apply(open === "new" ? [r, ...rows] : rows.map((x) => (x.id === r.id ? r : x))); setOpen(null); }}
@@ -214,11 +216,11 @@ type Draft = { name: string; mobile: string; city: string; kw: string; project_c
   source: LeadSource | null; referred_by: string };
 
 // `source`: Sustera asks where the lead came from (a new one starts on the open tab); null = not asked.
-function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, wa, org, canLoan, onQuote, onGo, onSaved, onDeleted, onClose }: {
+function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, wa, org, canLoan, loanLocked, onQuote, onGo, onSaved, onDeleted, onClose }: {
   lead: LeadRow | null; rows: LeadRow[]; members: MemberRow[]; ownerName: string; source: LeadSource | null;
   assign: boolean; readOnly: boolean;
   onQuote: (() => void) | null; // "Make quotation" from this lead
-  wa: boolean; org: string; canLoan: boolean; onGo: (href: string) => void;
+  wa: boolean; org: string; canLoan: boolean; loanLocked: boolean; onGo: (href: string) => void;
   onSaved: (r: LeadRow) => void; onDeleted: (id: string) => void; onClose: () => void;
 }) {
   const [d, setD] = useState<Draft>(() => ({
@@ -327,7 +329,8 @@ function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, 
           {onQuote && <button type="button" onClick={onQuote} disabled={busy} className="text-navy hover:underline disabled:opacity-60">Make quotation</button>}
           {lead.application_id
             ? <button type="button" onClick={() => onGo(`/dashboard/${lead.application_id}`)} className="text-navy hover:underline">Open loan</button>
-            : canLoan && <button type="button" onClick={() => onGo(`/dashboard/apply/chat?lead=${lead.id}`)} className="text-navy hover:underline">Apply for loan</button>}
+            : canLoan ? <button type="button" onClick={() => onGo(`/dashboard/apply/chat?lead=${lead.id}`)} className="text-navy hover:underline">Apply for loan</button>
+            : loanLocked && <LockedAction label="Apply for loan" className="inline-flex items-center gap-1 font-semibold text-text-muted" />}
           {!readOnly && lead.status === "won" && (
             <button type="button" onClick={() => void toProject()} disabled={busy} className="text-navy hover:underline disabled:opacity-60">Create project</button>
           )}
