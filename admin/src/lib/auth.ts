@@ -114,8 +114,8 @@ export function portalAccess(b: Business | null | undefined): boolean {
 export function loanLocked(b: Business | null | undefined): boolean {
   return portalAccess(b) && !loanAccess(b) && b?.service_type !== "insurance";
 }
-export const LOAN_REVIEW_TITLE = "Profile under review";
-export const LOAN_LOCKED_MSG = "Your business profile is currently under review by the Capital Craft team. You will be able to apply for loans once your profile has been verified.";
+export const LOAN_REVIEW_TITLE = "Profile Under Review";
+export const LOAN_LOCKED_MSG = "Your profile is under review. Loan application access will be enabled once the verification process is complete.";
 
 /** The onboarding wizard's steps; current_step past the last one = the Review page. */
 export const ONBOARDING_STEPS = ["Identity", "Business", "Stakeholders", "Bank", "Office"] as const;
