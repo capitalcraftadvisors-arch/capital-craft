@@ -418,10 +418,11 @@ export default function Step2Page() {
           )}
         </Card>
 
-        {/* 2. PAN (+ the business-type document) beside GST — each upload is read and fills the fields beside it. */}
+        {/* 2. PAN beside GST, two equal boxes — each upload is read and fills the fields under it;
+               the business-type document (COI / deed / agreement) below them. */}
         {businessId && (
-          <div className="grid gap-4 lg:grid-cols-3 items-start">
-            <div className="space-y-4">
+          <div className="space-y-4">
+            <div className="grid gap-4 lg:grid-cols-2">
               <FieldGroup
                 title="PAN card"
                 subtitle="Upload a clear photo or scan of your PAN card."
@@ -450,38 +451,21 @@ export default function Step2Page() {
                 />
               </FieldGroup>
 
-              {extraLabel && (
-                <div className="p-4 bg-white rounded-input border border-line">
-                  <FileUpload
-                    businessId={businessId}
-                    table="epc_documents"
-                    category="extra_doc"
-                    maxFiles={1}
-                    compact
-                    label={extraLabel}
-                  />
-                </div>
-              )}
-            </div>
-
-            <FieldGroup
-              className="lg:col-span-2"
+              <FieldGroup
               title="GST registration"
               subtitle="Upload your GST registration certificate."
               leftIcon={IconReceipt}
               required={isDraft}
             >
-              <div className="grid gap-4 sm:grid-cols-3">
-                <div className="sm:row-span-2">
-                  <FileUpload
-                    businessId={businessId}
-                    table="epc_documents"
-                    category="gstin"
-                    maxFiles={1}
-                    compact
-                    onUploaded={handleGstUploaded}
-                  />
-                </div>
+              <FileUpload
+                businessId={businessId}
+                table="epc_documents"
+                category="gstin"
+                maxFiles={1}
+                compact
+                onUploaded={handleGstUploaded}
+              />
+              <div className="grid gap-4 sm:grid-cols-2">
                 <Input
                   label="Legal name of business"
                   placeholder="e.g. ABC Solar Pvt Ltd"
@@ -530,6 +514,20 @@ export default function Step2Page() {
                 />
               </div>
             </FieldGroup>
+            </div>
+
+            {extraLabel && (
+              <div className="p-4 bg-white rounded-input border border-line lg:max-w-[calc(50%-0.5rem)]">
+                <FileUpload
+                  businessId={businessId}
+                  table="epc_documents"
+                  category="extra_doc"
+                  maxFiles={1}
+                  compact
+                  label={extraLabel}
+                />
+              </div>
+            )}
           </div>
         )}
       </form>
