@@ -5,7 +5,7 @@
 import { useMemo, useState } from "react";
 import { NAVY_ACCENT } from "@/components/partner/PartnerShell";
 import { Donut } from "@/components/partner/DashboardV2";
-import LockedAction from "@/components/partner/LockedAction";
+import { showLoanReview } from "@/components/partner/PlanLock";
 import { inrPlain } from "@/lib/money";
 import { RMS, STAGE4_LABEL, STAGE4_PILL, borrower, fmtDateTimeOrBlank, lastChangeTs, stage4, statusChangedAt, type AppRow } from "./rows";
 
@@ -94,15 +94,14 @@ export default function HomeSection({ loans, loading, attnCount, canLoan, loanLo
       {/* Action bar — start a new application (left) + period filter (right) */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
         <div className="flex flex-wrap items-center gap-2.5 flex-1">
-          {canLoan && (
-            <button onClick={onApplyLoan}
+          {(canLoan || loanLocked) && (
+            <button onClick={loanLocked ? showLoanReview : onApplyLoan}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-white text-[13.5px] font-semibold shadow-sm hover:brightness-110 active:scale-[0.98] transition"
               style={{ background: NAVY_ACCENT }}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>
               Apply for loan
             </button>
           )}
-          {loanLocked && <LockedAction label="Apply for loan" />}
           {canInsurance && (
             <button onClick={onApplyInsurance} disabled={applyingInsurance}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-navy text-navy text-[13.5px] font-semibold hover:bg-navy/[0.06] active:scale-[0.98] transition disabled:opacity-60">

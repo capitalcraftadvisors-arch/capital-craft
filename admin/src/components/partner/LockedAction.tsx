@@ -1,18 +1,17 @@
 "use client";
 
-// A portal action that isn't open yet — "Apply for loan" before the EPC is
-// approved (lib/auth loanLocked): shown greyed with a lock, the reason on hover.
+// A portal action outside the EPC's plan (lib/subscription planLocked): shown
+// greyed with a lock, the reason on hover; a click can open the plan pop-up.
 // aria-disabled (not disabled) so the hover text still shows and it stays focusable.
 
 import { I } from "@/components/view/ViewKit";
-import { LOAN_LOCKED_MSG } from "@/lib/auth";
 
 export const LOCKED_PILL =
   "inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-line bg-white text-text-muted text-[13.5px] font-semibold";
 
-export default function LockedAction({ label, why = LOAN_LOCKED_MSG, className = LOCKED_PILL, onClick }: {
+export default function LockedAction({ label, why, className = LOCKED_PILL, onClick }: {
   label: string;
-  why?: string;
+  why: string;
   className?: string;
   /** e.g. the plan's pop-up (components/partner/PlanLock). */
   onClick?: () => void;

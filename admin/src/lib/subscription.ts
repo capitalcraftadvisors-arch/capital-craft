@@ -46,8 +46,11 @@ export const fetchWhatsAppOn = async () => hasFeature(await fetchSubscription(),
 // WhatsApp, Invoices and the custom template keep their own switches (CC unlocks
 // them per EPC, and the server checks them); the features below have no switch
 // yet, so on the plan they are simply locked.
-export type PlanFeature = "customer_db" | "insights" | "reports" | "team" | "bill_photo";
-const PLAN_LOCKED: ReadonlySet<PlanFeature> = new Set<PlanFeature>(["customer_db", "insights", "reports", "team", "bill_photo"]);
+export type PlanFeature = "customer_db" | "insights" | "reports" | "bill_photo";
+const PLAN_LOCKED: ReadonlySet<PlanFeature> = new Set<PlanFeature>(["customer_db", "insights", "reports", "bill_photo"]);
+
+/** Team logins the plan includes (the user, 04/12/2026); adding more is locked. */
+export const PLAN_TEAM_LIMIT = 2;
 
 /** On the plan (the grouped sidebar + the plan locks). */
 export const planOn = (me: Business | null | undefined): boolean => !!me?.is_demo;

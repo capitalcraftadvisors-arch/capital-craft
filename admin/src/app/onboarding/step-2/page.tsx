@@ -484,7 +484,7 @@ export default function Step2Page() {
                 </div>
                 <Input
                   label="Legal name of business"
-                  placeholder="e.g. Acme Solar Pvt Ltd"
+                  placeholder="e.g. ABC Solar Pvt Ltd"
                   leftIcon={IconTag}
                   {...register("legal_name", {
                     required: need("Legal name is required"),
@@ -494,7 +494,7 @@ export default function Step2Page() {
                 />
                 <Input
                   label="Trade name"
-                  placeholder="e.g. Acme Solar"
+                  placeholder="e.g. ABC Solar"
                   leftIcon={IconTag}
                   {...register("trade_name", {
                     required: need("Trade name is required"),

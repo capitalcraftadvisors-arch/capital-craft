@@ -4,7 +4,7 @@
 
 import { useState } from "react";
 import { NAVY_ACCENT } from "@/components/partner/PartnerShell";
-import LockedAction from "@/components/partner/LockedAction";
+import { showLoanReview } from "@/components/partner/PlanLock";
 import { deadlineState, DEADLINE_PILL } from "@/lib/disbursement";
 import { fmtDate } from "@/lib/dates";
 import { fmtRupees } from "@/lib/money";
@@ -37,8 +37,7 @@ export default function LoansSection({ loans, loading, canLoan, loanLocked, read
     <div>
       <ListToolbar left={<ListTitle>Your loan applications</ListTitle>}>
         <SearchBox q={q} onQ={setQ} placeholder="Search by borrower or loan ID…" />
-        {canLoan && <button type="button" onClick={onApply} className={LIST_BTN} style={{ background: NAVY_ACCENT }}>Apply for loan</button>}
-        {loanLocked && <LockedAction label="Apply for loan" className="h-11 px-5 inline-flex items-center gap-2 rounded-xl border border-line bg-white text-text-muted text-[13.5px] font-semibold whitespace-nowrap" />}
+        {(canLoan || loanLocked) && <button type="button" onClick={loanLocked ? showLoanReview : onApply} className={LIST_BTN} style={{ background: NAVY_ACCENT }}>Apply for loan</button>}
       </ListToolbar>
 
       <ListCard tabs={<FilterTabs label="Status" tabs={CHIPS.map((c) => ({ ...c, count: count(c.key) }))} active={sf} onPick={setSf} />}>
@@ -52,7 +51,7 @@ export default function LoansSection({ loans, loading, canLoan, loanLocked, read
           </thead>
           <tbody>
             {loading ? <tr><td colSpan={10} className="px-5 py-8 text-center text-text-muted">Loading…</td></tr>
-              : loans.length === 0 ? <tr><td colSpan={10} className="px-5 py-12 text-center text-text-muted">No applications yet.{canLoan && <> Click <span className="text-text font-semibold">Apply for loan</span> to start one.</>}</td></tr>
+              : loans.length === 0 ? <tr><td colSpan={10} className="px-5 py-12 text-center text-text-muted">No applications yet.{(canLoan || loanLocked) && <> Click <span className="text-text font-semibold">Apply for loan</span> to start one.</>}</td></tr>
               : filtered.length === 0 ? <tr><td colSpan={10} className="px-5 py-12 text-center text-text-muted">No applications match your search or filter.</td></tr>
               : filtered.map((r) => {
                 const stg = stage4(r); const approved = stg === "approved"; const rejected = stg === "rejected"; const changedAt = statusChangedAt(r);

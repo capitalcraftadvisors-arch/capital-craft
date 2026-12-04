@@ -1,14 +1,10 @@
 "use client";
 
-// Partner dashboard · Financing & Insurance tabs of the plan's grouped sidebar:
-// Loan Case Tracking (every case's progress, from the loans the dashboard already
-// read) and Lender Options. No reads of their own.
+// Partner dashboard · the Finance group's Loan Case Tracking tab (the plan's grouped
+// sidebar): every case's progress, from the loans the dashboard already read.
 
 import { useState } from "react";
-import { NAVY_ACCENT } from "@/components/partner/PartnerShell";
-import LockedAction from "@/components/partner/LockedAction";
-import { FilterTabs, ListCard, ListTitle, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
-import { DEFAULT_LOAN_LENDERS } from "@/lib/loan-lenders";
+import { FilterTabs, ListCard, ListTitle, ListToolbar, SearchBox, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
 import { borrower, fmtDateTimeOrBlank, stage4, statusChangedAt, type AppRow } from "./rows";
 
 // ── Loan Case Tracking ────────────────────────────────────────────────────────
@@ -102,29 +98,5 @@ function Tracker({ done }: { done: number }) {
         );
       })}
     </ol>
-  );
-}
-
-// ── Lender Options ────────────────────────────────────────────────────────────
-// The lenders Capital Craft sends cases to (the EPC can't read the team's lender
-// list, so the standing three — lib/loan-lenders).
-export function LenderOptions({ canApply, locked, onApply }: { canApply: boolean; locked: boolean; onApply: () => void }) {
-  return (
-    <div>
-      <ListToolbar left={<ListTitle>Lending partners</ListTitle>}>
-        {canApply && <button type="button" onClick={onApply} className={LIST_BTN} style={{ background: NAVY_ACCENT }}>Apply for loan</button>}
-        {locked && <LockedAction label="Apply for loan" className="h-11 px-5 inline-flex items-center gap-2 rounded-xl border border-line bg-white text-text-muted text-[13.5px] font-semibold whitespace-nowrap" />}
-      </ListToolbar>
-      <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {DEFAULT_LOAN_LENDERS.map((l) => (
-          <li key={l.key} className="flex items-center gap-3.5 bg-white rounded-2xl border border-line px-5 py-4">
-            <span className="w-11 h-11 rounded-xl grid place-items-center text-white font-display font-bold text-[17px] shrink-0" style={{ background: NAVY_ACCENT }} aria-hidden>
-              {l.label.slice(0, 1)}
-            </span>
-            <span className="font-display font-semibold text-[16px] text-cc-ink">{l.label}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }

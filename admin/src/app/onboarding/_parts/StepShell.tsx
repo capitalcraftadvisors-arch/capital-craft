@@ -27,7 +27,7 @@ export default function StepShell({ title, subtitle, back, actions, children }: 
 
       <div className="flex-1">{children}</div>
 
-      <div className="sticky bottom-0 z-10 mt-6 -mx-4 sm:-mx-6 lg:-mx-10 px-4 sm:px-6 lg:px-10 py-3 bg-white/90 backdrop-blur border-t border-line flex items-center justify-between gap-3">
+      <div className="sticky bottom-3 z-10 mt-6 mb-3 rounded-2xl border border-line bg-white/95 backdrop-blur shadow-lg px-4 sm:px-5 py-3 flex items-center justify-between gap-3">
         {back ? (
           <button
             type="button"

@@ -12,6 +12,10 @@ export const RMS: { name: string; phone: string }[] = [
   { name: "Malvika",      phone: "917300085864" },
 ];
 
+// Who an EPC on the plan contacts for help and to unlock a feature (Help & Support,
+// the lock pop-up): the Capital Craft admin, on the website's "Speak with our team" number.
+export const CC_ADMIN: { name: string; phone: string } = { name: "Capital Craft Admin", phone: "917300085802" };
+
 export type AppRow = {
   id: string;
   borrower_name: string | null; aadhaar_name: string | null; loan_display_id: string | null;

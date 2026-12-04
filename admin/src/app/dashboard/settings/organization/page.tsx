@@ -29,8 +29,8 @@ function initial(p: OrgProfile, k: Kyc): Record<keyof Fields, string> {
   return {
     display_name: p.display_name ?? k.trade_name ?? k.legal_name ?? "",
     address_line: p.address_line ?? formatGstAddress(k.gst_address) ?? "",
-    city: p.city ?? "",
-    state: p.state ?? stateOfGstin(k.gstin_number),
+    city: p.city ?? k.business_city ?? "",
+    state: p.state ?? k.business_state ?? stateOfGstin(k.gstin_number),
     pincode: p.pincode ?? (/\b\d{6}\b/.exec(String(k.gst_address ?? ""))?.[0] ?? ""),
     phone: p.phone ?? k.contact_mobile ?? "",
     email: p.email ?? k.contact_email ?? "",
@@ -50,8 +50,15 @@ export default function OrganizationSettings() {
   const [v2Saved, setV2Saved] = useState<V2Fields | null>(null);
 
   useEffect(() => {
-    Promise.all([fetchOrgSettings(), fetchKyc()]).then(([p, k]) => { setKyc(k); setF(initial(p, k)); }, () => setFailed(true));
-    if (portalV2(getBusiness())) fetchOrgV2().then((v) => { setV2(v2Fields(v)); setV2Saved(v2Fields(v)); }, () => {});
+    Promise.all([fetchOrgSettings(), fetchKyc()]).then(([p, k]) => {
+      setKyc(k); setF(initial(p, k));
+      // The WhatsApp number starts as the login mobile, until one is saved.
+      if (portalV2(getBusiness())) fetchOrgV2().then((v) => {
+        const saved = v2Fields(v);
+        setV2Saved(saved);
+        setV2({ ...saved, whatsapp_number: saved.whatsapp_number || String(k.contact_mobile ?? "") });
+      }, () => {});
+    }, () => setFailed(true));
   }, []);
 
   if (failed) return <p className="text-[13px] text-red-600">Couldn&apos;t load your organization. Please refresh.</p>;

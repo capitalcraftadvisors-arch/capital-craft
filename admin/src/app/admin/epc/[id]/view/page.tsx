@@ -409,12 +409,11 @@ function Inner() {
     ];
   });
   const bankRows: FieldRow[] = [
-    { k: "Account", v: biz.bank_account_number ? maskAcct(biz.bank_account_number) : null, copy: biz.bank_account_number, optional: true },
-    { k: "IFSC", v: biz.bank_ifsc, copy: biz.bank_ifsc, optional: true },
-    { k: "Bank", v: biz.bank_name, optional: true },
-    { k: "GST username", v: biz.gst_username, copy: biz.gst_username, optional: true },
+    { k: "Account", v: biz.bank_account_number ? maskAcct(biz.bank_account_number) : null, copy: biz.bank_account_number },
+    { k: "IFSC", v: biz.bank_ifsc, copy: biz.bank_ifsc },
+    { k: "Bank", v: biz.bank_name },
+    { k: "GST username", v: biz.gst_username, copy: biz.gst_username },
   ];
-  const hasBank = bankRows.some((r) => r.v);
   // References left onboarding too — shown only for EPCs that gave them.
   const referenceRows: FieldRow[] = [
     { k: "Customers", v: customers.map((c) => c.name).join(" · "), wrap: true, optional: true },
@@ -572,11 +571,9 @@ function Inner() {
                       </div>
                     )}
                   </Section>
-                  {hasBank && (
-                    <Section card dropdown inline={stacked} icon={I.bank} title="Bank details">
-                      <FieldCol title="Bank details" rows={bankRows} />
-                    </Section>
-                  )}
+                  <Section card dropdown inline={stacked} icon={I.bank} title="Bank details" summary={fillOf(bankRows)}>
+                    <FieldCol title="Bank details" rows={bankRows} />
+                  </Section>
                   {refs.length > 0 && (
                     <Section card dropdown inline={stacked} icon={I.star} title="References">
                       <FieldCol title="References" rows={referenceRows} />

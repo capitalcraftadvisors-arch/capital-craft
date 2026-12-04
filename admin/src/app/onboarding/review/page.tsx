@@ -5,14 +5,14 @@ import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import StepShell from "../_parts/StepShell";
-import { getBusiness, setBusiness, isImpersonating, endImpersonation, authHeaders, routeForBusiness } from "@/lib/auth";
+import { getBusiness, setBusiness, isImpersonating, endImpersonation, authHeaders, routeForBusiness, logout } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { PAN_RE } from "@/lib/validators";
 import { notify } from "@/lib/notify";
 import { referralLabel } from "@/lib/epc-stakeholders";
 import {
   BUSINESS_TYPE_LABEL, MONTHLY_INSTALLS_OPTIONS, SEGMENT_OPTIONS, SOLAR_EXPERIENCE_OPTIONS,
-  cityState, optionLabel, peopleHeading,
+  cityState, maskAcct, optionLabel, peopleHeading,
 } from "@/lib/epc-labels";
 
 type BizFull = {
@@ -32,17 +32,22 @@ type BizFull = {
   avg_monthly_installations: string | null;
   primary_segment: string | null;
   stakeholders: { id: string; name: string; designation: string }[] | null;
+  bank_account_number: string | null;
+  bank_ifsc: string | null;
+  bank_name: string | null;
 };
 
 const COLS =
   "contact_name, contact_mobile, contact_email, contact_designation, referral_source, referral_source_other, " +
   "business_type, trade_name, pan_number, gstin_number, business_city, business_state, solar_experience, " +
-  "avg_monthly_installations, primary_segment, stakeholders";
+  "avg_monthly_installations, primary_segment, stakeholders, bank_account_number, bank_ifsc, bank_name";
 
 export default function ReviewPage() {
   const router = useRouter();
   const [biz, setBiz] = useState<BizFull | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Submitted: the one-time password went to this verified email; the EPC logs in again.
+  const [sentTo, setSentTo] = useState<string | null>(null);
 
   useEffect(() => {
     const b = getBusiness();
@@ -79,8 +84,10 @@ export default function ReviewPage() {
     if (!b) return;
 
     // Two paths:
-    //   1. Initial submit (status='draft' coming in) — flip status to
-    //      under_review + submitted_at; the EPC lands in its Partner Portal.
+    //   1. Initial submit (status='draft' coming in) — an EPC's own: the server
+    //      emails a one-time password to the verified email, then flips status
+    //      to under_review (/api/epc/onboarding/submit); the session ends and the
+    //      EPC logs in again with it. The team's on-behalf submit flips status here.
     //   2. Self-edit submit (status='under_review' AND a snapshot exists in
     //      localStorage from the "Edit Dashboard" click) — call
     //      /api/epc/submit-self-edit which writes audit rows for whatever
@@ -113,6 +120,27 @@ export default function ReviewPage() {
       return;
     }
 
+    if (b.status === "draft" && !isImpersonating()) {
+      try {
+        const res = await fetch("/api/epc/onboarding/submit", { method: "POST", headers: authHeaders() });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          setSubmitting(false);
+          notify.error(data?.error || `Couldn't submit (HTTP ${res.status}).`);
+          // Step 1 was filled before emails were verified → back there to verify it.
+          if (/verify your email/i.test(String(data?.error ?? ""))) router.push("/onboarding/step-1");
+          return;
+        }
+        // The session ends here: the next login uses the one-time password and sets their own.
+        logout();
+        setSentTo(String(data.sentTo ?? ""));
+      } catch (err) {
+        notify.error("Network error: " + (err as Error).message);
+      }
+      setSubmitting(false);
+      return;
+    }
+
     const { error } = await supabase()
       .from("epc_business")
       .update({ status: "under_review", submitted_at: new Date().toISOString() })
@@ -130,6 +158,20 @@ export default function ReviewPage() {
     router.replace("/dashboard"); // straight into the Partner Portal; Back doesn't return here
   }
 
+  if (sentTo !== null) {
+    return (
+      <section className="max-w-xl w-full mx-auto mt-2 sm:mt-6 rounded-2xl border border-line bg-white p-7 sm:p-9 text-center shadow-md" aria-labelledby="submitted-title">
+        <span className="mx-auto grid place-items-center w-14 h-14 rounded-full bg-cc-green text-white text-[26px] font-bold" aria-hidden>✓</span>
+        <h1 id="submitted-title" className="mt-4 font-display text-[24px] font-bold text-navy-ink">Profile submitted</h1>
+        <p className="mt-2 text-[15px] text-text-mid">
+          We have sent a one-time password (OTP) to your verified email{sentTo ? <> <b className="text-text">{sentTo}</b></> : null}.
+        </p>
+        <p className="mt-1 text-[15px] text-text-mid">Please log in again with the same mobile number and use the OTP to set your password.</p>
+        <Button type="button" variant="primary" className="mt-6" onClick={() => router.replace("/login")}>Log in again</Button>
+      </section>
+    );
+  }
+
   if (!biz) {
     return <p className="text-text-muted">Loading…</p>;
   }
@@ -141,7 +183,7 @@ export default function ReviewPage() {
     <StepShell
       title="Review & submit"
       subtitle="Check everything before you send your profile for verification."
-      back={{ href: "/onboarding/step-4" }}
+      back={{ href: "/onboarding/step-5" }}
       actions={
         <>
           <Button type="button" variant="outline" onClick={() => router.push("/onboarding/step-1")}>
@@ -185,6 +227,12 @@ export default function ReviewPage() {
           {people.length === 0 ? <Empty /> : people.map((s) => (
             <Row key={s.id} k={s.name} v={s.designation} />
           ))}
+        </Section>
+
+        <Section title="Bank">
+          <Row k="Account" v={biz.bank_account_number ? maskAcct(biz.bank_account_number) : null} />
+          <Row k="IFSC" v={biz.bank_ifsc} />
+          <Row k="Bank name" v={biz.bank_name} />
         </Section>
       </div>
     </StepShell>

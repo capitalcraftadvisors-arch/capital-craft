@@ -16,7 +16,7 @@ import { NAVY_ACCENT } from "@/components/partner/PartnerShell";
 import WhatsAppButton from "@/components/partner/WhatsAppButton";
 import InsuranceDue from "@/components/partner/InsuranceDue";
 import { getBusiness, loanAccess, loanLocked, insuranceAccess } from "@/lib/auth";
-import LockedAction from "@/components/partner/LockedAction";
+import { showLoanReview } from "@/components/partner/PlanLock";
 import { canManageOrg, canWork, hasModule } from "@/lib/epc-roles";
 import { fetchSubscription, hasFeature } from "@/lib/subscription";
 import { remindPayment } from "@/lib/project-payments";
@@ -60,13 +60,14 @@ function Card({ title, onTitle, id, className = "", children }: { title: string;
   );
 }
 
-export default function DashboardV2({ rms, customers, onQuotation, onLoans, onInsurance, onRenew, renewing, onOpenMessage }: {
+export default function DashboardV2({ rms, customers, onQuotation, onLoans, onInsurance, onRenew, renewing, onOpenMessage, onEmi }: {
   rms: Rm[];
   customers?: boolean;                   // the company works in Customer applications (gozerobils builder)
   onQuotation: () => void;               // the company's quotation builder
   onLoans: (f: LoanFilter) => void;      // the dashboard's Loans section, filtered
   onInsurance: (due: boolean) => void;   // the Insurance section (due = Due for renewal)
   onRenew: () => void; renewing: boolean; // a new insurance application
+  onEmi?: () => void;                    // the plan: the EMI calculator lives on the dashboard
   onOpenMessage: (loanId: string) => void; // CC's message on a loan
 }) {
   const router = useRouter();
@@ -182,13 +183,18 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
               New quotation
             </button>
           )}
-          {work && seeLoans && (
-            <button type="button" onClick={() => go("/dashboard/apply/chat")}
+          {onEmi && (
+            <button type="button" onClick={onEmi}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-navy text-navy text-[13.5px] font-semibold hover:bg-navy/[0.06] active:scale-[0.98] transition">
+              EMI calculator
+            </button>
+          )}
+          {work && (seeLoans || lockedLoans) && (
+            <button type="button" onClick={() => (lockedLoans ? showLoanReview() : go("/dashboard/apply/chat"))}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-navy text-navy text-[13.5px] font-semibold hover:bg-navy/[0.06] active:scale-[0.98] transition">
               Apply for loan
             </button>
           )}
-          {work && lockedLoans && <LockedAction label="Apply for loan" />}
         </div>
         <div className="relative shrink-0">
           <select value={period} onChange={(e) => pick(e.target.value as DashPeriod)}

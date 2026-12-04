@@ -9,10 +9,11 @@ describe("routeForBusiness", () => {
     expect(routeForBusiness(epc({ current_step: 1 }))).toBe("/onboarding/step-1");
     expect(routeForBusiness(epc({ current_step: 3 }))).toBe("/onboarding/step-3");
     expect(routeForBusiness(epc({ current_step: 4 }))).toBe("/onboarding/step-4");
+    expect(routeForBusiness(epc({ current_step: 5 }))).toBe("/onboarding/step-5");
   });
 
-  it("sends a draft that finished step 4 (current_step 5) to Review — there is no step-5 page", () => {
-    expect(routeForBusiness(epc({ current_step: 5 }))).toBe("/onboarding/review");
+  it("sends a draft that finished step 5 (current_step 6) to Review — there is no step-6 page", () => {
+    expect(routeForBusiness(epc({ current_step: 6 }))).toBe("/onboarding/review");
     expect(routeForBusiness(epc({ current_step: 7 }))).toBe("/onboarding/review");
   });
 

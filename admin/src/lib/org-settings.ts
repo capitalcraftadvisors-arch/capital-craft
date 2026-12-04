@@ -8,7 +8,7 @@ import { setEpcLogo } from "./epc-name";
 import { ORG_COLS, ORG_V2_COLS, ORG_IMAGE_COLUMN, emptyOrgProfile, type OrgImageKind, type OrgProfile } from "./org-profile";
 
 // The KYC details CC verified (epc_business) — read-only in Settings.
-export const KYC_COLS = "id, epc_display_id, trade_name, legal_name, business_type, pan_number, gstin_number, gst_address, " +
+export const KYC_COLS = "id, epc_display_id, trade_name, legal_name, business_type, pan_number, gstin_number, gst_address, business_city, business_state, " +
   "contact_name, contact_designation, contact_mobile, contact_email, " +
   "bank_name, bank_account_holder, bank_account_number, bank_ifsc, bank_branch, stakeholders";
 export type Kyc = Record<string, any>;

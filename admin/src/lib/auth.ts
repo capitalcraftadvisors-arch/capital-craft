@@ -109,14 +109,16 @@ export function loanAccess(b: Business | null | undefined): boolean {
 export function portalAccess(b: Business | null | undefined): boolean {
   return loanAccess(b) || insuranceAccess(b) || submitted(b);
 }
-/** Loans show on the portal but can't be applied for yet (an insurance-only EPC sees no loans). */
+/** Loans show on the portal but can't be applied for yet (an insurance-only EPC sees no loans):
+ *  "Apply for loan" stays a normal button and opens the "Profile under review" pop-up. */
 export function loanLocked(b: Business | null | undefined): boolean {
   return portalAccess(b) && !loanAccess(b) && b?.service_type !== "insurance";
 }
-export const LOAN_LOCKED_MSG = "Unlocks after your profile is approved";
+export const LOAN_REVIEW_TITLE = "Profile under review";
+export const LOAN_LOCKED_MSG = "Your business profile is currently under review by the Capital Craft team. You will be able to apply for loans once your profile has been verified.";
 
 /** The onboarding wizard's steps; current_step past the last one = the Review page. */
-export const ONBOARDING_STEPS = ["Identity", "Business", "Stakeholders", "Office"] as const;
+export const ONBOARDING_STEPS = ["Identity", "Business", "Stakeholders", "Bank", "Office"] as const;
 
 const TOKEN_KEY = "cc_token";
 const BUSINESS_KEY = "cc_business";
@@ -263,7 +265,7 @@ export function getImpersonatedBusiness(): Business | null {
 //   - rejected  → /status
 export function routeForBusiness(b: Business): string {
   if (b.business_type === "admin") return b.is_owner ? "/admin/pri" : "/admin"; // owner lands on Pri
-  // The last step saves current_step 5 = "all steps done" → the Review page (there is no step-5).
+  // The last step saves current_step 6 = "all steps done" → the Review page (there is no step-6).
   if (b.status === "draft") {
     const n = b.current_step || 1;
     return n > ONBOARDING_STEPS.length ? "/onboarding/review" : `/onboarding/step-${Math.max(1, n)}`;

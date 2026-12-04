@@ -7,13 +7,13 @@
 // The name and logo come from the cached read in lib/epc-name — no extra request.
 //
 // An EPC on the plan (lib/subscription planOn — for now the demo EPC, Pri Solars)
-// gets a grouped sidebar instead: 5 groups (Overview, My Business, Financing &
-// Insurance, Business Insights, My Account), the open group's tabs under the
-// header. A tab outside the plan shows a lock and opens a "locked" panel.
+// gets a grouped sidebar instead: Overview, My Business, Finance, Insurance,
+// Business Insights and My Account, the open group's tabs under the header. A tab
+// outside the plan shows a lock and opens a "locked" panel.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { logout, getBusiness, greetingName, loanAccess, loanLocked, insuranceAccess, LOAN_LOCKED_MSG, type Business } from "@/lib/auth";
+import { logout, getBusiness, greetingName, loanAccess, loanLocked, insuranceAccess, type Business } from "@/lib/auth";
 import { PLAN_LOCKED_MSG, planLocked, planOn, type PlanFeature } from "@/lib/subscription";
 import { PlanLockHost } from "@/components/partner/PlanLock";
 import { I } from "@/components/view/ViewKit";
@@ -29,12 +29,12 @@ export const NAVY = "#14235c", NAVY_ACCENT = "#1e3a8a";
 
 export type PartnerSection = "home" | "loans" | "insurance" | "emi" | "documents" | "quotation" | "customers" | "leads" | "projects" | "invoices" | "settings"
   // The plan's grouped sidebar: its in-place tabs on /dashboard …
-  | "tracking" | "lenders" | "eligibility" | "plan" | "support"
+  | "tracking" | "plan" | "support"
   // … and its tabs outside the plan (a locked panel; "team" is the Users page).
   | "customer_db" | "lead_insights" | "quote_insights" | "project_insights" | "finance_insights" | "reports" | "team";
 export const PARTNER_SECTIONS: PartnerSection[] = [
   "home", "loans", "insurance", "emi", "documents", "customers",
-  "tracking", "lenders", "eligibility", "plan", "support",
+  "tracking", "plan", "support",
   "customer_db", "lead_insights", "quote_insights", "project_insights", "finance_insights", "reports",
 ];
 
@@ -60,8 +60,10 @@ type Tab = {
   key: PartnerSection; label: string; show: boolean; href?: string;
   /** Outside the plan → a locked panel, and the pop-up / panel name it by `name`. */
   plan?: PlanFeature; name?: string;
-  /** Why it shows a lock (outside the plan, or loans before approval). */
+  /** Why it shows a lock (outside the plan). */
   why?: string;
+  /** false: part of the group (it lights the group) but not a tab — the EMI calculator opens from the dashboard. */
+  strip?: false;
 };
 type Group = { key: string; label: string; icon: ReactNode; tabs: Tab[] };
 
@@ -80,6 +82,7 @@ function planGroups(me: Business | null, o: { quotes: boolean; manage: boolean }
     { key: "overview", label: "Overview", icon: ICON.home, tabs: [
       { key: "home", label: "Overview", show: true },
       { key: "documents", label: "Document pending", show: true },
+      { key: "emi", label: "EMI Calculator", show: true, strip: false },
     ] },
     { key: "business", label: "My Business", icon: GROUP_ICON.business, tabs: [
       { key: "leads", label: "Leads Management", show: true, href: "/dashboard/leads" },
@@ -88,12 +91,12 @@ function planGroups(me: Business | null, o: { quotes: boolean; manage: boolean }
       { key: "projects", label: "Project Management", show: true, href: "/dashboard/projects" },
       locked("customer_db", "Customer Database", "customer_db"),
     ] },
-    { key: "finance", label: "Financing & Insurance", icon: GROUP_ICON.finance, tabs: [
-      { key: "loans", label: "Loan Applications", show: loans, why: loanLocked(me) ? LOAN_LOCKED_MSG : undefined },
+    { key: "finance", label: "Finance", icon: GROUP_ICON.finance, tabs: [
+      { key: "loans", label: "Loan Applications", show: loans },
       { key: "tracking", label: "Loan Case Tracking", show: loans },
-      { key: "lenders", label: "Lender Options", show: true },
+    ] },
+    { key: "insurance", label: "Insurance", icon: ICON.insurance, tabs: [
       { key: "insurance", label: "Insurance", show: insuranceAccess(me) && hasModule(me, "insurance") },
-      { key: "emi", label: "EMI Calculator", show: true },
     ] },
     { key: "insights", label: "Business Insights", icon: GROUP_ICON.insights, tabs: [
       locked("lead_insights", "Lead Conversion", "insights"),
@@ -104,8 +107,7 @@ function planGroups(me: Business | null, o: { quotes: boolean; manage: boolean }
     ] },
     { key: "account", label: "My Account", icon: GROUP_ICON.account, tabs: [
       { key: "settings", label: "Business Profile", show: o.manage, href: SETTINGS_HREF },
-      { ...locked("team", "Team Members", "team"), show: o.manage, href: USERS_HREF },
-      { key: "eligibility", label: "Financial Eligibility Status", show: true },
+      { key: "team", label: "Team Members", show: o.manage, href: USERS_HREF },
       { key: "plan", label: "Subscription & Billing", show: true },
       { key: "support", label: "Help & Support", show: true },
     ] },
@@ -148,12 +150,12 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
   const badgeOf = (k: PartnerSection) => (k === "documents" ? badge : k === "leads" ? due : 0);
   // A staff login sees only its modules (lib/epc-roles); Settings is the owner's / admins';
   // Site staff (0128) only their projects.
-  const nav: { key: PartnerSection; label: string; show: boolean; href?: string; locked?: boolean }[] = [
+  const nav: { key: PartnerSection; label: string; show: boolean; href?: string }[] = [
     { key: "home", label: "Dashboard", show: !site },
     { key: "leads", label: "Leads", show: v2 && !site, href: "/dashboard/leads" },
     { key: "projects", label: "Projects", show: v2, href: "/dashboard/projects" },
     { key: "invoices", label: "Invoices", show: v2 && !site, href: "/dashboard/invoices" },
-    { key: "loans", label: "Loans", show: (loanAccess(me) || loanLocked(me)) && hasModule(me, "loans"), locked: loanLocked(me) },
+    { key: "loans", label: "Loans", show: (loanAccess(me) || loanLocked(me)) && hasModule(me, "loans") },
     { key: "insurance", label: "Insurance", show: insuranceAccess(me) && hasModule(me, "insurance") },
     { key: "documents", label: "Document pending", show: !site },
     { key: "emi", label: "EMI calculator", show: !site },
@@ -179,17 +181,19 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
     ? planGroups(me, { quotes, manage }).map((g) => ({ ...g, tabs: g.tabs.filter((t) => t.show) })).filter((g) => g.tabs.length > 0)
     : [];
   const openGroup = groups.find((g) => g.tabs.some((t) => t.key === here)) ?? null;
+  const stripOf = (g: Group) => g.tabs.filter((t) => t.strip !== false);
+  const strip = openGroup ? stripOf(openGroup) : [];
   type RailItem = { key: string; label: string; icon: ReactNode; on: boolean; badge: number; why?: string; go: () => void };
   const rail: RailItem[] = grouped
     ? groups.map((g) => ({
         key: g.key, label: g.label, icon: g.icon, on: g === openGroup,
         badge: g.tabs.reduce((n, t) => n + badgeOf(t.key), 0),
         why: g.tabs.every((t) => t.plan && t.why) ? PLAN_LOCKED_MSG : undefined,
-        go: () => go(g.tabs[0]),
+        go: () => go(stripOf(g)[0] ?? g.tabs[0]),
       }))
     : items.map((n) => ({
         key: n.key, label: n.label, icon: ICON[n.key], on: active === n.key, badge: badgeOf(n.key),
-        why: n.locked ? LOAN_LOCKED_MSG : undefined, go: () => go(n),
+        go: () => go(n),
       }));
 
   return (
@@ -258,10 +262,10 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
             onSettings={manage ? () => router.push(SETTINGS_HREF) : null} onLogout={() => { logout(); router.replace("/login"); }} />
         </header>
 
-        {openGroup && openGroup.tabs.length > 1 && (
+        {openGroup && strip.length > 1 && (
           <nav aria-label={openGroup.label} className="px-5 sm:px-8 pt-1">
             <div className="flex gap-1 overflow-x-auto border-b border-line">
-              {openGroup.tabs.map((t) => {
+              {strip.map((t) => {
                 const on = t.key === here;
                 const b = badgeOf(t.key);
                 return (

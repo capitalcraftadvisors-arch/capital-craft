@@ -18,9 +18,8 @@ import { getBusiness } from "@/lib/auth";
 // them through the "draft" clause naturally. ImpersonationBanner renders a
 // visible marker so the admin always knows whose account they're editing.
 //
-// The whole window is used: a navy panel with the logo and the steps on the
-// left (a computer), the form filling the rest; on a phone the logo and the
-// steps sit on top.
+// A step-by-step onboarding, not the portal: the navy bar with the logo on top,
+// the steps in a line under it, and the form centred below.
 export default function OnboardingLayout({ children }: { children: ReactNode }) {
   return (
     <AuthGuard allow={["draft", "self_edit"]}>
@@ -29,33 +28,32 @@ export default function OnboardingLayout({ children }: { children: ReactNode }) 
   );
 }
 
+const WIDTH = "max-w-[1100px] mx-auto w-full px-4 sm:px-6";
+
 function Frame({ children }: { children: ReactNode }) {
   const current = stepOfPath(usePathname());
-  // Read on every render (each step saves it before moving on).
-  const reached = getBusiness()?.current_step || 1;
+  // Read on every render (each step saves it before moving on). After the
+  // profile is submitted the session ends, so the steps hide.
+  const me = getBusiness();
   return (
-    <div className="min-h-screen bg-bg-soft lg:flex">
-      <aside className="hidden lg:flex flex-col w-[256px] shrink-0 sticky top-0 h-screen bg-navy-ink text-white px-5 py-7">
-        <a href="/" aria-label="Capital Craft" className="self-start inline-flex items-center bg-white rounded-xl px-3 h-11 shadow-sm">
-          <img src="/brand/capital-craft.png" alt="Capital Craft" className="h-7 w-auto object-contain" />
-        </a>
-        <p className="mt-9 mb-3 px-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-white/45">EPC Onboarding</p>
-        <WizardProgress variant="rail" current={current} reached={reached} />
-      </aside>
-
-      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
-        <ImpersonationBanner />
-        <header className="lg:hidden bg-navy-ink text-white px-4 h-14 flex items-center justify-between gap-3">
-          <a href="/" aria-label="Capital Craft" className="inline-flex items-center bg-white rounded-lg px-2 h-9">
-            <img src="/brand/capital-craft.png" alt="Capital Craft" className="h-5 w-auto object-contain" />
+    <div className="min-h-screen bg-bg-soft flex flex-col">
+      <ImpersonationBanner />
+      <header className="bg-navy-ink text-white">
+        <div className={`${WIDTH} h-16 flex items-center justify-between gap-3`}>
+          <a href="/" aria-label="Capital Craft" className="inline-flex items-center bg-white rounded-xl px-3 h-10 shadow-sm">
+            <img src="/brand/capital-craft.png" alt="Capital Craft" className="h-6 sm:h-7 w-auto object-contain" />
           </a>
-          <span className="text-[12px] text-white/70">EPC Onboarding</span>
-        </header>
-        <div className="lg:hidden px-4 pt-4">
-          <WizardProgress current={current} reached={reached} />
+          <span className="text-[11.5px] sm:text-[12.5px] font-semibold uppercase tracking-[0.16em] text-white/65">EPC Onboarding</span>
         </div>
-        <main className="flex-1 flex flex-col w-full px-4 sm:px-6 lg:px-10 pt-5 lg:pt-8">{children}</main>
-      </div>
+      </header>
+      {me && current > 0 && (
+        <div className="bg-white border-b border-line shadow-sm">
+          <div className={`${WIDTH} py-4 sm:py-5`}>
+            <WizardProgress current={current} reached={me.current_step || 1} />
+          </div>
+        </div>
+      )}
+      <main className={`${WIDTH} flex-1 flex flex-col pt-6 sm:pt-8`}>{children}</main>
     </div>
   );
 }

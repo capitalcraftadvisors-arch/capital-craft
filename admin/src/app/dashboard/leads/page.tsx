@@ -19,7 +19,7 @@ import WhatsAppButton from "@/components/partner/WhatsAppButton";
 import NewQuoteChooser from "@/components/partner/NewQuoteChooser";
 import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
 import { getBusiness, loanAccess, loanLocked } from "@/lib/auth";
-import LockedAction from "@/components/partner/LockedAction";
+import { showLoanReview } from "@/components/partner/PlanLock";
 import { canManageOrg, canWork, epcRole, hasModule, portalV2 } from "@/lib/epc-roles";
 import { fetchEpcName } from "@/lib/epc-name";
 import { fetchWhatsAppOn } from "@/lib/subscription";
@@ -329,8 +329,7 @@ function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, 
           {onQuote && <button type="button" onClick={onQuote} disabled={busy} className="text-navy hover:underline disabled:opacity-60">Make quotation</button>}
           {lead.application_id
             ? <button type="button" onClick={() => onGo(`/dashboard/${lead.application_id}`)} className="text-navy hover:underline">Open loan</button>
-            : canLoan ? <button type="button" onClick={() => onGo(`/dashboard/apply/chat?lead=${lead.id}`)} className="text-navy hover:underline">Apply for loan</button>
-            : loanLocked && <LockedAction label="Apply for loan" className="inline-flex items-center gap-1 font-semibold text-text-muted" />}
+            : (canLoan || loanLocked) && <button type="button" onClick={() => (loanLocked ? showLoanReview() : onGo(`/dashboard/apply/chat?lead=${lead.id}`))} className="text-navy hover:underline">Apply for loan</button>}
           {!readOnly && lead.status === "won" && (
             <button type="button" onClick={() => void toProject()} disabled={busy} className="text-navy hover:underline disabled:opacity-60">Create project</button>
           )}

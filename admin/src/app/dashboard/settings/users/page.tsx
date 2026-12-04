@@ -21,6 +21,9 @@ import { loginShareText } from "@/lib/passwords";
 import { fmtDateTime } from "@/lib/dates";
 import { MOBILE_RE } from "@/lib/validators";
 import { askConfirm } from "@/lib/confirm";
+import { PLAN_LOCKED_MSG, PLAN_TEAM_LIMIT, planOn } from "@/lib/subscription";
+import LockedAction from "@/components/partner/LockedAction";
+import { showPlanLock } from "@/components/partner/PlanLock";
 
 type Draft = { id: string | null; name: string; mobile: string; email: string; role: StaffRole; modules: EpcModule[]; password: string };
 const blank = (): Draft => ({ id: null, name: "", mobile: "", email: "", role: "SALES", modules: EPC_MODULES.map((m) => m.key), password: generateStrongPassword(10) });
@@ -140,7 +143,13 @@ export default function UsersSettings() {
       )}
 
       <Card title="Users & roles" right={!draft && (
-        <button type="button" onClick={() => { setDraft(blank()); setError(null); }} className="px-4 py-2 rounded-xl text-white text-[13px] font-semibold" style={{ background: NAVY }}>Add user</button>
+        // The plan includes PLAN_TEAM_LIMIT logins (switched-off ones count); more is locked.
+        planOn(me) && (rows?.length ?? 0) >= PLAN_TEAM_LIMIT ? (
+          <LockedAction label="Add user" why={PLAN_LOCKED_MSG} onClick={() => showPlanLock(`More than ${PLAN_TEAM_LIMIT} team members`)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-line bg-white text-text-muted text-[13px] font-semibold" />
+        ) : (
+          <button type="button" onClick={() => { setDraft(blank()); setError(null); }} className="px-4 py-2 rounded-xl text-white text-[13px] font-semibold" style={{ background: NAVY }}>Add user</button>
+        )
       )}>
         {!draft && error && <p className="text-[13px] text-red-600">{error}</p>}
         <div className="overflow-x-auto -mx-5 sm:-mx-6">

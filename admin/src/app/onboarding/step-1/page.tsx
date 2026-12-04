@@ -8,6 +8,7 @@ import Input from "@/components/ui/Input";
 import Select from "@/components/ui/Select";
 import Card from "@/components/ui/Card";
 import StepShell, { STEP_CARD, nextStep } from "../_parts/StepShell";
+import EmailVerify, { VerifiedTick, sameEmail } from "../_parts/EmailVerify";
 import { getBusiness, setBusiness, isImpersonating } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { EMAIL_RE } from "@/lib/validators";
@@ -79,8 +80,10 @@ function joinName(first: string, last: string): string {
 export default function Step1Page() {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
+  // The address that passed the emailed-code check (contact_email_verified, 0149).
+  const [verified, setVerified] = useState<string | null>(null);
   const {
-    register, handleSubmit, reset, watch,
+    register, handleSubmit, reset, watch, setError, clearErrors,
     formState: { errors },
   } = useForm<Form>({
     defaultValues: {
@@ -98,6 +101,7 @@ export default function Step1Page() {
   const designationChoice = watch("designation_choice");
   const showCustom = designationChoice === "Other";
   const referral = watch("referral_source");
+  const emailVal = watch("contact_email");
 
   useEffect(() => {
     const biz = getBusiness();
@@ -105,10 +109,11 @@ export default function Step1Page() {
     (async () => {
       const { data } = await supabase()
         .from("epc_business")
-        .select("contact_name, contact_email, contact_mobile, contact_designation, referral_source, referral_source_other")
+        .select("contact_name, contact_email, contact_mobile, contact_designation, referral_source, referral_source_other, contact_email_verified")
         .eq("id", biz.id)
         .maybeSingle();
 
+      setVerified((data?.contact_email_verified as string | null) ?? null);
       const stored = data?.contact_designation ?? "";
       const isStandard = STANDARD_DESIGNATIONS.has(stored);
       const { first, last } = splitName(data?.contact_name ?? "");
@@ -136,6 +141,12 @@ export default function Step1Page() {
         ? values.designation_custom.trim()
         : values.designation_choice;
 
+    // An EPC's own draft must verify its email (the one-time password goes there on submit).
+    if (needVerify && !sameEmail(verified, values.contact_email)) {
+      setError("contact_email", { message: "Please verify this email." });
+      return;
+    }
+
     const contact_name = joinName(values.first_name, values.last_name);
     const current_step = nextStep(biz.current_step, 1);
 
@@ -162,6 +173,8 @@ export default function Step1Page() {
   // Admin (impersonating) → no required fields; they can save a blank POC
   // and move on. Real EPCs keep every required rule.
   const bypass = isImpersonating();
+  const needVerify = !bypass && !inSelfEdit;
+  const emailOk = sameEmail(verified, emailVal);
 
   return (
     <StepShell
@@ -204,19 +217,26 @@ export default function Step1Page() {
             </div>
           </div>
 
-          <Input
-            label="Email ID"
-            type="email"
-            placeholder="you@example.com"
-            autoComplete="email"
-            leftIcon={IconMail}
-            {...register("contact_email", {
-              required: bypass ? false : "Email is required",
-              pattern: bypass ? undefined : { value: EMAIL_RE, message: "Enter a valid email address" },
-              maxLength: { value: 120, message: "Email is too long" },
-            })}
-            error={errors.contact_email?.message}
-          />
+          <div>
+            <Input
+              label="Email ID"
+              type="email"
+              placeholder="you@example.com"
+              autoComplete="email"
+              leftIcon={IconMail}
+              rightSlot={emailOk ? VerifiedTick : undefined}
+              {...register("contact_email", {
+                required: bypass ? false : "Email is required",
+                pattern: bypass ? undefined : { value: EMAIL_RE, message: "Enter a valid email address" },
+                maxLength: { value: 120, message: "Email is too long" },
+              })}
+              error={errors.contact_email?.message}
+            />
+            {needVerify && (
+              <EmailVerify email={emailVal} verified={verified}
+                onVerified={(addr) => { setVerified(addr); clearErrors("contact_email"); }} />
+            )}
+          </div>
 
           <Input
             label="Mobile number"

@@ -11,8 +11,7 @@ import AuthGuard from "@/components/AuthGuard";
 import PartnerShell, { NAVY } from "@/components/partner/PartnerShell";
 import { getBusiness } from "@/lib/auth";
 import { canManageOrg } from "@/lib/epc-roles";
-import { planLocked, planOn } from "@/lib/subscription";
-import { PlanLockedPanel } from "@/components/partner/PlanLock";
+import { planOn } from "@/lib/subscription";
 
 const PAGES = [
   { href: "/dashboard/settings/organization", label: "Organization" },
@@ -35,16 +34,13 @@ function Settings({ children }: { children: ReactNode }) {
   const router = useRouter();
   const me = getBusiness();
   const allowed = canManageOrg(me);
-  // On the plan the grouped sidebar has Team Members as its own tab, so this rail
-  // leaves Users out; outside the plan the page itself is locked.
+  // On the plan the grouped sidebar has Team Members as its own tab, so this rail leaves Users out.
   const pages = planOn(me) ? PAGES.filter((p) => p.href !== USERS) : PAGES;
-  const teamLocked = path === USERS && planLocked(me, "team");
   useEffect(() => { if (!allowed) router.replace("/dashboard"); }, [allowed, router]);
   if (!allowed) return null;
   return (
     <PartnerShell active="settings" title={<h1 className="font-display text-[22px] sm:text-[28px] font-bold text-cc-ink">Settings</h1>}>
       <main className="px-5 sm:px-8 pb-12 pt-3">
-        {teamLocked ? <PlanLockedPanel what="Team Members" /> : (
         <div className="grid gap-6 lg:grid-cols-[220px_1fr] max-w-[1100px]">
           <nav className="flex lg:flex-col gap-1 overflow-x-auto lg:sticky lg:top-6 lg:self-start">
             {pages.map((p) => {
@@ -60,7 +56,6 @@ function Settings({ children }: { children: ReactNode }) {
           </nav>
           <div className="min-w-0">{children}</div>
         </div>
-        )}
       </main>
     </PartnerShell>
   );
