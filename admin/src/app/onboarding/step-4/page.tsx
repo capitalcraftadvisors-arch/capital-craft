@@ -386,33 +386,31 @@ export default function Step4Page() {
           </form>
         </Card>
 
-        {/* 12 months of bank statements (one file or many, deduplicated on upload) beside the GST username. */}
+        {/* 12 months of bank statements (one file or many, deduplicated on upload) in the
+            same column and size as the cheque box; GST username under Account number. */}
         <Card className={`${STEP_CARD} grid gap-5 lg:grid-cols-3`}>
           {businessId && (
-            <div className="lg:col-span-2">
-              <h2 className="font-display font-semibold text-[16px]">Last 12 months&rsquo; bank statements</h2>
-              <p className="text-[13px] text-text-mid mt-1 mb-3">
-                One file or as many as you need. Duplicate files are skipped automatically.
-                {bankStmtCount > 0 && <span className="font-semibold text-cc-ink"> {bankStmtCount} uploaded.</span>}
-              </p>
-              <FileUpload
-                businessId={businessId}
-                table="epc_documents"
-                category="bank_statement"
-                maxFiles={Infinity}
-                uploadedBy="epc"
-                dedupe
-                compact
-                onCountChange={setBankStmtCount}
-                uploadHint="PDF or image"
-              />
-            </div>
+            <FileUpload
+              businessId={businessId}
+              table="epc_documents"
+              category="bank_statement"
+              maxFiles={Infinity}
+              uploadedBy="epc"
+              dedupe
+              compact
+              label="Last 12 months’ bank statements"
+              hint="One file or as many as you need. Duplicate files are skipped automatically."
+              onCountChange={setBankStmtCount}
+              uploadHint="PDF or image"
+            />
           )}
-          <Input
-            label="GST username"
-            placeholder="GST portal login username"
-            {...register("gst_username")}
-          />
+          <div className="grid gap-4 sm:grid-cols-2 lg:col-span-2 content-start">
+            <Input
+              label="GST username"
+              placeholder="GST portal login username"
+              {...register("gst_username")}
+            />
+          </div>
         </Card>
       </div>
     </StepShell>
