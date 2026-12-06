@@ -51,6 +51,13 @@ describe("portal access", () => {
     expect(loanLocked(epc({ status: "approved", service_type: "insurance" }))).toBe(false);
   });
 
+  it("loans open once a lender approved, even before the team picks a Service", () => {
+    const b = epc({ status: "approved", service_type: null, loan_app_unlocked: true });
+    expect(loanAccess(b)).toBe(true);
+    expect(loanLocked(b)).toBe(false);
+    expect(loanAccess(epc({ status: "approved", service_type: "insurance", loan_app_unlocked: true }))).toBe(false);
+  });
+
   it("loans open once unlocked with a loan service", () => {
     const b = epc({ status: "approved", service_type: "both", loan_app_unlocked: true });
     expect(loanAccess(b)).toBe(true);

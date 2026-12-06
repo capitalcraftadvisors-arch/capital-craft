@@ -26,7 +26,8 @@ export type Business = {
   loan_app_unlocked?: boolean;
   // Admin-set service on an approved EPC. Governs the portal buttons:
   //   insurance needs NO lender approval; loan still needs loan_app_unlocked.
-  //   null (not picked yet) → insurance open once submitted (insuranceAccess).
+  //   null (not picked yet) → insurance open once submitted (insuranceAccess),
+  //   loans open once a lender approves (loanAccess) — only "insurance" keeps loans shut.
   service_type?: "loans" | "insurance" | "both" | null;
   // Hierarchy (0066). Only meaningful for admin-type accounts.
   //   role            — MAIN_ADMIN sees all 6 dashboards incl Analytics;
@@ -103,8 +104,11 @@ export function insuranceAccess(b: Business | null | undefined): boolean {
   if (b?.service_type === "insurance" || b?.service_type === "both") return true;
   return !b?.service_type && submitted(b);
 }
+// Loans open once a lender has approved the EPC (loan_app_unlocked — the same rule the
+// database's loan gate checks, 0017). The team's Service pick only closes them when it
+// is insurance-only; no pick yet doesn't (the user, 06/12/2026: an approved EPC was stuck).
 export function loanAccess(b: Business | null | undefined): boolean {
-  return b?.loan_app_unlocked === true && (b?.service_type === "loans" || b?.service_type === "both");
+  return b?.loan_app_unlocked === true && b?.service_type !== "insurance";
 }
 export function portalAccess(b: Business | null | undefined): boolean {
   return loanAccess(b) || insuranceAccess(b) || submitted(b);
