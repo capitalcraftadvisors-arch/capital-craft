@@ -65,6 +65,7 @@ import { DocumentsBySteps, expectedEpcSlots, missingEpcDocs, roleLabel, type Doc
 import { EpcHealthPanel } from "./_parts/EpcHealth";
 import LenderLines, { type LenderRow } from "./_parts/LenderLines";
 import RejectEpcModal from "./_parts/RejectEpcModal";
+import ServiceModal from "./_parts/ServiceModal";
 import { SERVICE_LABEL, cap, fmtCapacity, fmtTeam, fmtTurnover, type AdminInfo } from "./_parts/format";
 
 export default function AdminEpcViewPage() {
@@ -95,6 +96,9 @@ function Inner() {
   const [adminInfo, setAdminInfo] = useState<AdminInfo | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [statusBusy, setStatusBusy] = useState(false);
+  // Approving asks which service the EPC takes (ServiceModal); the answer comes back here.
+  const [svcAsk, setSvcAsk] = useState<{ current: string | null; resolve: (service: string | null) => void } | null>(null);
+  const askService = (current: string | null) => new Promise<string | null>((resolve) => setSvcAsk({ current, resolve }));
   const [zipPickerOpen, setZipPickerOpen] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
   // Marking a lender Approved asks for the date the lender approved.
@@ -203,6 +207,9 @@ function Inner() {
   async function changeStatus(next: "approved" | "on_hold" | "rejected" | "under_review", reason?: string | null): Promise<boolean> {
     if (!biz || statusBusy) return false;
     if (next === "approved" && approveBlocked()) return false;
+    // Approving: pick the EPC's service (Loan / Insurance / both) in the same step.
+    const service = next === "approved" ? await askService((biz.service_type as string | null) ?? null) : null;
+    if (next === "approved" && !service) return false;
     setStatusBusy(true);
     try {
       // reviewed_at = the first time an admin acted on this EPC after
@@ -210,7 +217,7 @@ function Inner() {
       // keep the original timestamp so the analytics "time to review"
       // metric measures initial admin response, not the latest change.
       // Approving: the team's approval waits for the main admin's check (Pendings).
-      const patch: Record<string, unknown> = { status: next, ...(next === "approved" ? epcReviewPatch() : {}) };
+      const patch: Record<string, unknown> = { status: next, ...(next === "approved" ? { ...epcReviewPatch(), service_type: service } : {}) };
       const firstReview = !biz.reviewed_at ? new Date().toISOString() : null;
       if (firstReview) patch.reviewed_at = firstReview;
       // Rejection reason: set it when rejecting, clear it on any other status.
@@ -226,6 +233,7 @@ function Inner() {
         return false;
       }
       await logAudit(biz.id, "field_edit", "status", biz.status, next);
+      if (service && service !== biz.service_type) await logAudit(biz.id, "field_edit", "service_type", biz.service_type ?? null, service);
       setBiz({ ...biz, ...patch, ...(next === "approved" ? {} : { admin_review_status: null }) });
       invalidatePendingCount();
       return true;
@@ -787,6 +795,12 @@ function Inner() {
           "Storage folder in Google Cloud Storage",
         ]}
       />
+      {/* Approving: which service the EPC takes. */}
+      {svcAsk && (
+        <ServiceModal current={svcAsk.current}
+          onClose={() => { svcAsk.resolve(null); setSvcAsk(null); }}
+          onPick={(s) => { svcAsk.resolve(s); setSvcAsk(null); }} />
+      )}
       {/* Reject-reason picker — choose a reason (or type one) before rejecting. */}
       {rejectOpen && (
         <RejectEpcModal busy={statusBusy} reason={rejectReason} onReason={setRejectReason} other={rejectOther} onOther={setRejectOther}
