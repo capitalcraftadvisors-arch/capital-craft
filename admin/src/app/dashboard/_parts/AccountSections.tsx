@@ -46,21 +46,24 @@ const ROWS: Row[] = [
   { label: "Dedicated support", f: "support" },
 ];
 const rowPlan = (r: Row): PlanKey => (r.f ? planFor(r.f) : "pro");
-const FEATURED: PlanKey = "max";
+// The EPC's own plan is the navy card (lifted); Ultra wears the "Most popular" badge.
+const POPULAR: PlanKey = "ultra";
 
 const ICON: Record<PlanKey, ReactNode> = {
   pro: <path d="M12 3.5l1.9 5 5 1.9-5 1.9-1.9 5-1.9-5-5-1.9 5-1.9z" />,
   max: <path d="M13 2.5 4.5 13.5H11l-1 8 8.5-11H12z" />,
   ultra: <path d="M3.5 8.5 8 12l4-6.5 4 6.5 4.5-3.5-1.8 10H5.3z" />,
 };
-// Each plan's look: the icon tile, the top strip (none on the featured card).
-const TILE: Record<PlanKey, string> = {
-  pro: "bg-navy-tint text-navy",
-  max: "bg-white/15 text-white ring-1 ring-white/20",
-  ultra: "bg-gold-50 text-amber-600 ring-1 ring-gold/40",
+// Each plan's icon tile — on the white card, and on the navy one (the EPC's own plan).
+const TILE: Record<PlanKey, [light: string, dark: string]> = {
+  pro: ["bg-navy-tint text-navy", "bg-white/15 text-white ring-1 ring-white/20"],
+  max: ["bg-gradient-to-br from-navy to-navy-ink text-white shadow-sm", "bg-white/15 text-white ring-1 ring-white/20"],
+  ultra: ["bg-gold-50 text-amber-600 ring-1 ring-gold/40", "bg-gold/15 text-gold ring-1 ring-gold/40"],
 };
-const STRIP: Partial<Record<PlanKey, string>> = {
+// The strip along the top of a white card (Ultra keeps its gold one on navy too).
+const STRIP: Record<PlanKey, string> = {
   pro: "from-navy/40 to-navy/10",
+  max: "from-navy via-navy/70 to-navy",
   ultra: "from-gold via-amber-400 to-gold",
 };
 
@@ -68,9 +71,9 @@ export function PlanSection({ me }: { me: Business | null }) {
   const cur = planOf(me);
   const req = usePlanRequest(planOn(me) && cur !== "ultra"); // a plan the EPC has asked for (0151)
   return (
-    <div className="max-w-5xl">
+    <div>
       <Heading>Plans</Heading>
-      <div className="grid gap-5 lg:grid-cols-3 items-stretch pt-3">
+      <div className="grid gap-6 xl:gap-8 lg:grid-cols-3 items-stretch pt-6 pb-3">
         {PLAN_KEYS.map((p) => <PlanCard key={p} plan={p} current={p === cur} upgrade={rank(p) > rank(cur)} req={req} />)}
       </div>
     </div>
@@ -87,72 +90,89 @@ const Cross = () => (
   <svg aria-hidden width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
 );
 
-/** A plan: icon + name, price (the old one struck), the button (Requested once asked for), then every feature ticked or crossed. */
+/**
+ * A plan: icon + name, price (the old one struck), its state — Current plan /
+ * Upgrade / Requested once asked for / Included (a plan below the EPC's) — then
+ * every feature ticked or crossed. The EPC's own plan is the navy card.
+ */
 function PlanCard({ plan, current, upgrade, req }: { plan: PlanKey; current: boolean; upgrade: boolean; req: PlanRequest | null | undefined }) {
   const asked = upgrade && req?.plan === plan;
-  const dark = plan === FEATURED;
+  const dark = current;
+  const popular = plan === POPULAR;
   const { now, was } = PLAN_PRICE[plan];
   const off = now ? Math.round((1 - now / was) * 100) : 0;
   const id = `plan-${plan}`;
-  const strip = STRIP[plan];
+  const strip = !dark || plan === "ultra" ? STRIP[plan] : null;
+  const slot = "w-full h-12 inline-flex items-center justify-center gap-2 rounded-xl text-[14.5px] font-semibold";
   return (
-    <section aria-labelledby={id} className={[
-      "relative flex flex-col rounded-2xl p-6 transition-[transform,box-shadow] duration-200 ease-out",
+    <section aria-labelledby={id} aria-current={current ? "true" : undefined} className={[
+      "relative flex flex-col rounded-3xl p-7 xl:p-8 transition-[transform,box-shadow] duration-200 ease-out",
       dark
-        ? "bg-gradient-to-b from-navy to-navy-ink text-white shadow-[0_18px_40px_-12px_rgba(20,35,92,0.55)] lg:-my-3 lg:py-9"
-        : `bg-white text-text border ${plan === "ultra" ? "border-gold/50" : "border-line"} shadow-sm hover:shadow-lg motion-safe:hover:-translate-y-0.5`,
-      current && !dark ? "ring-2 ring-navy ring-offset-2 ring-offset-bg-soft" : "",
+        ? `bg-gradient-to-b from-navy to-navy-ink text-white shadow-[0_24px_50px_-16px_rgba(20,35,92,0.6)] lg:-my-4 lg:py-10 xl:py-11 ${plan === "ultra" ? "ring-1 ring-gold/50" : ""}`
+        : `bg-white text-text border ${popular ? "border-gold/50" : "border-line"} shadow-[0_1px_2px_rgba(10,31,46,0.04),0_8px_24px_-12px_rgba(10,31,46,0.10)] hover:shadow-[0_18px_40px_-16px_rgba(10,31,46,0.22)] motion-safe:hover:-translate-y-1`,
     ].join(" ")}>
-      {strip && <span aria-hidden className={`absolute inset-x-0 top-0 h-1 rounded-t-2xl bg-gradient-to-r ${strip}`} />}
+      {/* A soft light in the navy card's corner. */}
       {dark && (
-        <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-3 py-1 rounded-full bg-gradient-to-r from-gold to-amber-400 text-navy-ink text-[11.5px] font-bold shadow-md whitespace-nowrap">
+        <span aria-hidden className="pointer-events-none absolute inset-0 rounded-3xl overflow-hidden">
+          <span className="absolute -top-24 -right-20 w-72 h-72 rounded-full bg-white/10 blur-3xl" />
+          <span className="absolute -bottom-28 -left-16 w-64 h-64 rounded-full bg-navy/60 blur-3xl" />
+        </span>
+      )}
+      {strip && <span aria-hidden className={`absolute inset-x-6 top-0 h-[3px] rounded-b-full bg-gradient-to-r ${strip}`} />}
+      {popular && (
+        <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-gradient-to-r from-gold to-amber-400 text-navy-ink text-[11.5px] font-bold shadow-[0_6px_16px_-6px_rgba(245,184,0,0.7)] ring-2 ring-bg-soft whitespace-nowrap">
           <svg aria-hidden width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" /></svg>
           Most popular
         </span>
       )}
 
-      <div className="flex items-center gap-3">
-        <span aria-hidden className={`w-10 h-10 rounded-xl grid place-items-center shrink-0 ${TILE[plan]}`}>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round">{ICON[plan]}</svg>
+      <div className="relative flex items-center gap-3.5">
+        <span aria-hidden className={`w-11 h-11 rounded-2xl grid place-items-center shrink-0 ${TILE[plan][dark ? 1 : 0]}`}>
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round">{ICON[plan]}</svg>
         </span>
-        <h3 id={id} className={["font-display text-[19px] font-bold", dark ? "text-white" : "text-navy-ink"].join(" ")}>{PLAN_NAME[plan]}</h3>
+        <h3 id={id} className={["font-display text-[21px] font-bold tracking-tight", dark ? "text-white" : "text-navy-ink"].join(" ")}>{PLAN_NAME[plan]}</h3>
       </div>
 
-      <div className="mt-5 flex items-baseline gap-1.5">
-        <span className={["font-display text-[40px] font-bold leading-none tracking-tight", dark ? "text-white" : "text-navy-ink"].join(" ")}>
+      <div className="relative mt-6 flex items-baseline gap-1.5">
+        <span className={["font-display text-[46px] font-bold leading-none tracking-tight", dark ? "text-white" : "text-navy-ink"].join(" ")}>
           {now ? `₹${inrPlain(now)}` : "Free"}
         </span>
-        {now > 0 && <span className={["text-[14px]", dark ? "text-white/70" : "text-text-muted"].join(" ")}>/ month</span>}
+        {now > 0 && <span className={["text-[14.5px]", dark ? "text-white/70" : "text-text-muted"].join(" ")}>/ month</span>}
       </div>
-      <div className="mt-2 h-6 flex items-center gap-2 text-[13px]">
+      <div className="relative mt-2.5 h-6 flex items-center gap-2 text-[13px]">
         <s className={dark ? "text-white/55" : "text-text-muted"}>₹{inrPlain(was)}</s>
         {off > 0 && (
           <span className={["px-2 py-0.5 rounded-full text-[11.5px] font-bold", dark ? "bg-gold text-navy-ink" : "bg-cc-tint text-cc-green"].join(" ")}>Save {off}%</span>
         )}
       </div>
 
-      <div className="mt-5 h-11">
+      <div className="relative mt-6 h-12">
         {current ? (
-          <span className={["w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl text-[14px] font-semibold",
-            dark ? "bg-white/10 text-white ring-1 ring-white/25" : "bg-navy-tint text-navy"].join(" ")}>
-            <Tick />Current plan
+          <span className={`${slot} bg-white/10 text-white ring-1 ring-white/25 backdrop-blur-sm`}>
+            <span className="w-5 h-5 rounded-full grid place-items-center bg-gradient-to-br from-emerald-400 to-cc-green text-white"><Tick /></span>
+            Current plan
           </span>
         ) : asked ? (
           <button type="button" onClick={() => showPlanUpgrade(plan)} title={`${PLAN_NAME[plan]} requested · ${fmtDate(req!.created_at)}`}
-            className={["w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl text-[14px] font-semibold transition-colors duration-150",
-              dark ? "bg-white/10 text-white ring-1 ring-white/25 hover:bg-white/15" : "bg-cc-wash text-cc-green ring-1 ring-cc-line hover:bg-cc-tint"].join(" ")}>
+            className={`${slot} transition-colors duration-150 bg-cc-wash text-cc-green ring-1 ring-cc-line hover:bg-cc-tint`}>
             <Clock />Requested
           </button>
-        ) : upgrade && (
+        ) : upgrade ? (
           <button type="button" onClick={() => showPlanUpgrade(plan)}
-            className={["w-full h-11 rounded-xl text-[14px] font-semibold shadow-sm transition-[background-color,box-shadow] duration-150 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
-              dark ? "bg-white text-navy hover:bg-navy-soft focus-visible:ring-white focus-visible:ring-offset-navy" : "bg-navy text-white hover:bg-navy-hover focus-visible:ring-navy"].join(" ")}>
+            className={[slot, "shadow-sm transition-[background-color,box-shadow,filter] duration-150 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
+              popular
+                ? "bg-gradient-to-r from-gold to-amber-400 text-navy-ink hover:brightness-105 focus-visible:ring-gold"
+                : "bg-navy text-white hover:bg-navy-hover focus-visible:ring-navy"].join(" ")}>
             Upgrade to {PLAN_NAME[plan]}
           </button>
+        ) : (
+          <span className={`${slot} bg-bg-soft text-text-muted ring-1 ring-line`}>
+            <Tick />Included
+          </span>
         )}
       </div>
 
-      <ul className={["mt-6 pt-5 border-t flex flex-col gap-3", dark ? "border-white/15" : "border-line"].join(" ")}>
+      <ul className={["relative mt-7 pt-6 border-t flex flex-col gap-3.5", dark ? "border-white/15" : "border-line"].join(" ")}>
         <Feature dark={dark} on fresh={plan !== "pro"} label={usersLine(plan)} />
         {ROWS.map((r, i) => {
           const from = rowPlan(r);
