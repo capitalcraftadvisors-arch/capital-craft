@@ -15,6 +15,7 @@ import AuthGuard from "@/components/AuthGuard";
 import LoginWelcome from "@/components/LoginWelcome";
 import PartnerShell, { PARTNER_SECTIONS, planLockedTab, type PartnerSection } from "@/components/partner/PartnerShell";
 import { PlanLockedPanel } from "@/components/partner/PlanLock";
+import InsightsSection, { INSIGHT_VIEWS, type InsightsView } from "@/components/partner/insights/InsightsSection";
 import { authHeaders, getBusiness, greetingName, loanAccess, loanLocked, insuranceAccess } from "@/lib/auth";
 import { canWork, hasModule, isSiteStaff, portalV2 } from "@/lib/epc-roles";
 import DashboardV2 from "@/components/partner/DashboardV2";
@@ -171,9 +172,10 @@ function DashboardInner() {
         {section === "emi" && <EmiSection />}
         {/* The plan's grouped sidebar (PartnerShell): its own tabs, and the locked ones. */}
         {section === "tracking" && <CaseTracking loans={sortedLoans} loading={loading} onOpenCase={(r) => setOpenCase(r)} />}
-        {section === "plan" && <PlanSection tpl={quoteTpl} />}
+        {section === "plan" && <PlanSection me={me} />}
         {section === "support" && <SupportSection />}
-        {lockedTab && <PlanLockedPanel what={lockedTab} />}
+        {lockedTab && <PlanLockedPanel what={lockedTab.name} need={lockedTab.need} request={lockedTab.built} />}
+        {!lockedTab && planOn(me) && INSIGHT_VIEWS.includes(section as InsightsView) && <InsightsSection view={section as InsightsView} />}
         {section === "customers" && customers && <CustomerApplications serialNext={quoteTpl.serial_next} whatsapp={!!quoteTpl.unlocked}
           onSerial={(n) => setQuoteTpl((t) => t && { ...t, serial_next: Math.max(t.serial_next ?? 1, n) })} />}
         {section === "documents" && <DocumentsSection loans={rows} insRows={insRows} onOpenMessage={(kind, id) => router.push(`/dashboard/messages/${kind}/${id}`)} />}

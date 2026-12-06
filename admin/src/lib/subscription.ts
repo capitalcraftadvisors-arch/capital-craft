@@ -37,27 +37,62 @@ export async function fetchSubscription(): Promise<Subscription> {
 /** Does the signed-in EPC have WhatsApp today? */
 export const fetchWhatsAppOn = async () => hasFeature(await fetchSubscription(), "whatsapp");
 
-// ── The Partner Portal plan (the user, 02/12/2026) ───────────────────────────
-// Free for every registered EPC: Business profile, Basic dashboard, Quotation
-// Builder, EMI Calculator, Basic lead management, Invoice generation, Basic
-// project tracking, Access to financial services. Everything else is locked and
-// says to contact the Capital Craft team. For now only the demo EPC (Pri Solars,
-// is_demo) is on the plan — every other EPC is unchanged.
-// WhatsApp, Invoices and the custom template keep their own switches (CC unlocks
-// them per EPC, and the server checks them); the features below have no switch
-// yet, so on the plan they are simply locked.
-export type PlanFeature = "customer_db" | "insights" | "reports" | "bill_photo";
-const PLAN_LOCKED: ReadonlySet<PlanFeature> = new Set<PlanFeature>(["customer_db", "insights", "reports", "bill_photo"]);
+// ── The Partner Portal plans (the user, 07/12/2026) ──────────────────────────
+//   Pro    FREE (was ₹499)          1 user — the basics
+//   Max    ₹799 / month (₹1,499)    3 users — + own quotation template, GST invoices,
+//                                   WhatsApp, quotation from a bill photo
+//   Ultra  ₹999 / month (₹1,999)    unlimited users — + the connected flow (lead →
+//                                   quotation → invoice → project), Business Insights
+//                                   and Reports, dedicated support
+// Each EPC's plan is epc_subscriptions.plan (0150, set by the main admin; none = Pro).
+// For now only the demo EPC (Pri Solars, is_demo) is on the plans — every other EPC
+// is unchanged. WhatsApp, Invoices and the custom template also keep their own
+// switches, which the server checks; picking Max or Ultra turns WhatsApp and
+// Invoices on (SubscriptionCard).
+export type PlanKey = "pro" | "max" | "ultra";
+export type PlanFeature = "custom_template" | "invoices" | "whatsapp" | "bill_photo" | "flow" | "insights" | "reports" | "support";
 
-/** Team logins the plan includes (the user, 04/12/2026); adding more is locked. */
-export const PLAN_TEAM_LIMIT = 2;
+export const PLAN_KEYS: PlanKey[] = ["pro", "max", "ultra"];
+export const PLAN_NAME: Record<PlanKey, string> = { pro: "Pro", max: "Max", ultra: "Ultra" };
+/** Monthly price now and before (₹); 0 = free. */
+export const PLAN_PRICE: Record<PlanKey, { now: number; was: number }> = {
+  pro: { now: 0, was: 499 }, max: { now: 799, was: 1499 }, ultra: { now: 999, was: 1999 },
+};
+/** Logins a plan includes, the owner's counted. */
+export const PLAN_USERS: Record<PlanKey, number> = { pro: 1, max: 3, ultra: Infinity };
 
-/** On the plan (the grouped sidebar + the plan locks). */
+const MAX_ADDS: PlanFeature[] = ["custom_template", "invoices", "whatsapp", "bill_photo"];
+const PLAN_HAS: Record<PlanKey, ReadonlySet<PlanFeature>> = {
+  pro: new Set<PlanFeature>(),
+  max: new Set<PlanFeature>(MAX_ADDS),
+  ultra: new Set<PlanFeature>([...MAX_ADDS, "flow", "insights", "reports", "support"]),
+};
+// Not built yet: locked on every plan until their pages exist (none now — Business Insights is built, 07/12).
+const NOT_BUILT: ReadonlySet<PlanFeature> = new Set<PlanFeature>();
+
+/** On the plans (the grouped sidebar + the plan locks). */
 export const planOn = (me: Business | null | undefined): boolean => !!me?.is_demo;
+
+/** This EPC's plan (none picked = Pro). */
+export const planOf = (me: Business | null | undefined): PlanKey => me?.plan ?? "pro";
+
+/** Plan order: pro 0 < max 1 < ultra 2. */
+export const planRank = (p: PlanKey): number => PLAN_KEYS.indexOf(p);
+
+/** Built (a page / button exists) — the not-built ones stay locked on every plan. */
+export const planBuilt = (f: PlanFeature): boolean => !NOT_BUILT.has(f);
+
+/** The first plan that has `f`. */
+export const planFor = (f: PlanFeature): PlanKey => (PLAN_HAS.max.has(f) ? "max" : "ultra");
 
 /** A plan feature this EPC can't use. */
 export function planLocked(me: Business | null | undefined, f: PlanFeature): boolean {
-  return planOn(me) && PLAN_LOCKED.has(f);
+  return planOn(me) && (NOT_BUILT.has(f) || !PLAN_HAS[planOf(me)].has(f));
+}
+
+/** Staff logins this EPC may add on its plan (its owner is the first user); Infinity off the plans. */
+export function staffLimit(me: Business | null | undefined): number {
+  return planOn(me) ? PLAN_USERS[planOf(me)] - 1 : Infinity;
 }
 
 /** What a locked paid button says (WhatsApp, Invoices). */

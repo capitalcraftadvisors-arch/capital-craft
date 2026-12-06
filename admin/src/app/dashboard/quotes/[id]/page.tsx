@@ -27,8 +27,9 @@ import { addDays, todayIST } from "@/lib/dates";
 import { rupeesInWords } from "@/lib/numberToWords";
 import { getBusiness } from "@/lib/auth";
 import { canWork, portalV2 } from "@/lib/epc-roles";
-import { fetchSubscription, fetchWhatsAppOn, hasFeature, lockedMsg, planOn } from "@/lib/subscription";
+import { fetchSubscription, fetchWhatsAppOn, hasFeature, lockedMsg, PLAN_LOCKED_MSG, planLocked, planOn } from "@/lib/subscription";
 import { showPlanLock } from "@/components/partner/PlanLock";
+import LockedAction from "@/components/partner/LockedAction";
 import { useQuotePrefill, withPrefill } from "@/lib/quote-prefill";
 import { invoiceStartOfQuote } from "@/lib/invoices";
 import { InvoiceModal } from "@/components/partner/ProjectInvoices";
@@ -287,10 +288,13 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
               <WhatsAppButton on={wa} busy={busy === "wa"} onClick={() => void shareWa()} className="px-2" />
             </>
           )}
-          {row && v2 && row.status === "accepted" && (
+          {row && v2 && row.status === "accepted" && (planLocked(getBusiness(), "flow") ? (
+            <LockedAction label="Invoice" why={PLAN_LOCKED_MSG} onClick={() => showPlanLock("Connected flow", "ultra")}
+              className={`${ghost} inline-flex items-center gap-1.5 text-text-muted`} />
+          ) : (
             <button type="button" onClick={() => (invOn ? void toInvoice() : showPlanLock("Invoices"))}
               disabled={busy !== null || (!invOn && !planOn(getBusiness()))} aria-disabled={!invOn || undefined} title={invOn ? undefined : lockedMsg()} className={ghost}>Invoice</button>
-          )}
+          ))}
           {/* A viewer downloads the saved quotation as it is. */}
           <button type="button" onClick={() => void (work ? pdf() : row && downloadQuotePdf(row.id).catch((e) => setError((e as Error).message)))} disabled={busy !== null} className={ghost}>{busy === "pdf" ? "Preparing…" : "Download PDF"}</button>
           {work && (

@@ -19,10 +19,11 @@ import WhatsAppButton from "@/components/partner/WhatsAppButton";
 import NewQuoteChooser from "@/components/partner/NewQuoteChooser";
 import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
 import { getBusiness, loanAccess, loanLocked } from "@/lib/auth";
-import { showLoanReview } from "@/components/partner/PlanLock";
+import { showLoanReview, showPlanLock } from "@/components/partner/PlanLock";
+import LockedAction from "@/components/partner/LockedAction";
 import { canManageOrg, canWork, epcRole, hasModule, portalV2 } from "@/lib/epc-roles";
 import { fetchEpcName } from "@/lib/epc-name";
-import { fetchWhatsAppOn } from "@/lib/subscription";
+import { fetchWhatsAppOn, PLAN_LOCKED_MSG, planLocked } from "@/lib/subscription";
 import { whatsAppLead } from "@/lib/wa-share";
 import { fetchProjects, projectFromLead } from "@/lib/projects";
 import { fetchQuoteTemplate, type QuoteTemplate } from "@/lib/quotation-template";
@@ -262,6 +263,7 @@ function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, 
   }
 
   // A won lead becomes a project (once — an existing one opens instead).
+  const flowLocked = planLocked(getBusiness(), "flow");
   async function toProject() {
     if (!lead) return;
     setBusy(true); setError(null);
@@ -326,12 +328,15 @@ function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, 
       {lead && (
         <div className="flex items-center gap-4 flex-wrap mt-4 pt-4 border-t border-line text-[13px] font-semibold">
           {lead.mobile && <WhatsAppButton on={wa} onClick={() => whatsAppLead(lead.name, lead.mobile, org)} />}
-          {onQuote && <button type="button" onClick={onQuote} disabled={busy} className="text-navy hover:underline disabled:opacity-60">Make quotation</button>}
+          {onQuote && (flowLocked
+            ? <LockedAction label="Make quotation" why={PLAN_LOCKED_MSG} onClick={flowLock} className={FLOW_LOCKED} />
+            : <button type="button" onClick={onQuote} disabled={busy} className="text-navy hover:underline disabled:opacity-60">Make quotation</button>)}
           {lead.application_id
             ? <button type="button" onClick={() => onGo(`/dashboard/${lead.application_id}`)} className="text-navy hover:underline">Open loan</button>
             : (canLoan || loanLocked) && <button type="button" onClick={() => (loanLocked ? showLoanReview() : onGo(`/dashboard/apply/chat?lead=${lead.id}`))} className="text-navy hover:underline">Apply for loan</button>}
-          {!readOnly && lead.status === "won" && (
-            <button type="button" onClick={() => void toProject()} disabled={busy} className="text-navy hover:underline disabled:opacity-60">Create project</button>
+          {!readOnly && lead.status === "won" && (flowLocked
+            ? <LockedAction label="Create project" why={PLAN_LOCKED_MSG} onClick={flowLock} className={FLOW_LOCKED} />
+            : <button type="button" onClick={() => void toProject()} disabled={busy} className="text-navy hover:underline disabled:opacity-60">Create project</button>
           )}
         </div>
       )}
@@ -410,3 +415,6 @@ function MetaLeads({ rows, failed, q, wa, org, today }: {
     </ListCard>
   );
 }
+// A connected-flow action outside the plan: greyed with a lock; a click names the plan that has it.
+const FLOW_LOCKED = "inline-flex items-center gap-1.5 text-text-muted";
+const flowLock = () => showPlanLock("Connected flow", "ultra");

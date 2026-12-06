@@ -711,7 +711,7 @@ function Inner() {
             {/* CC's switches for this EPC (0128 / 0133): the new partner portal + the paid features. */}
             {biz.business_type !== "admin" && (
               <Section card dropdown icon={I.lock} title="Subscription">
-                <SubscriptionCard businessId={biz.id} />
+                <SubscriptionCard businessId={biz.id} plans={!!biz.is_demo} />
               </Section>
             )}
             <Section card icon={I.lock} title="Comments">

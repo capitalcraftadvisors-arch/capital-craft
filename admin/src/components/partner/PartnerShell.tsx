@@ -7,14 +7,15 @@
 // The name and logo come from the cached read in lib/epc-name — no extra request.
 //
 // An EPC on the plan (lib/subscription planOn — for now the demo EPC, Pri Solars)
-// gets a grouped sidebar instead: Overview, My Business, Finance, Insurance,
-// Business Insights and My Account, the open group's tabs under the header. A tab
-// outside the plan shows a lock and opens a "locked" panel.
+// gets a grouped sidebar instead: Dashboard, My Business, Loan, Insurance,
+// Business Insights and My Account. Hovering a group drops its pages down beside
+// it (on a phone they show as a second row). A page outside the plan shows a lock
+// and opens a "locked" panel.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { logout, getBusiness, greetingName, loanAccess, loanLocked, insuranceAccess, type Business } from "@/lib/auth";
-import { PLAN_LOCKED_MSG, planLocked, planOn, type PlanFeature } from "@/lib/subscription";
+import { PLAN_LOCKED_MSG, planBuilt, planFor, planLocked, planOn, type PlanFeature, type PlanKey } from "@/lib/subscription";
 import { PlanLockHost } from "@/components/partner/PlanLock";
 import { I } from "@/components/view/ViewKit";
 import { fetchEpcName, fetchEpcLogo, shortEpcName } from "@/lib/epc-name";
@@ -30,12 +31,12 @@ export const NAVY = "#14235c", NAVY_ACCENT = "#1e3a8a";
 export type PartnerSection = "home" | "loans" | "insurance" | "emi" | "documents" | "quotation" | "customers" | "leads" | "projects" | "invoices" | "settings"
   // The plan's grouped sidebar: its in-place tabs on /dashboard …
   | "tracking" | "plan" | "support"
-  // … and its tabs outside the plan (a locked panel; "team" is the Users page).
-  | "customer_db" | "lead_insights" | "quote_insights" | "project_insights" | "finance_insights" | "reports" | "team";
+  // … and its Business Insights pages (locked panels until built; "team" is the Users page).
+  | "lead_insights" | "quote_insights" | "project_insights" | "finance_insights" | "reports" | "team";
 export const PARTNER_SECTIONS: PartnerSection[] = [
   "home", "loans", "insurance", "emi", "documents", "customers",
   "tracking", "plan", "support",
-  "customer_db", "lead_insights", "quote_insights", "project_insights", "finance_insights", "reports",
+  "lead_insights", "quote_insights", "project_insights", "finance_insights", "reports",
 ];
 
 const ICON: Partial<Record<PartnerSection, ReactNode>> = {
@@ -62,7 +63,7 @@ type Tab = {
   plan?: PlanFeature; name?: string;
   /** Why it shows a lock (outside the plan). */
   why?: string;
-  /** false: part of the group (it lights the group) but not a tab — the EMI calculator opens from the dashboard. */
+  /** false: part of the group (it lights the group) but not in its menu — the EMI calculator opens from the dashboard. */
   strip?: false;
 };
 type Group = { key: string; label: string; icon: ReactNode; tabs: Tab[] };
@@ -79,19 +80,18 @@ function planGroups(me: Business | null, o: { quotes: boolean; manage: boolean }
     ({ key, label, show: true, plan, name, why: planLocked(me, plan) ? PLAN_LOCKED_MSG : undefined });
   const loans = hasModule(me, "loans") && (loanAccess(me) || loanLocked(me));
   return [
-    { key: "overview", label: "Overview", icon: ICON.home, tabs: [
-      { key: "home", label: "Overview", show: true },
+    { key: "dashboard", label: "Dashboard", icon: ICON.home, tabs: [
+      { key: "home", label: "Dashboard", show: true },
       { key: "documents", label: "Document pending", show: true },
       { key: "emi", label: "EMI Calculator", show: true, strip: false },
     ] },
     { key: "business", label: "My Business", icon: GROUP_ICON.business, tabs: [
-      { key: "leads", label: "Leads Management", show: true, href: "/dashboard/leads" },
-      { key: "quotation", label: "Quotation Builder", show: o.quotes, href: "/dashboard/quotes" },
-      { key: "invoices", label: "Invoice Management", show: true, href: "/dashboard/invoices" },
-      { key: "projects", label: "Project Management", show: true, href: "/dashboard/projects" },
-      locked("customer_db", "Customer Database", "customer_db"),
+      { key: "leads", label: "Leads", show: true, href: "/dashboard/leads" },
+      { key: "quotation", label: "Quotation", show: o.quotes, href: "/dashboard/quotes" },
+      { key: "invoices", label: "Invoice", show: true, href: "/dashboard/invoices" },
+      { key: "projects", label: "Project", show: true, href: "/dashboard/projects" },
     ] },
-    { key: "finance", label: "Finance", icon: GROUP_ICON.finance, tabs: [
+    { key: "loan", label: "Loan", icon: GROUP_ICON.finance, tabs: [
       { key: "loans", label: "Loan Applications", show: loans },
       { key: "tracking", label: "Loan Case Tracking", show: loans },
     ] },
@@ -114,11 +114,11 @@ function planGroups(me: Business | null, o: { quotes: boolean; manage: boolean }
   ];
 }
 
-/** The name of a plan tab this EPC can't open (its locked panel shows it), or null. */
-export function planLockedTab(me: Business | null, key: PartnerSection): string | null {
+/** A plan page this EPC can't open: its name, the first plan that has it and whether it's built (its locked panel), or null. */
+export function planLockedTab(me: Business | null, key: PartnerSection): { name: string; need: PlanKey; built: boolean } | null {
   for (const g of planGroups(me, { quotes: true, manage: true })) {
     const t = g.tabs.find((x) => x.key === key);
-    if (t?.plan && planLocked(me, t.plan)) return t.name ?? t.label;
+    if (t?.plan && planLocked(me, t.plan)) return { name: t.name ?? t.label, need: planFor(t.plan), built: planBuilt(t.plan) };
   }
   return null;
 }
@@ -183,32 +183,44 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
   const openGroup = groups.find((g) => g.tabs.some((t) => t.key === here)) ?? null;
   const stripOf = (g: Group) => g.tabs.filter((t) => t.strip !== false);
   const strip = openGroup ? stripOf(openGroup) : [];
-  type RailItem = { key: string; label: string; icon: ReactNode; on: boolean; badge: number; why?: string; go: () => void };
+  type RailItem = { key: string; label: string; icon: ReactNode; on: boolean; badge: number; why?: string; go: () => void;
+    menu?: Tab[]; sub?: string };
   const rail: RailItem[] = grouped
     ? groups.map((g) => ({
         key: g.key, label: g.label, icon: g.icon, on: g === openGroup,
         badge: g.tabs.reduce((n, t) => n + badgeOf(t.key), 0),
         why: g.tabs.every((t) => t.plan && t.why) ? PLAN_LOCKED_MSG : undefined,
         go: () => go(stripOf(g)[0] ?? g.tabs[0]),
+        menu: stripOf(g).length > 1 ? stripOf(g) : undefined,
+        sub: g === openGroup && stripOf(g).length > 1 ? stripOf(g).find((t) => t.key === here)?.label : undefined,
       }))
     : items.map((n) => ({
         key: n.key, label: n.label, icon: ICON[n.key], on: active === n.key, badge: badgeOf(n.key),
         go: () => go(n),
       }));
 
+  // The plan's dropdowns: hovering (or tabbing into) a group opens its pages beside it;
+  // a short pause before closing lets the pointer cross into the menu.
+  const [fly, setFly] = useState<{ key: string; top: number } | null>(null);
+  const flyT = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(flyT.current), []);
+  const openFly = (key: string, el: HTMLElement) => { window.clearTimeout(flyT.current); setFly({ key, top: el.getBoundingClientRect().top }); };
+  const closeFly = () => { window.clearTimeout(flyT.current); flyT.current = window.setTimeout(() => setFly(null), 160); };
+  const leaveFly = (e: FocusEvent<HTMLElement>) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) closeFly(); };
+
   return (
     <div className="min-h-screen flex bg-bg-soft">
       {/* Sidebar (desktop) — a slim icon rail that expands on hover to reveal
           labels + the full logo, overlaying the content (which reserves 68px). */}
       <div className="hidden md:block w-[68px] shrink-0" aria-hidden />
-      <aside className="hidden md:flex group/side fixed top-0 left-0 z-40 h-screen w-[68px] hover:w-[224px] transition-[width] duration-200 ease-out flex-col text-white overflow-hidden shadow-xl" style={{ background: NAVY }}>
+      <aside className="hidden md:flex group/side fixed top-0 left-0 z-40 h-screen w-[68px] hover:w-[224px] focus-within:w-[224px] transition-[width] duration-200 ease-out flex-col text-white overflow-hidden shadow-xl" style={{ background: NAVY }}>
         <div className="flex flex-col h-full p-3">
           {/* Logo — mark when collapsed, full logo (on white) when expanded. */}
-          <a href="/" aria-label="Capital Craft" className="flex items-center justify-center group-hover/side:justify-start h-11 mb-4 shrink-0">
-            <span className="group-hover/side:hidden w-9 h-9 rounded-lg bg-white grid place-items-center shrink-0">
+          <a href="/" aria-label="Capital Craft" className="flex items-center justify-center group-hover/side:justify-start group-focus-within/side:justify-start h-11 mb-4 shrink-0">
+            <span className="group-hover/side:hidden group-focus-within/side:hidden w-9 h-9 rounded-lg bg-white grid place-items-center shrink-0">
               <img src="/brand/capital-craft-mark.png" alt="" className="w-7 h-7 object-contain" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />
             </span>
-            <span className="hidden group-hover/side:flex items-center bg-white rounded-lg px-2.5 h-9">
+            <span className="hidden group-hover/side:flex group-focus-within/side:flex items-center bg-white rounded-lg px-2.5 h-9">
               <img src="/brand/capital-craft.png" alt="Capital Craft" className="h-6 w-auto object-contain" />
             </span>
           </a>
@@ -216,25 +228,64 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
             {rail.map((n) => {
               const on = n.on;
               const b = n.badge;
+              const open = !!n.menu && fly?.key === n.key;
               return (
-                <button key={n.key} onClick={n.go} title={n.why ? `${n.label} · ${n.why}` : n.label} aria-label={n.label} aria-current={on ? "page" : undefined}
-                  className={["relative w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-medium transition-colors justify-center group-hover/side:justify-start", on ? "bg-white/15 text-white" : "text-white/70 hover:bg-white/10 hover:text-white"].join(" ")}>
-                  <span className="relative shrink-0">
-                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{n.icon}</svg>
+                <div key={n.key}
+                  onMouseEnter={n.menu ? (e) => openFly(n.key, e.currentTarget) : undefined} onMouseLeave={n.menu ? closeFly : undefined}
+                  onFocus={n.menu ? (e) => openFly(n.key, e.currentTarget) : undefined} onBlur={n.menu ? leaveFly : undefined}
+                  onKeyDown={(e) => { if (e.key === "Escape") setFly(null); }}>
+                  <button onClick={n.go} title={n.why ? `${n.label} · ${n.why}` : n.label} aria-label={n.label} aria-current={on ? "page" : undefined}
+                    aria-haspopup={n.menu ? "menu" : undefined} aria-expanded={n.menu ? open : undefined}
+                    className={["relative w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-medium transition-colors justify-center group-hover/side:justify-start group-focus-within/side:justify-start", on ? "bg-white/15 text-white" : open ? "bg-white/10 text-white" : "text-white/70 hover:bg-white/10 hover:text-white"].join(" ")}>
+                    <span className="relative shrink-0">
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{n.icon}</svg>
+                      {b > 0 && (
+                        <span className="group-hover/side:hidden group-focus-within/side:hidden absolute -top-2 -right-2 min-w-[16px] h-[16px] px-1 grid place-items-center rounded-full bg-red-600 text-white text-[9px] font-bold leading-none">{countPill(b)}</span>
+                      )}
+                    </span>
+                    <span className="hidden group-hover/side:flex group-focus-within/side:flex flex-col items-start min-w-0 text-left">
+                      <span className="whitespace-nowrap">{n.label}</span>
+                      {n.sub && <span className="text-[11px] font-normal text-white/55 whitespace-nowrap">{n.sub}</span>}
+                    </span>
+                    {n.why && <span aria-hidden className="hidden group-hover/side:inline-flex group-focus-within/side:inline-flex ml-auto text-white/50">{I.lock}</span>}
                     {b > 0 && (
-                      <span className="group-hover/side:hidden absolute -top-2 -right-2 min-w-[16px] h-[16px] px-1 grid place-items-center rounded-full bg-red-600 text-white text-[9px] font-bold leading-none">{countPill(b)}</span>
+                      <span className="hidden group-hover/side:grid group-focus-within/side:grid ml-auto min-w-[18px] h-[18px] px-1 place-items-center rounded-full bg-red-600 text-white text-[10px] font-bold leading-none">{countPill(b)}</span>
                     )}
-                  </span>
-                  <span className="hidden group-hover/side:inline whitespace-nowrap">{n.label}</span>
-                  {n.why && <span aria-hidden className="hidden group-hover/side:inline-flex ml-auto text-white/50">{I.lock}</span>}
-                  {b > 0 && (
-                    <span className="hidden group-hover/side:grid ml-auto min-w-[18px] h-[18px] px-1 place-items-center rounded-full bg-red-600 text-white text-[10px] font-bold leading-none">{countPill(b)}</span>
+                    {n.menu && (
+                      <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
+                        className={["hidden group-hover/side:block group-focus-within/side:block shrink-0 text-white/45 transition-transform duration-200", b > 0 ? "" : "ml-auto", open ? "translate-x-0.5" : ""].join(" ")}>
+                        <path d="m9 6 6 6-6 6" />
+                      </svg>
+                    )}
+                  </button>
+                  {/* The group's pages — a dropdown beside the panel. Fixed, so the panel's
+                      clipping can't cut it; its left padding bridges the gap to the panel. */}
+                  {open && n.menu && (
+                    <div className="fixed z-50 left-[224px] pl-2" style={{ top: Math.max(8, fly!.top - 6) }}>
+                      <div role="menu" aria-label={n.label} className="cc-drop w-60 rounded-2xl bg-white text-text shadow-2xl ring-1 ring-black/5 p-1.5">
+                        <p className="px-3 pt-1.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-text-muted">{n.label}</p>
+                        {n.menu.map((t) => {
+                          const cur = t.key === here;
+                          const tb = badgeOf(t.key);
+                          return (
+                            <button key={t.key} type="button" role="menuitem" title={t.why} aria-current={cur ? "page" : undefined}
+                              onClick={() => { setFly(null); go(t); }}
+                              className={["w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13.5px] text-left transition-colors",
+                                cur ? "bg-navy-soft text-navy font-semibold" : "text-text hover:bg-bg-soft"].join(" ")}>
+                              <span className="flex-1 min-w-0 truncate">{t.label}</span>
+                              {t.why && <span aria-hidden className="inline-flex text-text-muted">{I.lock}</span>}
+                              {tb > 0 && <span className="min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-red-600 text-white text-[10px] font-bold leading-none">{countPill(tb)}</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
-                </button>
+                </div>
               );
             })}
           </nav>
-          <div className="pt-3 border-t border-white/15 hidden group-hover/side:block">
+          <div className="pt-3 border-t border-white/15 hidden group-hover/side:block group-focus-within/side:block">
             <div className="text-[12px] font-semibold truncate">{name}</div>
             <button onClick={() => { logout(); router.replace("/login"); }} className="text-[11.5px] text-white/60 hover:text-white mt-1 whitespace-nowrap">Log out</button>
           </div>
@@ -263,7 +314,7 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
         </header>
 
         {openGroup && strip.length > 1 && (
-          <nav aria-label={openGroup.label} className="px-5 sm:px-8 pt-1">
+          <nav aria-label={openGroup.label} className="md:hidden px-5 sm:px-8 pt-1">
             <div className="flex gap-1 overflow-x-auto border-b border-line">
               {strip.map((t) => {
                 const on = t.key === here;

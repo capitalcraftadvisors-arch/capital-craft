@@ -48,6 +48,8 @@ export type Business = {
   is_demo?: boolean;
   // Partner Portal v2 switched on for this EPC by CC (epc_subscriptions.portal_v2, 0133; AuthGuard reads it).
   portal_v2?: boolean;
+  // The Partner Portal plan (0150, lib/subscription); none = Pro.
+  plan?: "pro" | "max" | "ultra";
 };
 
 // The six admin console module keys (match AdminSidebar tab keys).

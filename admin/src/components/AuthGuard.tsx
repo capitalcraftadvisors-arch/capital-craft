@@ -56,18 +56,19 @@ export default function AuthGuard({ children, allow, requireModule }: Props) {
     // role / modules in the same request.
     const member = biz.member ?? null;
     const cols = "id, status, business_type, current_step, contact_name, epc_self_edited, epc_self_edited_at, loan_app_unlocked, service_type, role, allowed_modules, parent_user_id, is_demo";
-    // An EPC's Partner Portal v2 switch (0133) comes in the same read; a database
-    // without it yet answers an error → read again without it.
-    const v2 = biz.business_type !== "admin" ? ", epc_subscriptions(portal_v2)" : "";
+    // An EPC's Partner Portal v2 switch (0133) and plan (0150) come in the same read;
+    // a database without them yet answers an error → read again with less.
+    const epc = biz.business_type !== "admin";
     const read = (extra: string) => {
       const sel: string = (member ? `${cols}, epc_members(id, name, member_role, modules, active)` : cols) + extra;
       let q = supabase().from("epc_business").select(sel).eq("id", biz.id);
       if (member) q = q.eq("epc_members.id", member.id);
       return q.maybeSingle();
     };
-    type Sub = { portal_v2: boolean };
+    type Sub = { portal_v2: boolean; plan?: Business["plan"] };
     type Row = Business & { epc_members?: { id: string; name: string; member_role: string; modules: string[]; active: boolean }[]; epc_subscriptions?: Sub | Sub[] | null };
-    read(v2).then((res) => (res.error && v2 ? read("") : res))
+    const withSub = (cols: string) => read(`, epc_subscriptions(${cols})`);
+    (epc ? withSub("portal_v2, plan").then((r) => (r.error ? withSub("portal_v2") : r)).then((r) => (r.error ? read("") : r)) : read(""))
       .then((res) => {
         const data = res.data as unknown as Row | null;
         // A switched-off staff login can't read its company any more → signed out.
@@ -81,7 +82,7 @@ export default function AuthGuard({ children, allow, requireModule }: Props) {
         const sub = Array.isArray(subs) ? subs[0] : subs;
         // Merge so login-only fields (is_owner) survive the refresh.
         const latest: Business = data
-          ? { ...biz, ...(row as Business), portal_v2: !!sub?.portal_v2,
+          ? { ...biz, ...(row as Business), portal_v2: !!sub?.portal_v2, plan: sub?.plan ?? undefined,
               ...(m ? { member: { id: m.id, name: m.name, role: m.member_role as "ADMIN" | "SALES" | "VIEWER" | "SITE", modules: m.modules } } : {}) }
           : biz;
         if (data) setBusiness(latest);
