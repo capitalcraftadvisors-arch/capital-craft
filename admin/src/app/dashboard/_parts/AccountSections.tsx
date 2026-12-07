@@ -26,24 +26,24 @@ function Heading({ children }: { children: ReactNode }) {
 // across the cards; a thin divider marks where Max's and Ultra's features start.
 const usersLine = (p: PlanKey) => {
   const n = PLAN_USERS[p];
-  return n === Infinity ? "Unlimited users" : `${n} user${n === 1 ? "" : "s"}`;
+  return n === Infinity ? "Unlimited Team Members" : n === 1 ? "1 User" : `Up to ${n} Users`;
 };
 /** A feature line; `f` = the plan feature (the first plan with it comes from lib/subscription), none = every plan. */
 type Row = { label: string; f?: PlanFeature; soon?: boolean };
 const ROWS: Row[] = [
-  { label: "Business profile and dashboard" },
-  { label: "Leads" },
-  { label: "Quotation" },
-  { label: "Project tracking" },
-  { label: "EMI calculator" },
-  { label: "Loan and insurance applications" },
-  { label: "Your own quotation template", f: "custom_template" },
-  { label: "Invoices", f: "invoices" },
-  { label: "WhatsApp", f: "whatsapp" },
-  { label: "Quotation from a bill photo", f: "bill_photo" },
-  { label: "Connected flow: lead → quotation → invoice → project", f: "flow" },
-  { label: "Business Insights and Reports", f: "insights" },
-  { label: "Dedicated support", f: "support" },
+  { label: "Business Profile & Dashboard" },
+  { label: "Lead Management" },
+  { label: "Quotation Builder" },
+  { label: "Project Management" },
+  { label: "Solar EMI Calculator" },
+  { label: "Loan & Insurance Services" },
+  { label: "Custom Quotation Templates", f: "custom_template" },
+  { label: "Invoice Management", f: "invoices" },
+  { label: "WhatsApp Integration", f: "whatsapp" },
+  { label: "Generate Quotations from Electricity Bills", f: "bill_photo" },
+  { label: "Connected Business Workflow", f: "flow" },
+  { label: "Business Analytics & Reports", f: "insights" },
+  { label: "Priority Partner Support", f: "support" },
 ];
 const rowPlan = (r: Row): PlanKey => (r.f ? planFor(r.f) : "pro");
 // The EPC's own plan is the navy card (lifted); Ultra wears the "Most popular" badge.
