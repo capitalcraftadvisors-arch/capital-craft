@@ -17,6 +17,8 @@
 // EPC can use it — once it has bought the premium subscription).
 // Plan requests (0151): an EPC asked for Max / Ultra from its Partner Portal →
 // Approve (its plan is set, WhatsApp + Invoices on) or Decline; either leaves the list.
+// Support requests (0153): an EPC wrote from Help & Support (its problem + pictures)
+// → call it back, then Resolved (leaves the list).
 
 import { Children, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -42,12 +44,13 @@ import { askConfirm } from "@/lib/confirm";
 import { decidePlanRequest } from "@/lib/plan-requests";
 import { PLAN_NAME, PLAN_PRICE, type PlanKey } from "@/lib/subscription";
 import { inrPlain } from "@/lib/money";
+import { resolveSupportRequest, supportPhotoUrl } from "@/lib/support";
 import { highlightRowStyle, useReturnHighlight } from "../_console/kit";
 
 type Row = Record<string, any>;
 // An EPC's custom template request: its sample quotation(s) + its newest template (none = not built yet).
 type Req = { id: string; name: string; at: string; docs: Row[]; tpl: Tpl | null };
-type SectionKey = "epc" | "req" | "plan" | "approval" | "disb";
+type SectionKey = "epc" | "req" | "plan" | "help" | "approval" | "disb";
 
 export default function PendingsPage() {
   return (
@@ -72,7 +75,7 @@ const matches = (q: string | undefined, ...vals: unknown[]) => {
 };
 // Which section a remembered row key belongs to (see rememberRow's callers).
 const sectionOf = (rowKey: string): SectionKey =>
-  rowKey.startsWith("epc") ? "epc" : rowKey.startsWith("req") ? "req" : rowKey.startsWith("plan") ? "plan" : rowKey.endsWith("approval") ? "approval" : "disb";
+  rowKey.startsWith("epc") ? "epc" : rowKey.startsWith("req") ? "req" : rowKey.startsWith("plan") ? "plan" : rowKey.startsWith("help") ? "help" : rowKey.endsWith("approval") ? "approval" : "disb";
 const planPrice = (p: PlanKey) => (PLAN_PRICE[p].now ? `₹${inrPlain(PLAN_PRICE[p].now)} / month` : "Free");
 const newest = (ts: Row[] | undefined): Tpl | null =>
   ([...(ts ?? [])].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0] as Tpl | undefined) ?? null;
@@ -103,6 +106,8 @@ function Inner() {
   const [requests, setRequests] = useState<Req[] | null>(null);
   // EPCs that asked for a bigger plan (0151), oldest last.
   const [planReqs, setPlanReqs] = useState<Row[] | null>(null);
+  // EPCs' messages from Help & Support (0153), newest first.
+  const [helpReqs, setHelpReqs] = useState<Row[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0); // bumped by clicking Pendings in the sidebar
@@ -113,7 +118,7 @@ function Inner() {
   useEffect(() => {
     if (!allowed) { router.replace("/admin"); return; }
     void (async () => {
-      const [{ data, error: e }, { data: epcs, error: e2 }, { data: samples }, { data: plans }] = await Promise.all([
+      const [{ data, error: e }, { data: epcs, error: e2 }, { data: samples }, { data: plans }, { data: helps }] = await Promise.all([
         supabase()
           .from("epc_applications")
           .select("id, loan_display_id, aadhaar_name, borrower_name, approved_lender, sanctioned_amount, approval_details, reviewed_by, sanction_letter_unavailable, approval_review_status, approval_review_note, approval_reviewed_at, first_disbursement_amount, first_disbursement_date, disb1_review_status, disb1_review_note, disb1_reviewed_at, second_disbursement_amount, second_disbursement_date, disb2_review_status, disb2_review_note, disb2_reviewed_at, updated_at, epc_business:epc_business_id(trade_name, legal_name, contact_name)")
@@ -134,8 +139,14 @@ function Inner() {
           .select("id, business_id, plan, from_plan, requested_by, created_at, epc_business:business_id(trade_name, legal_name, contact_name)")
           .eq("status", "pending")
           .order("created_at", { ascending: false }),
+        supabase()
+          .from("epc_support_requests")
+          .select("id, business_id, message, photos, sent_by, sent_mobile, created_at, epc_business:business_id(trade_name, legal_name, contact_name)")
+          .eq("status", "open")
+          .order("created_at", { ascending: false }),
       ]);
       setPlanReqs((plans ?? []) as Row[]);
+      setHelpReqs((helps ?? []) as Row[]);
       const byBiz = new Map<string, Req>();
       for (const d of (samples ?? []) as Row[]) {
         const b = d.epc_business as Row | null;
@@ -163,8 +174,8 @@ function Inner() {
     })();
   }, [allowed, router, reload]);
 
-  const loaded = rows != null && epcRows != null && requests != null && planReqs != null;
-  const blinkId = useReturnHighlight(SCROLL_KEY, ROW_KEY, loaded ? (rows?.length ?? 0) + (epcRows?.length ?? 0) + (requests?.length ?? 0) + (planReqs?.length ?? 0) : 0);
+  const loaded = rows != null && epcRows != null && requests != null && planReqs != null && helpReqs != null;
+  const blinkId = useReturnHighlight(SCROLL_KEY, ROW_KEY, loaded ? (rows?.length ?? 0) + (epcRows?.length ?? 0) + (requests?.length ?? 0) + (planReqs?.length ?? 0) + (helpReqs?.length ?? 0) : 0);
   const rowStyle = (rowKey: string) => highlightRowStyle(blinkId === rowKey);
   // Back from a profile: open the section holding that row, then bring the row into view.
   useEffect(() => { if (blinkId) setOpen((o) => ({ ...o, [sectionOf(blinkId)]: true })); }, [blinkId]);
@@ -178,7 +189,7 @@ function Inner() {
   // A request counts until its template is made ready (as admin_pending_count, 0122);
   // a ready one waiting for Unlock stays listed, uncounted — the EPC has to pay first.
   const toMakeReady = (requests ?? []).filter((r) => !r.tpl?.ready_at).length;
-  const count = stillPending + (epcRows?.length ?? 0) + toMakeReady + (planReqs?.length ?? 0);
+  const count = stillPending + (epcRows?.length ?? 0) + toMakeReady + (planReqs?.length ?? 0) + (helpReqs?.length ?? 0);
   useEffect(() => { if (loaded) rememberPendingCount(count); }, [loaded, count]);
 
   async function approveEpc(id: string) {
@@ -215,6 +226,19 @@ function Inner() {
     if (msg) { setError("Couldn't save — " + msg); return; }
     setPlanReqs((rs) => (rs ?? []).filter((x) => x.id !== r.id));
   }
+
+  // A support message: Resolved (once the EPC has been helped) — it leaves the list.
+  async function resolveHelp(r: Row) {
+    const who = shortEpcName(epcFull(r.epc_business)) || "this EPC";
+    if (busy || !(await askConfirm(`Mark ${who}'s message as resolved?`))) return;
+    setBusy(r.id + "help"); setError(null);
+    const msg = await resolveSupportRequest(r.id);
+    setBusy(null);
+    if (msg) { setError("Couldn't save — " + msg); return; }
+    setHelpReqs((rs) => (rs ?? []).filter((x) => x.id !== r.id));
+  }
+  const openPhoto = (id: string, i: number) =>
+    void supportPhotoUrl(id, i).then((url) => { if (url) window.open(url, "_blank", "noopener"); else setError("Couldn't open the picture."); });
 
   // A decision (approve / send back / undo) — merge what it wrote into the row.
   const decided = (id: string) => (patch: Record<string, string | null>) => {
@@ -345,6 +369,42 @@ function Inner() {
                       <button type="button" onClick={() => void decidePlan(r, false)} disabled={busy != null} className={btn}>Decline</button>
                       <button type="button" onClick={() => void decidePlan(r, true)} disabled={busy != null} className={primary}>
                         {busy === r.id + "plan" ? "Saving…" : "Approve"}
+                      </button>
+                    </div>
+                  </Td>
+                </tr>
+              ))}
+            </Table>
+          </Section>
+
+          {/* Support requests: an EPC wrote from Help & Support; call it back, then Resolved. */}
+          <Section title="Support requests" n={helpReqs?.length ?? 0} loading={!helpReqs} {...sec("help")}>
+            <Table head={["EPC", "Message", "Pictures", "From", "Sent on", ""]}>
+              {(helpReqs ?? []).filter((r) => matches(find.help, epcFull(r.epc_business), r.sent_by, r.message)).map((r) => (
+                <tr key={r.id} id={`pend-help${r.id}`} className="border-t border-line align-top" style={rowStyle("help" + r.id)}>
+                  <Td wrap>{go("help" + r.id, `/admin/epc/${r.business_id}/view`, "font-semibold text-text hover:underline", epcShort(r.epc_business))}</Td>
+                  <td className="px-3 py-2 text-text"><p className="min-w-[240px] max-w-[520px] whitespace-pre-line break-words leading-snug">{r.message}</p></td>
+                  <Td>
+                    {(r.photos as string[] | null)?.length ? (
+                      <div className="flex items-center gap-1.5">
+                        {(r.photos as string[]).map((_, i) => (
+                          <button key={i} type="button" className={btn} onClick={() => openPhoto(r.id, i)}>
+                            {(r.photos as string[]).length > 1 ? `View ${i + 1}` : "View"}
+                          </button>
+                        ))}
+                      </div>
+                    ) : "—"}
+                  </Td>
+                  <Td wrap>
+                    {r.sent_by || "—"}
+                    {r.sent_mobile && <a href={`tel:+91${r.sent_mobile}`} className="block text-text-muted hover:underline">+91 {r.sent_mobile}</a>}
+                  </Td>
+                  <Td>{fmtDate(r.created_at)}</Td>
+                  <Td>
+                    <div className={acts}>
+                      {go("help" + r.id, `/admin/epc/${r.business_id}/view`, btn, "Open EPC")}
+                      <button type="button" onClick={() => void resolveHelp(r)} disabled={busy != null} className={primary}>
+                        {busy === r.id + "help" ? "Saving…" : "Resolved"}
                       </button>
                     </div>
                   </Td>

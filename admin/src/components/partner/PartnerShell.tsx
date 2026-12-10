@@ -39,7 +39,7 @@ export const PARTNER_SECTIONS: PartnerSection[] = [
   "lead_insights", "quote_insights", "project_insights", "finance_insights", "reports",
 ];
 
-const ICON: Partial<Record<PartnerSection, ReactNode>> = {
+export const ICON: Partial<Record<PartnerSection, ReactNode>> = {
   home: <path d="M3 10.5 12 3l9 7.5M5 9.5V21h14V9.5" />,
   loans: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></>,
   insurance: <path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z" />,
@@ -68,7 +68,7 @@ type Tab = {
 };
 type Group = { key: string; label: string; icon: ReactNode; tabs: Tab[] };
 
-const GROUP_ICON = {
+export const GROUP_ICON = {
   business: <><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M16 20V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v15" /></>,
   finance: <><path d="M3 10h18M5 10V20M19 10V20M9 10v10M15 10v10M3 20h18" /><path d="M12 3 3 8h18z" /></>,
   insights: <><path d="M3 3v18h18" /><path d="M7 15l4-4 3 3 6-7" /></>,
@@ -80,9 +80,14 @@ function planGroups(me: Business | null, o: { quotes: boolean; manage: boolean }
     ({ key, label, show: true, plan, name, why: planLocked(me, plan) ? PLAN_LOCKED_MSG : undefined });
   const loans = hasModule(me, "loans") && (loanAccess(me) || loanLocked(me));
   return [
+    // Dashboard: the home + Business Insights (the user, 11/12/2026).
     { key: "dashboard", label: "Dashboard", icon: ICON.home, tabs: [
       { key: "home", label: "Dashboard", show: true },
-      { key: "documents", label: "Document pending", show: true },
+      locked("lead_insights", "Lead Conversion", "insights"),
+      locked("quote_insights", "Quotation Insights", "insights"),
+      locked("project_insights", "Project Insights", "insights"),
+      locked("finance_insights", "Financing Analytics", "insights"),
+      locked("reports", "Business Reports", "reports"),
       { key: "emi", label: "EMI Calculator", show: true, strip: false },
     ] },
     { key: "business", label: "My Business", icon: GROUP_ICON.business, tabs: [
@@ -94,16 +99,10 @@ function planGroups(me: Business | null, o: { quotes: boolean; manage: boolean }
     { key: "loan", label: "Loan", icon: GROUP_ICON.finance, tabs: [
       { key: "loans", label: "Loan Applications", show: loans },
       { key: "tracking", label: "Loan Case Tracking", show: loans },
+      { key: "documents", label: "Document pending", show: true },
     ] },
     { key: "insurance", label: "Insurance", icon: ICON.insurance, tabs: [
       { key: "insurance", label: "Insurance", show: insuranceAccess(me) && hasModule(me, "insurance") },
-    ] },
-    { key: "insights", label: "Business Insights", icon: GROUP_ICON.insights, tabs: [
-      locked("lead_insights", "Lead Conversion", "insights"),
-      locked("quote_insights", "Quotation", "insights", "Quotation insights"),
-      locked("project_insights", "Project", "insights", "Project insights"),
-      locked("finance_insights", "Financing Analytics", "insights"),
-      locked("reports", "Business Reports", "reports"),
     ] },
     { key: "account", label: "My Account", icon: GROUP_ICON.account, tabs: [
       { key: "settings", label: "Business Profile", show: o.manage, href: SETTINGS_HREF },
@@ -208,7 +207,8 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
   const toggle = (key: string) => setOpenKey((k) => (k === key ? null : key));
 
   return (
-    <div className="min-h-screen flex bg-bg-soft">
+    // The new portal (v2) sits on the soft-UI base (tailwind neu).
+    <div className={`min-h-screen flex ${v2 ? "bg-neu" : "bg-bg-soft"}`}>
       {/* Sidebar (desktop) — a slim icon rail that expands on hover to reveal
           labels + the full logo, overlaying the content (which reserves 68px). */}
       <div className="hidden md:block w-[68px] shrink-0" aria-hidden />

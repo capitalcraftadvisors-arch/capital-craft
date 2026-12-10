@@ -1,20 +1,21 @@
 "use client";
 
-// The Partner Portal v2 dashboard — the demo EPC only (portalV2), Site staff never
-// (they go straight to their projects). Top to bottom: the period + Add lead / New
-// quotation / Apply for loan; the business summary; the sales pipeline beside cash
-// vs loan; what needs attention beside today's follow-ups; lead owners (Owner /
-// Manager); customer payments due (WhatsApp reminder, paid) beside insurance due;
-// the loan summary beside the relationship managers. One read per period
-// (lib/dashboard-v2 → epc_dashboard, 0130) that the database scopes to the
-// signed-in person's role. Every tile and row opens its list.
-// Also home to the portal's dependency-free Donut (the classic home uses it too).
+// The Partner Portal v2 dashboard — the new portal (portalV2), Site staff never
+// (they go straight to their projects). Soft UI (neumorphism, the tailwind neu*
+// tokens) on the shell's neu base. Top to bottom: Add lead / New quotation / EMI
+// calculator / Apply for loan + the period; the business summary (5 equal tiles);
+// then equal cards, two a row: the sales pipeline, today's follow-ups, customer
+// payments due (WhatsApp reminder, paid), insurance due, lead owners (Owner /
+// Manager) and the relationship managers. Lists scroll inside their card.
+// What needs attention lives in Loan → Document pending (its red count); the cash
+// vs loan split and the loan summary are gone (the user, 11/12/2026).
+// One read per period (lib/dashboard-v2 → epc_dashboard, 0130) that the database
+// scopes to the signed-in person's role. Every tile and row opens its list.
+// Also home to the portal's dependency-free Donut (the classic home uses it).
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { NAVY_ACCENT } from "@/components/partner/PartnerShell";
 import WhatsAppButton from "@/components/partner/WhatsAppButton";
-import InsuranceDue from "@/components/partner/InsuranceDue";
 import { getBusiness, loanAccess, loanLocked, insuranceAccess } from "@/lib/auth";
 import { showLoanReview } from "@/components/partner/PlanLock";
 import { canManageOrg, canWork, hasModule } from "@/lib/epc-roles";
@@ -24,12 +25,9 @@ import { notify } from "@/lib/notify";
 import { fmtDate, localIsoDate } from "@/lib/dates";
 import { fmtRupees, inrPlain, rupeesShort } from "@/lib/money";
 import { LEAD_STATUS_LABEL } from "@/lib/leads";
-import { PAYMENT_LABEL, PAYMENT_MODES, type PaymentMode } from "@/lib/projects";
-import {
-  fetchDashboard, DASH_PERIODS, type Dashboard, type DashPeriod, type AttentionItem, type AttentionKind, type PaymentDueRow,
-} from "@/lib/dashboard-v2";
+import { fetchDashboard, DASH_PERIODS, type Dashboard, type DashPeriod, type InsuranceDueRow, type PaymentDueRow } from "@/lib/dashboard-v2";
 
-/** The dashboard's Loans section filters (its chips). */
+/** The Loans section filters a dashboard row opens. */
 export type LoanFilter = "all" | "under_review" | "updated" | "approved" | "rejected" | "tranche_pending";
 export type Rm = { name: string; phone: string };
 
@@ -41,34 +39,90 @@ function savedPeriod(): DashPeriod {
   } catch { return "month"; }
 }
 
-const KIND_DOT: Record<AttentionKind, string> = {
-  loan: "#dc2626", payment: "#b45309", followup: "#dc2626", insurance: "#b45309", not_insured: "#5b3fc4", stuck: "#1e3a8a",
-};
-const MODE_COLOR: Record<PaymentMode, string> = { cash: "#178a5c", loan: "#1e3a8a", part_loan: "#f0b429" };
 const kwText = (kw: number) => `${inrPlain(Number(kw) || 0)} kW`;
+const daysText = (d: number) => {
+  const n = Math.abs(d);
+  return d < 0 ? `expired ${n} ${n === 1 ? "day" : "days"} ago` : `${n} ${n === 1 ? "day" : "days"} left`;
+};
 
-const ARROW = <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg>;
+// ── Soft-UI pieces ────────────────────────────────────────────────────────────
+const Svg = ({ children, size = 18, w = 1.9 }: { children: ReactNode; size?: number; w?: number }) => (
+  <svg aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={w} strokeLinecap="round" strokeLinejoin="round">{children}</svg>
+);
+const I = {
+  arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  rupee: <path d="M7 5h10M7 9h10M14 19 7.5 13H10a4 4 0 0 0 0-8" />,
+  check: <><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="m8 12 3 3 5-6" /></>,
+  sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></>,
+  down: <><circle cx="12" cy="12" r="9" /><path d="M12 7.5v9M8 12.5l4 4 4-4" /></>,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  funnel: <path d="M3 5h18l-7 8v6l-4 2v-8z" />,
+  phone: <path d="M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2" />,
+  wallet: <><rect x="3" y="6" width="18" height="14" rx="2.5" /><path d="M3 10h18M16 15h2" /></>,
+  shield: <path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z" />,
+  users: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6" /></>,
+  headset: <><path d="M4 14v-2a8 8 0 0 1 16 0v2" /><rect x="3" y="14" width="4" height="6" rx="1.5" /><rect x="17" y="14" width="4" height="6" rx="1.5" /></>,
+  chevron: <path d="m6 9 6 6 6-6" />,
+};
 
-function Card({ title, onTitle, id, className = "", children }: { title: string; onTitle?: () => void; id?: string; className?: string; children: ReactNode }) {
+/** A pressed-in well holding an icon (tile + card headings). */
+const Well = ({ children, className = "" }: { children: ReactNode; className?: string }) => (
+  <span aria-hidden className={`grid place-items-center shrink-0 bg-neu shadow-neu-in-sm text-navy ${className}`}>{children}</span>
+);
+/** A raised round avatar with a name's first letters. */
+const initials = (name: string) => (
+  <span aria-hidden className="w-9 h-9 rounded-full grid place-items-center shrink-0 bg-neu-raised shadow-neu-sm text-navy text-[12.5px] font-bold">
+    {name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") || "•"}
+  </span>
+);
+/** A list row inside a card: flat, pressed in on hover. */
+const ROW = "flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left cursor-pointer transition-shadow duration-150 hover:shadow-neu-in-sm focus-visible:outline-none focus-visible:shadow-neu-in-sm";
+const Empty = ({ text }: { text: string }) => (
+  <div className="h-full grid place-items-center text-[13.5px] text-text-muted">{text}</div>
+);
+/** A count beside a card's title. */
+const Count = ({ n }: { n: number }) => (
+  <span className="min-w-[24px] h-6 px-2 rounded-full bg-neu shadow-neu-in-sm text-[12px] font-bold text-navy grid place-items-center tabular-nums">{n}</span>
+);
+
+/** Every dashboard card: the same size, raised; its body scrolls. */
+function Card({ title, icon, count, onTitle, id, children }: {
+  title: string; icon: ReactNode; count?: number; onTitle?: () => void; id?: string; children: ReactNode;
+}) {
+  const head = (
+    <>
+      <Well className="w-10 h-10 rounded-xl"><Svg>{icon}</Svg></Well>
+      <span className="font-display text-[16px] font-bold text-navy-ink">{title}</span>
+      {count != null && count > 0 && <Count n={count} />}
+    </>
+  );
   return (
-    <div id={id} className={`bg-white rounded-2xl border border-line p-5 min-w-0 ${className}`}>
-      {onTitle
-        ? <button type="button" onClick={onTitle} className="flex items-center gap-1.5 text-[13px] font-semibold text-cc-ink mb-3 hover:text-navy">{title}{ARROW}</button>
-        : <div className="text-[13px] font-semibold text-cc-ink mb-3">{title}</div>}
-      {children}
-    </div>
+    <section id={id} className="flex flex-col h-[420px] min-w-0 rounded-[26px] bg-neu-raised shadow-neu p-5 sm:p-6 scroll-mt-4">
+      <div className="flex items-center justify-between gap-3 mb-4 shrink-0">
+        {onTitle ? (
+          <button type="button" onClick={onTitle} className="group flex items-center gap-3 min-w-0 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy">
+            {head}
+            <span className="text-text-muted transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-navy"><Svg size={16} w={2.2}>{I.arrow}</Svg></span>
+          </button>
+        ) : <div className="flex items-center gap-3 min-w-0">{head}</div>}
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto -mx-1.5 px-1.5 [scrollbar-width:thin]">{children}</div>
+    </section>
   );
 }
 
-export default function DashboardV2({ rms, customers, onQuotation, onLoans, onInsurance, onRenew, renewing, onOpenMessage, onEmi }: {
+const BTN = "inline-flex items-center gap-2 h-11 px-5 rounded-2xl text-[13.5px] font-semibold transition-[box-shadow,filter] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy focus-visible:ring-offset-2 focus-visible:ring-offset-neu";
+const BTN_SOFT = `${BTN} bg-neu-raised shadow-neu-sm text-navy hover:shadow-neu active:shadow-neu-in-sm`;
+
+export default function DashboardV2({ rms, customers, onQuotation, onLoans, onInsurance, onRenew, renewing, onEmi }: {
   rms: Rm[];
   customers?: boolean;                   // the company works in Customer applications (gozerobils builder)
   onQuotation: () => void;               // the company's quotation builder
-  onLoans: (f: LoanFilter) => void;      // the dashboard's Loans section, filtered
+  onLoans: (f: LoanFilter) => void;      // the Loans section, filtered
   onInsurance: (due: boolean) => void;   // the Insurance section (due = Due for renewal)
   onRenew: () => void; renewing: boolean; // a new insurance application
   onEmi?: () => void;                    // the plan: the EMI calculator lives on the dashboard
-  onOpenMessage: (loanId: string) => void; // CC's message on a loan
 }) {
   const router = useRouter();
   const go = (href: string) => router.push(href);
@@ -107,13 +161,6 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
     catch (e) { notify.error((e as Error).message || "Couldn't send the reminder."); }
     finally { setReminding(null); }
   }
-
-  function openItem(a: AttentionItem) {
-    if (a.kind === "loan") onOpenMessage(a.id);
-    else if (a.kind === "followup") go("/dashboard/leads?f=due");
-    else if (a.kind === "insurance") onInsurance(true);
-    else go(`/dashboard/projects?open=${a.id}`);
-  }
   const toPayments = () => {
     const el = document.getElementById("cc-payments-due");
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); else go("/dashboard/projects");
@@ -122,121 +169,101 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
   const today = localIsoDate(new Date());
   const d = data;
   const dash = (v: string) => (d ? v : "…");
-  const attention = (d?.attention ?? []).filter((a) => (a.kind === "insurance" || a.kind === "not_insured" ? seeIns : a.kind === "loan" ? seeLoans : true));
+  const waiting = !d ? <Empty text={failed ? "—" : "Loading…"} /> : null;
 
-  const tiles: { label: string; value: string; tone: string; onClick: () => void }[] = [
-    { label: "Total project value", value: dash(rupeesShort(d?.summary.project_value ?? 0)), tone: "text-cc-ink", onClick: () => go("/dashboard/projects") },
-    { label: "Projects confirmed", value: dash(String(d?.summary.projects ?? 0)), tone: "text-cc-ink", onClick: () => go("/dashboard/projects") },
-    { label: "Capacity", value: dash(kwText(d?.summary.kw ?? 0)), tone: "text-cc-ink", onClick: () => go("/dashboard/projects") },
-    { label: "Amount received", value: dash(rupeesShort(d?.summary.received ?? 0)), tone: "text-cc-green", onClick: () => go("/dashboard/projects") },
-    { label: "Amount pending", value: dash(rupeesShort(d?.summary.pending ?? 0)), tone: "text-warn-ink", onClick: toPayments },
+  const tiles: { label: string; value: string; icon: ReactNode; tone: string; onClick: () => void }[] = [
+    { label: "Total project value", value: dash(rupeesShort(d?.summary.project_value ?? 0)), icon: I.rupee, tone: "text-navy-ink", onClick: () => go("/dashboard/projects") },
+    { label: "Projects confirmed", value: dash(String(d?.summary.projects ?? 0)), icon: I.check, tone: "text-navy-ink", onClick: () => go("/dashboard/projects") },
+    { label: "Capacity", value: dash(kwText(d?.summary.kw ?? 0)), icon: I.sun, tone: "text-navy-ink", onClick: () => go("/dashboard/projects") },
+    { label: "Amount received", value: dash(rupeesShort(d?.summary.received ?? 0)), icon: I.down, tone: "text-cc-green", onClick: () => go("/dashboard/projects") },
+    { label: "Amount pending", value: dash(rupeesShort(d?.summary.pending ?? 0)), icon: I.clock, tone: "text-warn-ink", onClick: toPayments },
   ];
 
   const p = d?.pipeline;
-  const funnel: { rows: { label: string; n: number; amount?: number; open: () => void }[]; color: string }[] = [
-    { color: NAVY_ACCENT, rows: [
+  const funnel: { rows: { label: string; n: number; amount?: number; open: () => void }[]; bar: string }[] = [
+    { bar: "bg-neu-navy", rows: [
       { label: "Leads", n: p?.leads ?? 0, open: () => go("/dashboard/leads") },
       { label: LEAD_STATUS_LABEL.contacted, n: p?.contacted ?? 0, open: () => go("/dashboard/leads?f=contacted") },
       { label: LEAD_STATUS_LABEL.quoted, n: p?.quoted ?? 0, open: () => go("/dashboard/leads?f=quoted") },
       { label: LEAD_STATUS_LABEL.won, n: p?.won ?? 0, open: () => go("/dashboard/leads?f=won") },
     ] },
-    ...(seeLoans ? [{ color: "#178a5c", rows: [
+    ...(seeLoans ? [{ bar: "bg-gradient-to-r from-emerald-400 to-cc-green", rows: [
       { label: "Loans filed", n: p?.loans_filed ?? 0, open: () => onLoans("all") },
       { label: "Approved", n: p?.approved ?? 0, open: () => onLoans("approved") },
       { label: "1st tranche", n: p?.first_tranche ?? 0, open: () => onLoans("approved") },
       { label: "2nd tranche pending", n: p?.second_pending ?? 0, open: () => onLoans("tranche_pending") },
     ] }] : []),
-    ...(customers ? [{ color: "#0e7490", rows: [
+    ...(customers ? [{ bar: "bg-gradient-to-r from-cyan-500 to-cyan-700", rows: [
       { label: "Customer quotations", n: d?.customer_apps?.quotations ?? 0, amount: d?.customer_apps?.quotations_value ?? 0, open: onQuotation },
       { label: "PCRs", n: d?.customer_apps?.pcr ?? 0, amount: d?.customer_apps?.pcr_value ?? 0, open: onQuotation },
       { label: "Agreements", n: d?.customer_apps?.agreements ?? 0, amount: d?.customer_apps?.agreements_value ?? 0, open: onQuotation },
     ] }] : []),
   ];
 
-  const segs = PAYMENT_MODES.map((m) => ({ mode: m, label: PAYMENT_LABEL[m], value: d?.split[m].count ?? 0, amount: d?.split[m].value ?? 0, color: MODE_COLOR[m] }));
-  const l = d?.loans;
-  const loanTiles: { label: string; value: string; f: LoanFilter }[] = [
-    { label: "Under review", value: dash(String(l?.under_review ?? 0)), f: "under_review" },
-    { label: "Updated", value: dash(String(l?.updated ?? 0)), f: "updated" },
-    { label: "Approved", value: dash(String(l?.approved ?? 0)), f: "approved" },
-    { label: "Rejected", value: dash(String(l?.rejected ?? 0)), f: "rejected" },
-    { label: "Sanctioned", value: dash(rupeesShort(l?.sanctioned ?? 0)), f: "approved" },
-    { label: "Disbursed", value: dash(rupeesShort(l?.disbursed ?? 0)), f: "approved" },
-  ];
-
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-8">
       {/* Start something (left) + the period (right) */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 flex-1">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3 flex-1">
           {work && (
             <button type="button" onClick={() => go("/dashboard/leads?new=1")}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-white text-[13.5px] font-semibold shadow-sm hover:brightness-110 active:scale-[0.98] transition"
-              style={{ background: NAVY_ACCENT }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>
+              className={`${BTN} bg-neu-navy text-white shadow-neu-sm hover:shadow-neu hover:brightness-110 active:shadow-neu-in-sm`}>
+              <Svg size={16} w={2.4}>{I.plus}</Svg>
               Add lead
             </button>
           )}
-          {work && quotes && (
-            <button type="button" onClick={onQuotation}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-navy text-navy text-[13.5px] font-semibold hover:bg-navy/[0.06] active:scale-[0.98] transition">
-              New quotation
-            </button>
-          )}
-          {onEmi && (
-            <button type="button" onClick={onEmi}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-navy text-navy text-[13.5px] font-semibold hover:bg-navy/[0.06] active:scale-[0.98] transition">
-              EMI calculator
-            </button>
-          )}
+          {work && quotes && <button type="button" onClick={onQuotation} className={BTN_SOFT}>New quotation</button>}
+          {onEmi && <button type="button" onClick={onEmi} className={BTN_SOFT}>EMI calculator</button>}
           {work && (seeLoans || lockedLoans) && (
-            <button type="button" onClick={() => (lockedLoans ? showLoanReview() : go("/dashboard/apply/chat"))}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-navy text-navy text-[13.5px] font-semibold hover:bg-navy/[0.06] active:scale-[0.98] transition">
+            <button type="button" onClick={() => (lockedLoans ? showLoanReview() : go("/dashboard/apply/chat"))} className={BTN_SOFT}>
               Apply for loan
             </button>
           )}
         </div>
         <div className="relative shrink-0">
-          <select value={period} onChange={(e) => pick(e.target.value as DashPeriod)}
-            className="appearance-none bg-white border border-line rounded-xl pl-3.5 pr-9 py-2 text-[13px] font-semibold text-cc-ink cursor-pointer hover:border-navy focus:outline-none focus:border-navy">
+          <select value={period} onChange={(e) => pick(e.target.value as DashPeriod)} aria-label="Period"
+            className="appearance-none h-11 rounded-2xl bg-neu shadow-neu-in-sm pl-4 pr-10 text-[13.5px] font-semibold text-navy-ink cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-navy">
             {DASH_PERIODS.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
           </select>
-          <svg className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5a8a76" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+          <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-navy"><Svg size={15} w={2.2}>{I.chevron}</Svg></span>
         </div>
       </div>
 
-      {failed && <p className="text-[13px] text-red-600">Couldn&apos;t load your dashboard. Please refresh.</p>}
+      {failed && <p role="alert" className="text-[13px] text-red-600">Couldn&apos;t load your dashboard. Please refresh.</p>}
 
-      <div className={["flex flex-col gap-5 transition-opacity", loading && d ? "opacity-60" : ""].join(" ")}>
-        {/* Business summary */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      <div className={["flex flex-col gap-8 transition-opacity", loading && d ? "opacity-60" : ""].join(" ")}>
+        {/* Business summary — five equal tiles */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-5">
           {tiles.map((t) => (
             <button key={t.label} type="button" onClick={t.onClick}
-              className="bg-white rounded-2xl border border-line px-4 py-3.5 text-left hover:shadow-md hover:-translate-y-0.5 transition-all duration-150">
-              <div className="text-[11.5px] text-text-muted">{t.label}</div>
-              <div className={`text-[22px] font-bold mt-0.5 tabular-nums truncate ${t.tone}`}>{t.value}</div>
+              className="flex flex-col justify-between h-[132px] rounded-[24px] bg-neu-raised shadow-neu-sm p-5 text-left transition-shadow duration-200 hover:shadow-neu active:shadow-neu-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy">
+              <span className="flex items-center gap-2.5">
+                <Well className="w-9 h-9 rounded-xl"><Svg size={17}>{t.icon}</Svg></Well>
+                <span className="text-[12.5px] font-medium text-text-mid leading-tight">{t.label}</span>
+              </span>
+              <span className={`font-display text-[26px] font-bold tabular-nums truncate ${t.tone}`}>{t.value}</span>
             </button>
           ))}
         </div>
 
-        {/* Sales pipeline · cash vs loan */}
-        <div className="grid lg:grid-cols-3 gap-5">
-          <Card title="Sales pipeline" className="lg:col-span-2">
+        {/* Equal cards, two a row */}
+        <div className="grid gap-8 lg:grid-cols-2">
+          <Card title="Sales pipeline" icon={I.funnel}>
             <div className="flex flex-col gap-4">
               {funnel.map((g, gi) => {
                 const max = Math.max(1, ...g.rows.map((r) => r.n));
                 const money = g.rows.some((r) => r.amount != null); // a row with ₹ needs a wider figure column
                 return (
-                  <div key={gi} className={gi > 0 ? "pt-4 border-t border-line" : ""}>
+                  <div key={gi} className={gi > 0 ? "pt-4 border-t border-white/70" : ""}>
                     {g.rows.map((r) => (
                       <button key={r.label} type="button" onClick={r.open}
-                        className={["w-full grid items-center gap-3 py-1.5 text-left rounded-lg hover:bg-navy-mist px-1.5",
+                        className={["w-full grid items-center gap-3 rounded-xl px-2 py-2 text-left transition-shadow hover:shadow-neu-in-sm focus-visible:outline-none focus-visible:shadow-neu-in-sm",
                           money ? "grid-cols-[minmax(0,140px)_1fr_124px]" : "grid-cols-[minmax(0,140px)_1fr_48px]"].join(" ")}>
-                        <span className="text-[13px] text-text-mid truncate">{r.label}</span>
-                        <span className="h-2.5 rounded-full bg-grey-chip overflow-hidden">
-                          <span className="block h-full rounded-full transition-[width] duration-300" style={{ width: `${(r.n / max) * 100}%`, background: g.color }} />
+                        <span className="text-[13.5px] text-text-mid truncate">{r.label}</span>
+                        <span className="h-3 rounded-full bg-neu shadow-neu-in-sm overflow-hidden p-[2px]">
+                          <span className={`block h-full rounded-full transition-[width] duration-500 ${g.bar}`} style={{ width: `${r.n ? Math.max(4, (r.n / max) * 100) : 0}%` }} />
                         </span>
-                        <span className="text-[14px] font-bold text-cc-ink tabular-nums text-right whitespace-nowrap">
+                        <span className="text-[14.5px] font-bold text-navy-ink tabular-nums text-right whitespace-nowrap">
                           {r.amount != null && <span className="text-[12px] font-medium text-text-muted mr-2">{dash(rupeesShort(r.amount))}</span>}
                           {dash(String(r.n))}
                         </span>
@@ -248,173 +275,125 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
             </div>
           </Card>
 
-          <Card title="Cash vs loan" onTitle={() => go("/dashboard/projects")}>
-            <div className="flex flex-col items-center gap-4">
-              <Donut segments={segs} size={150} stroke={18} unit="Projects" />
-              <div className="w-full flex flex-col gap-2.5">
-                {segs.map((s) => (
-                  <div key={s.mode} className="flex items-center gap-3">
-                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: s.color }} />
-                    <span className="text-[13px] text-text-mid flex-1">{s.label}</span>
-                    <span className="text-[12px] text-text-muted tabular-nums">{dash(rupeesShort(s.amount))}</span>
-                    <span className="text-[14px] font-bold text-cc-ink tabular-nums w-8 text-right">{dash(String(s.value))}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </Card>
-        </div>
-
-        {/* Needs your attention · today's follow-ups */}
-        <div className="grid lg:grid-cols-2 gap-5">
-          <Card title="Needs your attention">
-            {!d ? <div className="text-[13px] text-text-muted">{failed ? "—" : "Loading…"}</div>
-              : attention.length === 0 ? <div className="text-[13px] text-text-muted">You&apos;re all caught up.</div>
-              : (
-                <div className="flex flex-col gap-2">
-                  {attention.map((a) => (
-                    <button key={`${a.kind}.${a.id}`} type="button" onClick={() => openItem(a)}
-                      className="flex items-center gap-3 rounded-xl border border-line px-3.5 py-2.5 hover:bg-navy-mist text-left">
-                      <span className="w-2 h-2 rounded-full shrink-0" style={{ background: KIND_DOT[a.kind] }} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[13.5px] font-semibold text-text truncate">{a.title}</span>
-                        <span className="block text-[11.5px] text-text-muted truncate">{a.detail}{a.amount != null ? ` · ${fmtRupees(a.amount)}` : ""}</span>
+          <Card title="Today's follow-ups" icon={I.phone} count={d?.followups_today.length} onTitle={() => go("/dashboard/leads?f=due")}>
+            {waiting ?? (d!.followups_today.length === 0 ? <Empty text="No follow-ups due." /> : (
+              <ul className="flex flex-col gap-1.5">
+                {d!.followups_today.map((f) => (
+                  <li key={f.id} role="button" tabIndex={0} onClick={() => go("/dashboard/leads?f=due")}
+                    onKeyDown={(e) => { if (e.key === "Enter") go("/dashboard/leads?f=due"); }} className={ROW}>
+                    {initials(f.name)}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13.5px] font-semibold text-navy-ink truncate">{f.name}</span>
+                      <span className="block text-[12px] text-text-muted truncate">
+                        {[f.mobile ? `+91 ${f.mobile}` : null, manage ? f.owner : null].filter(Boolean).join(" · ")}
                       </span>
-                      <span className="text-text-muted shrink-0">{ARROW}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
+                    </span>
+                    <span className={`shrink-0 px-2.5 py-1 rounded-full bg-neu shadow-neu-in-sm text-[12px] font-semibold whitespace-nowrap ${f.follow_up_at < today ? "text-red-600" : "text-amber-700"}`}>
+                      {fmtDate(f.follow_up_at)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ))}
           </Card>
 
-          <Card title="Today's follow-ups" onTitle={() => go("/dashboard/leads?f=due")}>
-            {!d ? <div className="text-[13px] text-text-muted">{failed ? "—" : "Loading…"}</div>
-              : d.followups_today.length === 0 ? <div className="text-[13px] text-text-muted">No follow-ups due.</div>
-              : (
-                <div className="flex flex-col gap-2">
-                  {d.followups_today.map((f) => (
-                    <button key={f.id} type="button" onClick={() => go("/dashboard/leads?f=due")}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-line px-3.5 py-2.5 hover:bg-navy-mist text-left">
-                      <span className="min-w-0">
-                        <span className="block text-[13.5px] font-semibold text-text truncate">{f.name}</span>
-                        <span className="block text-[11.5px] text-text-muted truncate">
-                          {[f.mobile ? `+91 ${f.mobile}` : null, manage ? f.owner : null].filter(Boolean).join(" · ")}
+          <Card title="Customer payments due" icon={I.wallet} id="cc-payments-due" count={d?.payments_due.length}>
+            {waiting ?? (d!.payments_due.length === 0 ? <Empty text="No payments due." /> : (
+              <ul className="flex flex-col gap-1.5">
+                {d!.payments_due.map((r) => (
+                  <li key={r.id} role="button" tabIndex={0} onClick={() => go(`/dashboard/projects?open=${r.id}`)}
+                    onKeyDown={(e) => { if (e.key === "Enter") go(`/dashboard/projects?open=${r.id}`); }} className={ROW}>
+                    {initials(r.customer)}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13.5px] font-semibold text-navy-ink truncate">{r.customer}</span>
+                      <span className="block text-[12px] text-text-muted truncate">
+                        {r.mobile ? `+91 ${r.mobile} · ` : ""}
+                        <span className={r.due_on && r.due_on < today ? "text-red-600 font-semibold" : ""}>Due {fmtDate(r.due_on)}</span>
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className="block text-[14px] font-bold text-navy-ink tabular-nums whitespace-nowrap">{fmtRupees(r.balance)}</span>
+                      <span className="block text-[11.5px] text-text-muted tabular-nums whitespace-nowrap">
+                        <span className="text-cc-green">{fmtRupees(r.received)}</span> of {fmtRupees(r.cost)}
+                      </span>
+                    </span>
+                    {work && r.mobile && (
+                      <WhatsAppButton on={wa} busy={reminding === r.id} onClick={() => void remind(r)} label="Remind" className="shrink-0" />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ))}
+          </Card>
+
+          {seeIns && (
+            <Card title="Insurance due" icon={I.shield} count={d?.insurance_due.length} onTitle={() => onInsurance(true)}>
+              {waiting ?? (d!.insurance_due.length === 0 ? <Empty text="No policies due." /> : (
+                <ul className="flex flex-col gap-1.5">
+                  {d!.insurance_due.map((r: InsuranceDueRow) => (
+                    <li key={r.id} role="button" tabIndex={0} onClick={() => go(`/dashboard/insurance/${r.id}/step-1`)}
+                      onKeyDown={(e) => { if (e.key === "Enter") go(`/dashboard/insurance/${r.id}/step-1`); }} className={ROW}>
+                      {initials(r.name)}
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[13.5px] font-semibold text-navy-ink truncate">{r.name}</span>
+                        <span className={`block text-[12px] font-medium ${r.days_left < 0 ? "text-red-600" : "text-warn-ink"}`}>
+                          {fmtDate(r.policy_to_date)} · {daysText(r.days_left)}
                         </span>
                       </span>
-                      <span className={`shrink-0 text-[12px] font-semibold whitespace-nowrap ${f.follow_up_at < today ? "text-red-600" : "text-amber-700"}`}>{fmtDate(f.follow_up_at)}</span>
-                    </button>
+                      {work && (
+                        <button type="button" disabled={renewing} onClick={(e) => { e.stopPropagation(); onRenew(); }}
+                          className="shrink-0 h-8 px-3.5 rounded-full bg-neu-raised shadow-neu-sm text-navy text-[12px] font-semibold transition-shadow hover:shadow-neu active:shadow-neu-in-sm disabled:opacity-60">
+                          {renewing ? "Starting…" : "Renew"}
+                        </button>
+                      )}
+                    </li>
                   ))}
-                </div>
-              )}
-          </Card>
-        </div>
+                </ul>
+              ))}
+            </Card>
+          )}
 
-        {/* Lead owners (Owner / Manager) */}
-        {manage && !!d?.lead_owners.length && (
-          <Card title="Lead owners">
-            <div className="overflow-x-auto -mx-1">
-              <table className="w-full text-[13.5px] min-w-[420px]">
-                <thead>
-                  <tr className="text-left text-[12px] text-text-muted border-b border-line">
-                    <th className="px-2 py-2 font-medium">Owner</th>
-                    <th className="px-2 py-2 font-medium text-right">Leads</th>
-                    <th className="px-2 py-2 font-medium text-right">Won</th>
-                    <th className="px-2 py-2 font-medium text-right">Follow-ups due</th>
+          {manage && !!d?.lead_owners.length && (
+            <Card title="Lead owners" icon={I.users}>
+              <table className="w-full text-[13.5px]">
+                <thead className="sticky top-0 bg-neu">
+                  <tr className="text-left text-[12px] text-text-muted">
+                    <th className="px-3 py-2 font-medium">Owner</th>
+                    <th className="px-3 py-2 font-medium text-right">Leads</th>
+                    <th className="px-3 py-2 font-medium text-right">Won</th>
+                    <th className="px-3 py-2 font-medium text-right">Follow-ups due</th>
                   </tr>
                 </thead>
                 <tbody>
                   {d.lead_owners.map((o) => (
                     <tr key={o.member_id ?? "company"} onClick={() => go(`/dashboard/leads?owner=${o.member_id ?? "company"}`)}
-                      className="border-b border-line last:border-0 hover:bg-bg-soft cursor-pointer">
-                      <td className="px-2 py-2.5 font-medium text-text">{o.name}</td>
-                      <td className="px-2 py-2.5 text-right tabular-nums">{o.leads}</td>
-                      <td className="px-2 py-2.5 text-right tabular-nums text-cc-green font-semibold">{o.won}</td>
-                      <td className={`px-2 py-2.5 text-right tabular-nums ${o.due > 0 ? "text-red-600 font-semibold" : "text-text-mid"}`}>{o.due}</td>
+                      className="cursor-pointer transition-shadow hover:shadow-neu-in-sm [&>td:first-child]:rounded-l-xl [&>td:last-child]:rounded-r-xl">
+                      <td className="px-3 py-2.5 font-semibold text-navy-ink">{o.name}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{o.leads}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-cc-green font-semibold">{o.won}</td>
+                      <td className={`px-3 py-2.5 text-right tabular-nums ${o.due > 0 ? "text-red-600 font-semibold" : "text-text-mid"}`}>{o.due}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
-          </Card>
-        )}
-
-        {/* Customer payments due · insurance due */}
-        <div className={`grid gap-5 ${seeIns ? "lg:grid-cols-3" : ""}`}>
-          <Card title="Customer payments due" id="cc-payments-due" className={`scroll-mt-4 ${seeIns ? "lg:col-span-2" : ""}`}>
-            {!d ? <div className="text-[13px] text-text-muted">{failed ? "—" : "Loading…"}</div>
-              : d.payments_due.length === 0 ? <div className="text-[13px] text-text-muted">No payments due.</div>
-              : (
-                <div className="overflow-x-auto max-h-[420px] overflow-y-auto -mx-1">
-                  <table className="w-full text-[13.5px] min-w-[620px]">
-                    <thead className="sticky top-0 bg-white">
-                      <tr className="text-left text-[12px] text-text-muted border-b border-line">
-                        <th className="px-2 py-2 font-medium">Customer</th>
-                        <th className="px-2 py-2 font-medium text-right">Project cost</th>
-                        <th className="px-2 py-2 font-medium text-right">Received</th>
-                        <th className="px-2 py-2 font-medium text-right">Balance</th>
-                        <th className="px-2 py-2 font-medium">Due on</th>
-                        {work && <th className="px-2 py-2 font-medium">Send reminder</th>}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {d.payments_due.map((r) => (
-                        <tr key={r.id} onClick={() => go(`/dashboard/projects?open=${r.id}`)} className="border-b border-line last:border-0 hover:bg-bg-soft cursor-pointer">
-                          <td className="px-2 py-2.5">
-                            <div className="font-medium text-text">{r.customer}</div>
-                            {r.mobile && <div className="text-[11.5px] text-text-muted">+91 {r.mobile}</div>}
-                          </td>
-                          <td className="px-2 py-2.5 text-right whitespace-nowrap">{fmtRupees(r.cost)}</td>
-                          <td className="px-2 py-2.5 text-right whitespace-nowrap text-cc-green">{fmtRupees(r.received)}</td>
-                          <td className="px-2 py-2.5 text-right whitespace-nowrap font-semibold text-cc-ink">{fmtRupees(r.balance)}</td>
-                          <td className={`px-2 py-2.5 whitespace-nowrap ${r.due_on && r.due_on < today ? "text-red-600 font-semibold" : "text-text-mid"}`}>{fmtDate(r.due_on)}</td>
-                          {work && (
-                            <td className="px-2 py-2.5">
-                              {r.mobile && <WhatsAppButton on={wa} busy={reminding === r.id} onClick={() => void remind(r)} label="Send reminder" />}
-                            </td>
-                          )}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-          </Card>
-
-          {seeIns && (
-            <InsuranceDue rows={d?.insurance_due ?? []} loading={!d && !failed}
-              onOpen={(id) => go(`/dashboard/insurance/${id}/step-1`)} onAll={() => onInsurance(true)}
-              onRenew={work ? onRenew : null} renewing={renewing} />
-          )}
-        </div>
-
-        {/* Loan summary · relationship managers */}
-        <div className="grid lg:grid-cols-3 gap-5">
-          {seeLoans && (
-            <Card title="Loans" onTitle={() => onLoans("all")} className="lg:col-span-2">
-              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
-                {loanTiles.map((t) => (
-                  <button key={t.label} type="button" onClick={() => onLoans(t.f)}
-                    className="rounded-xl bg-bg-soft px-3.5 py-3 text-left hover:bg-navy-wash transition-colors">
-                    <div className="text-[11.5px] text-text-muted">{t.label}</div>
-                    <div className="text-[18px] font-bold text-cc-ink mt-0.5 tabular-nums truncate">{t.value}</div>
-                  </button>
-                ))}
-              </div>
             </Card>
           )}
 
-          <Card title="Your relationship managers">
-            <div className="flex flex-col gap-3">
+          <Card title="Your relationship managers" icon={I.headset}>
+            <ul className="flex flex-col gap-1.5">
               {rms.map((rm) => (
-                <a key={rm.phone} href={`tel:+${rm.phone}`} className="flex items-center gap-3 rounded-xl hover:bg-navy-mist -mx-1.5 px-1.5 py-1">
-                  <div className="w-9 h-9 rounded-full grid place-items-center text-white font-bold text-[13px] shrink-0" style={{ background: NAVY_ACCENT }}>{rm.name.slice(0, 1)}</div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13.5px] font-semibold text-text truncate">{rm.name}</div>
-                    <div className="text-[11px] text-text-muted">+{rm.phone}</div>
-                  </div>
-                </a>
+                <li key={rm.phone}>
+                  <a href={`tel:+${rm.phone}`} className={ROW}>
+                    <span aria-hidden className="w-10 h-10 rounded-full grid place-items-center shrink-0 bg-neu-navy text-white font-bold text-[14px] shadow-neu-sm">{rm.name.slice(0, 1)}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[14px] font-semibold text-navy-ink truncate">{rm.name}</span>
+                      <span className="block text-[12px] text-text-muted">+{rm.phone.slice(0, 2)} {rm.phone.slice(2, 7)} {rm.phone.slice(7)}</span>
+                    </span>
+                    <span className="w-9 h-9 rounded-full grid place-items-center shrink-0 bg-neu-raised shadow-neu-sm text-navy"><Svg size={16}>{I.phone}</Svg></span>
+                  </a>
+                </li>
               ))}
-            </div>
+            </ul>
           </Card>
         </div>
       </div>

@@ -89,6 +89,12 @@ const config: Config = {
           "blue-wash": "#f2f7fc",     // pale blue fill — upload boxes, outline-button hover
         },
 
+        // Partner Portal soft UI (neumorphism, 11/12/2026): the new portal's page and
+        // its surfaces share one base; shadow-neu* lift or press them (see boxShadow).
+        neu: {
+          DEFAULT: "#e9eef5",         // the page + flat surfaces
+          dark: "#c5cedb",            // the lower-right shadow
+        },
         // Partner Portal navy — the pages EPCs use (dashboard, chats, login).
         navy: {
           DEFAULT: "#1e3a8a",         // THE navy — buttons, links, chat bubbles, selected borders
@@ -145,9 +151,17 @@ const config: Config = {
         "blue-hover": "0 16px 40px rgba(0,102,255,0.28)",
         green: "0 12px 32px rgba(0,184,107,0.18)",
         "green-hover": "0 16px 40px rgba(0,184,107,0.28)",
+        // Soft UI: raised (neu, neu-sm, neu-lg on hover) and pressed (neu-in, neu-in-sm).
+        neu: "9px 9px 20px #c5cedb, -9px -9px 20px #ffffff",
+        "neu-lg": "13px 13px 28px #c0c9d7, -13px -13px 28px #ffffff",
+        "neu-sm": "5px 5px 11px #c5cedb, -5px -5px 11px #ffffff",
+        "neu-in": "inset 5px 5px 10px #c5cedb, inset -5px -5px 10px #ffffff",
+        "neu-in-sm": "inset 2.5px 2.5px 5px #c5cedb, inset -2.5px -2.5px 5px #ffffff",
       },
       backgroundImage: {
         grad: "linear-gradient(90deg, #0066FF, #00B86B)",
+        "neu-raised": "linear-gradient(145deg, #f2f5fa, #e3e8f0)", // a raised soft-UI surface
+        "neu-navy": "linear-gradient(145deg, #2a4aa3, #172f73)",   // a raised navy button / bar
       },
       maxWidth: {
         container: "1200px",

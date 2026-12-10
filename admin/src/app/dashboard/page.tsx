@@ -30,7 +30,8 @@ import { RMS, lastChangeTs, type AppRow, type FilterKey, type InsFilter, type In
 import HomeSection from "./_parts/HomeSection";
 import LoansSection from "./_parts/LoansSection";
 import { CaseTracking } from "./_parts/FinanceSections";
-import { PlanSection, SupportSection } from "./_parts/AccountSections";
+import { PlanSection } from "./_parts/AccountSections";
+import { SupportSection } from "./_parts/HelpSupport";
 import { planOn } from "@/lib/subscription";
 import InsuranceSection from "./_parts/InsuranceSection";
 import EmiSection from "./_parts/EmiSection";
@@ -146,7 +147,6 @@ function DashboardInner() {
             onLoans={(f) => { setLoanFilter(f); show("loans"); }}
             onInsurance={(due) => { setInsFilter(due ? "renewal" : "all"); show("insurance"); }}
             onRenew={() => void startInsurance()} renewing={insBusy}
-            onOpenMessage={(id) => router.push(`/dashboard/messages/loan/${id}`)}
             onEmi={planOn(me) ? () => show("emi") : undefined} />
         )}
         {section === "home" && !v2 && (

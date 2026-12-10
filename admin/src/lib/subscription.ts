@@ -41,9 +41,11 @@ export const fetchWhatsAppOn = async () => hasFeature(await fetchSubscription(),
 //   Pro    FREE (was ₹499)          1 user — the basics
 //   Max    ₹799 / month (₹1,499)    3 users — + own quotation template, GST invoices,
 //                                   WhatsApp, quotation from a bill photo
-//   Ultra  ₹999 / month (₹1,999)    unlimited users — + the connected flow (lead →
+//   Ultra  FREE for now (₹1,999)    unlimited users — + the connected flow (lead →
 //                                   quotation → invoice → project), Business Insights
 //                                   and Reports, dedicated support
+// For now EPCs see only Ultra, free — the whole portal, so they get used to it
+// before plans are charged (the user, 09/12/2026); Pro and Max stay for later.
 // Each EPC's plan is epc_subscriptions.plan (0150, set by the main admin; none = Pro).
 // For now only the demo EPC (Pri Solars, is_demo) is on the plans — every other EPC
 // is unchanged. WhatsApp, Invoices and the custom template also keep their own
@@ -56,7 +58,7 @@ export const PLAN_KEYS: PlanKey[] = ["pro", "max", "ultra"];
 export const PLAN_NAME: Record<PlanKey, string> = { pro: "Pro", max: "Max", ultra: "Ultra" };
 /** Monthly price now and before (₹); 0 = free. */
 export const PLAN_PRICE: Record<PlanKey, { now: number; was: number }> = {
-  pro: { now: 0, was: 499 }, max: { now: 799, was: 1499 }, ultra: { now: 999, was: 1999 },
+  pro: { now: 0, was: 499 }, max: { now: 799, was: 1499 }, ultra: { now: 0, was: 1999 },
 };
 /** Logins a plan includes, the owner's counted. */
 export const PLAN_USERS: Record<PlanKey, number> = { pro: 1, max: 3, ultra: Infinity };
