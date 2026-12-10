@@ -2,14 +2,15 @@
 
 // My Day's lists of what EPCs did on their portal, built from the cases My Day
 // already loaded (no extra request); new since the bell was last read = green dot
-// (lib/notif-seen). Read is per person (lib/epc-alerts); the header: Mark all read.
+// (lib/notif-seen). Read is per person (lib/epc-alerts); the header opens / closes
+// the list (closed at first, so My Day stays short) and has Mark all read.
 //   Submitted by EPC     — files the EPC submitted or re-submitted after changes
 //                          (lib/epc-filed), 14 days → the file.
 //   2nd tranche received — loans whose EPC uploaded 2nd-tranche documents, 2nd
 //                          disbursement not entered (lib/tranche2) → its 2nd tab;
 //                          Email (to the lender who approved the loan).
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import EmailComposerModal from "@/components/EmailComposerModal";
 import { I } from "@/components/view/ViewKit";
 import { fmtDate } from "@/lib/dates";
@@ -29,18 +30,27 @@ function useSeen() {
   return seen;
 }
 
-// The titled box: its count and Mark all read.
-function AlertSection({ title, count, onMarkAll, children }: { title: string; count: number; onMarkAll: () => void; children: ReactNode }) {
+// The titled box: a drop-down (closed at first), its count and Mark all read.
+export function AlertSection({ title, count, onMarkAll, children }: { title: string; count: number; onMarkAll: () => void; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
   return (
     <section className="mb-4 rounded-xl border bg-white overflow-hidden cc-table-card">
-      <div className="px-4 py-2.5 flex items-center gap-2 border-b border-line">
-        <h2 className="text-[14px] font-bold text-text">{title}</h2>
-        <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-red-600 text-white text-[11px] font-bold leading-5 text-center">{count}</span>
+      <div className={["px-4 py-2.5 flex items-center gap-2", open ? "border-b border-line" : ""].join(" ")}>
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls={listId}
+          className="group flex items-center gap-2 text-left">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+            className={["shrink-0 transition-transform duration-200", open ? "rotate-90 text-cc-green" : "text-cc-hint group-hover:text-cc-ink"].join(" ")}>
+            <path d="M9 6l6 6-6 6" />
+          </svg>
+          <h2 className="text-[14px] font-bold text-text">{title}</h2>
+          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-red-600 text-white text-[11px] font-bold leading-5 text-center">{count}</span>
+        </button>
         <button type="button" onClick={onMarkAll} className="ml-auto text-[12px] font-semibold text-cc-green hover:underline">
           Mark all read
         </button>
       </div>
-      <ul className="divide-y divide-line">{children}</ul>
+      {open && <ul id={listId} className="divide-y divide-line">{children}</ul>}
     </section>
   );
 }

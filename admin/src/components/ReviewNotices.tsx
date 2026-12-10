@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { fmtDate } from "@/lib/dates";
 import { REVIEW_LABEL, reviewNotices, type LoanReview } from "@/lib/review";
 import { markNotifSeen, notifSeen, onNotifSeen } from "@/lib/notif-seen";
+import { AlertSection } from "@/components/MyDayAlerts";
 
 export default function ReviewNotices({ loans, onOpen }: {
   loans: { id: string; name: string; reviews?: LoanReview[] }[];
@@ -20,15 +21,7 @@ export default function ReviewNotices({ loans, onOpen }: {
   if (!list.length) return null;
 
   return (
-    <section className="mb-4 rounded-xl border bg-white overflow-hidden cc-table-card">
-      <div className="px-4 py-2.5 flex items-center gap-2 border-b border-line">
-        <h2 className="text-[14px] font-bold text-text">Admin decisions</h2>
-        <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-red-600 text-white text-[11px] font-bold leading-5 text-center">{list.length}</span>
-        <button type="button" onClick={() => setSeen(markNotifSeen())} className="ml-auto text-[12px] font-semibold text-cc-green hover:underline">
-          Mark all read
-        </button>
-      </div>
-      <ul className="divide-y divide-line">
+    <AlertSection title="Admin decisions" count={list.length} onMarkAll={() => setSeen(markNotifSeen())}>
         {list.map((n) => {
           const ok = n.status === "approved";
           return (
@@ -46,7 +39,6 @@ export default function ReviewNotices({ loans, onOpen }: {
             </li>
           );
         })}
-      </ul>
-    </section>
+    </AlertSection>
   );
 }

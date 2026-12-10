@@ -1,8 +1,8 @@
 "use client";
 
 // CC Robo (named by the user, 10/12/2026): the Capital Craft team's coach. It reads
-// the day out in Hinglish with the browser's own voice (nothing leaves the
-// computer), built only on My Day's own rules (./rules). Its day is kept in this
+// the day out in English (English only, the user 11/12/2026) with the best voice the
+// browser has (nothing leaves the computer), built only on My Day's own rules (./rules). Its day is kept in this
 // browser (localStorage, per member, per day), so it makes no request of its own.
 // Shared by the card on My Day (RobotCoach) and the briefing on the console
 // (CcRoboBriefing).
@@ -14,13 +14,16 @@ import { rupeesShort } from "@/lib/money";
 import { attention, isClosedLoan, loanOutline, nextAction } from "./rules";
 
 // ── The coach's day in this browser ──
-/** started / done / skipped: the walk through the tasks; at: the task on screen;
- *  briefed: the day's tasks were told (once a day); cue: Start now on the briefing →
- *  the card says the first task when My Day opens. */
+/** started / done / skipped: the walk through the tasks; round: the ten being worked
+ *  now; at: the task on screen; briefed: the day's tasks were told (once a day); cue:
+ *  Start now on the briefing → the card says the first task when My Day opens. */
 export type Coach = {
   day: string; started: boolean; done: string[]; skipped: string[]; muted: boolean;
-  at?: string; briefed?: boolean; cue?: boolean;
+  round?: string[]; at?: string; briefed?: boolean; cue?: boolean;
 };
+/** Tasks are given ten at a time, most urgent first (the user, 11/12/2026); the next
+ *  ten once these are done. */
+export const ROUND = 10;
 const coachKey = (meId: string | null) => `cc_coach:${meId ?? ""}`;
 export function loadCoach(meId: string | null, today: string): Coach {
   const blank: Coach = { day: today, started: false, done: [], skipped: [], muted: false };
@@ -40,39 +43,39 @@ export const briefsRole = (role: string | null | undefined) => role === "MANAGER
 export const caseKey = (c: OpsCase) => `${c.source}:${c.id}`;
 const sentBack = (c: OpsCase) => (c.source === "loan" ? c.reviews?.find((v) => v.status === "sent_back") : undefined);
 export const isRed = (c: OpsCase) => (c.source === "loan" ? loanOutline(c) : attention(c, 1)) === "red";
-// ₹3.5 L → "3.5 lakh", said the way the team says it.
-const spoken = (v: number) => rupeesShort(v).replace("₹", "").replace(" Cr", " crore").replace(" L", " lakh") + (v < 1e5 ? " rupaye" : "");
+// ₹3.5 L → "3.5 lakh rupees", said the way the team says it.
+const spoken = (v: number) => rupeesShort(v).replace("₹", "").replace(" Cr", " crore").replace(" L", " lakh") + " rupees";
 
 const DO_LOAN: Record<string, string> = {
-  ready_login: "Documents lender ko bhejiye.",
-  send_lender: "Lender se follow up kijiye aur decision record kijiye.",
-  docs_pending: "Customer ko call karke pending documents mangaiye.",
-  approved: "Disbursement record kijiye.",
-  phase1: "Doosra disbursement record kijiye.",
+  ready_login: "Send the documents to a lender.",
+  send_lender: "Follow up with the lender and record the decision.",
+  docs_pending: "Call the customer for the pending documents.",
+  approved: "Record the disbursement.",
+  phase1: "Record the second disbursement.",
 };
-/** What to do on a task, in Hinglish (one line). */
+/** What to do on a task (one line). */
 export function todoLine(c: OpsCase): string {
   const back = sentBack(c);
-  if (back) return `Admin ne wapas bheji: ${REVIEW_LABEL[back.item]}${back.note ? `, ${back.note}` : ""}.`;
-  if (c.source === "loan") return DO_LOAN[c.column ?? ""] ?? "File kholiye aur aage badhaiye.";
-  if (c.source === "lead") return "Customer ko call karke lead convert kijiye.";
-  if (c.source === "insurance") return "Customer se baat karke insurance aage badhaiye.";
-  return "EPC se baat karke onboarding poora kijiye.";
+  if (back) return `Sent back by Admin: ${REVIEW_LABEL[back.item]}${back.note ? `, ${back.note}` : ""}.`;
+  if (c.source === "loan") return DO_LOAN[c.column ?? ""] ?? "Open the file and move it forward.";
+  if (c.source === "lead") return "Call the customer and convert this lead.";
+  if (c.source === "insurance") return "Speak to the customer and move the insurance forward.";
+  return "Speak to the EPC and complete the onboarding.";
 }
 
 /** One task, in full. */
 export function sayCase(c: OpsCase, today: string): string {
   const amt = c.amount > 0 ? `, ${spoken(c.amount)}` : "";
-  const who = c.source === "loan" ? `${c.name} ka loan${amt}.`
-    : c.source === "lead" ? `Lead ${c.name}${amt}.`
-    : c.source === "insurance" ? `${c.name} ka solar insurance.`
-    : `EPC ${c.name}.`;
-  if (sentBack(c)) return `${who} ${todoLine(c)} Pehle ise theek kijiye.`;
+  const who = c.source === "loan" ? `${c.name}'s loan${amt}.`
+    : c.source === "lead" ? `Lead: ${c.name}${amt}.`
+    : c.source === "insurance" ? `${c.name}'s solar insurance.`
+    : `EPC onboarding: ${c.name}.`;
+  if (sentBack(c)) return `${who} ${todoLine(c)} Please fix this first.`;
   const days = Math.max(0, Math.floor(c.stageHours / 24));
   const parts = [who];
-  if (days > 0) parts.push(`${days} din se ${c.statusLabel} mein hai.`);
-  if (c.followUpAt && c.followUpAt <= today) parts.push(c.followUpAt < today ? "Iska follow-up pehle ka reh gaya hai." : "Aaj iska follow-up hai.");
-  else if (isRed(c)) parts.push("Ye urgent hai.");
+  if (days > 0) parts.push(`It has been in ${c.statusLabel} for ${days} ${days === 1 ? "day" : "days"}.`);
+  if (c.followUpAt && c.followUpAt <= today) parts.push(c.followUpAt < today ? "Its follow-up is overdue." : "Its follow-up is due today.");
+  else if (isRed(c)) parts.push("This one is urgent.");
   parts.push(todoLine(c));
   return parts.join(" ");
 }
@@ -90,24 +93,29 @@ function hello(): string {
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 }
 
-/** The greeting: who, how many tasks (urgent, sent back) and, for an overseer, the team's split. */
+/** The greeting, on the first ten only: who, how many (urgent, sent back) and, for an
+ *  overseer, whose they are. */
 export function greeting(ordered: OpsCase[], name: string, meId: string | null, showTeam: boolean): string {
-  const hi = `${hello()} ${name}! Main CC Robo hoon.`;
-  if (!ordered.length) return `${hi} Aaj koi kaam pending nahi hai.`;
-  const urgent = ordered.filter(isRed).length;
-  const backs = ordered.filter((c) => sentBack(c)).length;
-  const parts = [`${hi} Aaj ${ordered.length} kaam hain${urgent ? `, ${urgent} urgent` : ""}.`];
-  if (backs) parts.push(`${backs} ${backs === 1 ? "file" : "files"} Admin ne wapas bheji ${backs === 1 ? "hai" : "hain"}, pehle ${backs === 1 ? "woh" : "woh sab"}.`);
+  const hi = `${hello()}, ${name}. I'm CC Robo.`;
+  if (!ordered.length) return `${hi} You have no pending tasks today.`;
+  const top = ordered.slice(0, ROUND);
+  const urgent = top.filter(isRed).length;
+  const backs = top.filter((c) => sentBack(c)).length;
+  const of = urgent ? `, ${urgent} of them urgent` : "";
+  const parts = [ordered.length > ROUND
+    ? `${hi} Here are your top ${ROUND} tasks${of}.`
+    : `${hi} You have ${top.length} ${top.length === 1 ? "task" : "tasks"} today${of}.`];
+  if (backs) parts.push(`Admin has sent back ${backs} ${backs === 1 ? "file, so let's fix it" : "files, so let's fix those"} first.`);
   if (showTeam) {
     const by = new Map<string, number>();
-    for (const c of ordered) {
-      const who = !c.ownerUserId ? "" : c.ownerUserId === meId ? "Aapke" : `${c.ownerName ?? "Team"} ke`;
+    for (const c of top) {
+      const who = !c.ownerUserId ? "" : c.ownerUserId === meId ? "you" : c.ownerName ?? "Team";
       by.set(who, (by.get(who) ?? 0) + 1);
     }
-    const team = [...by.entries()].filter(([w]) => w).sort((a, b) => b[1] - a[1]).map(([w, n]) => `${w} ${n}`);
-    if (team.length > 1) parts.push(`Team mein: ${team.join(", ")}.`);
+    const team = [...by.entries()].filter(([w]) => w).sort((a, b) => b[1] - a[1]).map(([w, n]) => `${w} ${w === "you" ? "have" : "has"} ${n}`);
+    if (team.length > 1) parts.push(`Across the team, ${team.join(", ")}.`);
     const none = by.get("") ?? 0;
-    if (none) parts.push(`${none} kisi ko assign nahi ${none === 1 ? "hai" : "hain"}.`);
+    if (none) parts.push(`${none} ${none === 1 ? "is" : "are"} not assigned to anyone.`);
   }
   return parts.join(" ");
 }
@@ -115,22 +123,39 @@ export function greeting(ordered: OpsCase[], name: string, meId: string | null, 
 /** The day's briefing, said once: the greeting, the first three tasks, today's EPC
  *  calls (when known), then the choice — now or later. */
 export function briefing(ordered: OpsCase[], greet: string, calls: number | null): string {
-  const line = (c: OpsCase) => `${c.name}, ${todoLine(c).replace(/\.$/, "")}`;
+  const line = (c: OpsCase) => `${c.name}. ${todoLine(c).replace(/\.$/, "")}`;
   const parts = [greet];
-  const [a, b, c] = ordered;
-  if (a) parts.push(`Sabse pehle: ${line(a)}.`);
-  if (b) parts.push(`Phir: ${line(b)}.`);
-  if (c) parts.push(`Uske baad: ${line(c)}.`);
-  if (ordered.length > 3) parts.push(`Baaki ${ordered.length - 3} kaam list mein hain.`);
-  if (calls) parts.push(`Aur aaj ${calls} EPC ${calls === 1 ? "call hai" : "calls hain"}.`);
-  else if (calls == null && !ordered.length) parts.push("Ab EPC calls kar lijiye.");
-  if (ordered.length || calls) parts.push("Abhi shuru karein, ya baad mein?");
+  const top = ordered.slice(0, ROUND);
+  const [a, b, c] = top;
+  if (a) parts.push(`First, ${line(a)}.`);
+  if (b) parts.push(`Next, ${line(b)}.`);
+  if (c) parts.push(`After that, ${line(c)}.`);
+  if (top.length > 3) parts.push(`The other ${top.length - 3} are on the list.`);
+  if (calls) parts.push(`You also have ${calls} EPC ${calls === 1 ? "call" : "calls"} today.`);
+  else if (calls == null && !ordered.length) parts.push("Now, your EPC calls.");
+  if (ordered.length || calls) parts.push("Shall we start now, or later?");
   return parts.join(" ");
 }
 
-export const FINISHED = "Shabaash! Aaj ke saare kaam ho gaye. Ab EPC calls kar lijiye.";
+export const FINISHED = "Well done! All of today's tasks are complete. Now, your EPC calls.";
+export const roundDone = (next: number) => `Well done! This round is complete. Shall we take the next ${next} ${next === 1 ? "task" : "tasks"}?`;
 
-// ── The voice: an Indian English voice reads Roman Hinglish best; Hindi next. ──
+// ── The voice: the best English voice this browser has — a natural (neural) one
+// first (Edge's "… Online (Natural)"), then Google's, then any other; Indian English
+// preferred, then British, then American. ──
+function bestVoice(vs: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
+  const score = (v: SpeechSynthesisVoice) => {
+    const lang = v.lang.replace("_", "-").toLowerCase();
+    if (!lang.startsWith("en")) return -1;
+    const n = v.name.toLowerCase();
+    const tier = /natural|neural/.test(n) ? 300 : /online/.test(n) ? 250 : /google/.test(n) ? 200 : 0;
+    return tier + (lang === "en-in" ? 30 : lang === "en-gb" ? 20 : lang === "en-us" ? 10 : 0);
+  };
+  let best: SpeechSynthesisVoice | null = null;
+  for (const v of vs) if (score(v) >= 0 && (!best || score(v) > score(best))) best = v;
+  return best;
+}
+
 export function useRoboVoice() {
   const voice = useRef<SpeechSynthesisVoice | null>(null);
   const [speaking, setSpeaking] = useState(false);
@@ -138,11 +163,7 @@ export function useRoboVoice() {
   useEffect(() => {
     if (!canSpeak) return;
     const synth = window.speechSynthesis;
-    const pick = () => {
-      const vs = synth.getVoices();
-      const by = (lang: string) => vs.find((v) => v.lang.replace("_", "-").toLowerCase() === lang);
-      voice.current = by("en-in") ?? by("hi-in") ?? null;
-    };
+    const pick = () => { voice.current = bestVoice(synth.getVoices()); };
     pick();
     synth.addEventListener("voiceschanged", pick);
     return () => { synth.removeEventListener("voiceschanged", pick); synth.cancel(); };
@@ -151,13 +172,18 @@ export function useRoboVoice() {
     if (!canSpeak) return;
     const synth = window.speechSynthesis;
     synth.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = voice.current?.lang ?? "en-IN";
-    if (voice.current) u.voice = voice.current;
-    u.rate = 0.95;
-    u.onstart = () => setSpeaking(true);
-    u.onend = u.onerror = () => setSpeaking(false);
-    synth.speak(u);
+    const v = voice.current ?? (voice.current = bestVoice(synth.getVoices())); // the list can arrive late
+    // A sentence at a time: Chrome stops one long utterance after about 15 seconds.
+    const parts = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+    parts.forEach((p, i) => {
+      const u = new SpeechSynthesisUtterance(p);
+      u.lang = v?.lang ?? "en-IN";
+      if (v) u.voice = v;
+      if (i === 0) u.onstart = () => setSpeaking(true);
+      if (i === parts.length - 1) u.onend = () => setSpeaking(false);
+      u.onerror = () => setSpeaking(false);
+      synth.speak(u);
+    });
   }, [canSpeak]);
   const stop = useCallback(() => {
     if (canSpeak) window.speechSynthesis.cancel();

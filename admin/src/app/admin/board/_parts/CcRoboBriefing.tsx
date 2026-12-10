@@ -17,7 +17,7 @@ import { buildCallDay, fetchCallBoard } from "@/lib/epc-calls";
 import { myDayFor, myDayList, myDayTeamIds } from "./rules";
 import { saveTm, tmState } from "./tm-state";
 import {
-  RobotFace, VoiceButtons, briefing, briefsRole, caseKey, coachOrder, greeting, isRed, loadCoach, saveCoach, todoLine, useRoboVoice,
+  ROUND, RobotFace, VoiceButtons, briefing, briefsRole, caseKey, coachOrder, greeting, isRed, loadCoach, saveCoach, todoLine, useRoboVoice,
 } from "./cc-robo";
 
 export default function CcRoboBriefing({ ready }: { ready: boolean }) {
@@ -67,13 +67,14 @@ export default function CcRoboBriefing({ ready }: { ready: boolean }) {
 
   if (!open || !day) return null;
   const { ordered, calls } = day;
+  const top = ordered.slice(0, ROUND);
 
   const later = () => { stop(); setOpen(false); };
   const go = (mtab: "tasks" | "calls") => {
     stop();
     if (mtab === "tasks") {
       const st = loadCoach(meId, today);
-      saveCoach(meId, { ...st, briefed: true, started: true, cue: true, at: ordered[0] ? caseKey(ordered[0]) : undefined });
+      saveCoach(meId, { ...st, briefed: true, started: true, cue: true, round: top.map(caseKey), at: top[0] ? caseKey(top[0]) : undefined });
       keepOpsCases();
     }
     saveTm({ view: "myday", mtab });
@@ -106,7 +107,7 @@ export default function CcRoboBriefing({ ready }: { ready: boolean }) {
 
       {ordered.length > 0 && (
         <ol className="mt-4 rounded-xl border border-line divide-y divide-line max-h-[280px] overflow-y-auto">
-          {ordered.map((c, i) => (
+          {top.map((c, i) => (
             <li key={caseKey(c)} className="px-3.5 py-2 flex items-start gap-3 text-[13px]">
               <span className="w-5 shrink-0 text-text-muted font-semibold">{i + 1}</span>
               <div className="min-w-0 flex-1">

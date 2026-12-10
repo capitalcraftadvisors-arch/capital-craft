@@ -35,9 +35,10 @@ function WhatsAppIcon({ size = 16 }: { size?: number }) {
   );
 }
 
-export default function MyDayQueue({ items, onOpen, q, onSearch, showOwner, ownerControl, defaultSrc, rmName, todayStr, onStampContact, onSetFollowUp, onAddNote, onDetectDocs, waFor, onWaOpened }: {
+export default function MyDayQueue({ items, onOpen, q, onSearch, showOwner, ownerControl, defaultSrc, rmName, todayStr, onStampContact, onSetFollowUp, onAddNote, onDetectDocs, waFor, onWaOpened, noteFor, onNoteOpened }: {
   items: OpsCase[]; onOpen: (href: string) => void; q: string; onSearch: (v: string) => void;
   waFor?: OpsCase | null; onWaOpened?: () => void; // the coach's WhatsApp button → this composer
+  noteFor?: OpsCase | null; onNoteOpened?: () => void; // the coach's Comment button → this pop-up
   showOwner: boolean; ownerControl?: React.ReactNode; defaultSrc: CaseSource; rmName: string;
   todayStr: string;
   onStampContact: (c: OpsCase) => void;
@@ -94,6 +95,7 @@ export default function MyDayQueue({ items, onOpen, q, onSearch, showOwner, owne
     if (c.source === "loan") void runDetect(c);
   }, [runDetect]);
   useEffect(() => { if (waFor) { openWa(waFor); onWaOpened?.(); } }, [waFor, openWa, onWaOpened]);
+  useEffect(() => { if (noteFor) { setNoteCase(noteFor); setNoteText(""); onNoteOpened?.(); } }, [noteFor, onNoteOpened]);
   const toggleItem = (key: string) => setWaSel((prev) => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   // Rebuild the message whenever the case, intent, language, or selection changes.
   useEffect(() => {

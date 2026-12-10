@@ -93,6 +93,8 @@ function Inner() {
   const [mtab, setMtab] = useState<"tasks" | "calls">(() => tmState().mtab ?? "tasks");
   const [waFor, setWaFor] = useState<OpsCase | null>(null); // the coach's WhatsApp → My Day's composer
   const waOpened = useCallback(() => setWaFor(null), []);
+  const [noteFor, setNoteFor] = useState<OpsCase | null>(null);
+  const noteOpened = useCallback(() => setNoteFor(null), []);
   useEffect(() => { saveTm({ view, mtab, owner: myDayOwner, q, boardSrc: srcFilter, boardOwner: ownerFilter, quick }); }, [view, mtab, myDayOwner, q, srcFilter, ownerFilter, quick]);
   // Back on the board → a return key a case left behind (browser Back) is spent.
   useEffect(() => { clearReturn(); }, []);
@@ -600,7 +602,7 @@ function Inner() {
                 ) : (
                 <>
                 <RobotCoach items={myDayScoped} name={greetingName(me)} meId={me?.id ?? null} showTeam={canOversee} autoBrief={briefsRole(me?.role)} todayStr={todayStr}
-                  onOpen={openCase} onWhatsApp={setWaFor} onOpenCalls={() => setMtab("calls")} />
+                  onOpen={openCase} onWhatsApp={setWaFor} onComment={setNoteFor} onOpenCalls={() => setMtab("calls")} />
                 {/* The admin's approvals / send-backs — for the team, not the admin who made them. */}
                 {!isMainAdmin && <ReviewNotices loans={cases.filter((c) => c.source === "loan")} onOpen={openCase} />}
                 <EpcFiledList items={cases.map((c) => c.filed).filter((f): f is EpcFiled => !!f)} onOpen={openCase} />
@@ -618,7 +620,7 @@ function Inner() {
                       {boardPeople.map((r) => (<option key={r.id} value={r.id}>{r.name}</option>))}
                     </select>
                   ) : undefined}
-                  waFor={waFor} onWaOpened={waOpened}
+                  waFor={waFor} onWaOpened={waOpened} noteFor={noteFor} onNoteOpened={noteOpened}
                   onOpen={openCase} />
                 </>
                 )}
