@@ -252,6 +252,14 @@ type TeamRow = { id: string; contact_name: string | null; role: string | null; p
 type EpcLenderRow = { business_id: string; docs_given: boolean | null; approved: boolean | null; rejected: boolean | null };
 type TouchRow = { source: string; case_id: string; follow_up_at: string | null; last_contacted_at: string | null };
 
+/** Keep the last load fresh for the next screen: CC Robo's briefing on the console
+ *  hands over to My Day a moment later, which then reuses it instead of reading again. */
+export function keepOpsCases(): void {
+  const key = `opscases.${getBusiness()?.id ?? "anon"}`;
+  const v = getCached<{ cases: OpsCase[]; users: TeamUser[] }>(key, 10 * 60_000);
+  if (v) setCached(key, v);
+}
+
 export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ cases: OpsCase[]; users: TeamUser[] }> {
   const db = supabase();
   const nowISO = new Date().toISOString(); // active cases → current month

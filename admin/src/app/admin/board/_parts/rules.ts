@@ -1,6 +1,6 @@
 // Task Manager — case rules: allowed stage moves, SLA colours, the next action, who a case waits on, comment tables, month keys.
 
-import type { OpsCase, CaseSource } from "@/lib/ops-board";
+import type { OpsCase, CaseSource, TeamUser } from "@/lib/ops-board";
 import { REVIEW_LABEL } from "@/lib/review";
 
 // ── Loan pipeline: forward-only stage locking (no going back, no skipping —
@@ -121,6 +121,47 @@ export function nextAction(c: OpsCase): { text: string; cta: string; tone?: stri
   if (c.source === "insurance") return c.column === "issued" ? null : { text: c.statusLabel, cta: "Open" };
   if (c.source === "epc") return c.column === "approved" ? null : { text: c.statusLabel, cta: "Open" };
   return { text: c.statusLabel, cta: "Open" };
+}
+
+// My Day's date line: "WEDNESDAY, 10 DEC" for "2026-12-10".
+export function dayLabel(iso: string): string {
+  try { return new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short" }).toUpperCase(); } catch { return ""; }
+}
+
+// Urgency rank: red outline first, then yellow, green, neutral (abort); rejected last.
+export function outlineRank(c: OpsCase, sla: number): number {
+  if (c.outcome === "rejected") return 4;
+  const lvl = c.source === "loan" ? loanOutline(c) : attention(c, sla);
+  return lvl === "red" ? 0 : lvl === "yellow" ? 1 : lvl === "green" ? 2 : 3;
+}
+
+// ── My Day's list — shared by the Task Manager and CC Robo's briefing on the console. ──
+/** Whose work a member's My Day covers: an RM her own; a Manager his own + his RMs';
+ *  the Main Admin every Manager's and RM's. */
+export function myDayTeamIds(users: TeamUser[], meId: string | null, role: string | null | undefined, isMainAdmin: boolean): Set<string> {
+  const ids: (string | null)[] = isMainAdmin
+    ? users.filter((u) => u.role === "MANAGER" || u.role === "OPERATIONS_USER").map((u) => u.id)
+    : role === "MANAGER" ? [meId, ...users.filter((u) => u.role === "OPERATIONS_USER" && u.parentUserId === meId).map((u) => u.id)]
+    : [meId];
+  return new Set(ids.filter((x): x is string => !!x));
+}
+/** The cases that need action, in My Day's order: a due/overdue follow-up first (an
+ *  explicit commitment), then urgency (red → yellow → green), then least recently
+ *  contacted, then longest in stage. An overseer also gets the unassigned ones, so
+ *  nothing slips through unowned. */
+export function myDayList(cases: OpsCase[], team: Set<string>, canOversee: boolean, todayStr: string, sla: number): OpsCase[] {
+  const dueRank = (c: OpsCase) => (c.followUpAt && c.followUpAt <= todayStr ? 0 : 1);
+  const contactRank = (c: OpsCase) => (c.lastContactedAt ? new Date(c.lastContactedAt).getTime() : 0);
+  return cases
+    .filter((c) => !!nextAction(c) && (c.ownerUserId ? team.has(c.ownerUserId) : canOversee))
+    .sort((a, b) => dueRank(a) - dueRank(b) || outlineRank(a, sla) - outlineRank(b, sla) || contactRank(a) - contactRank(b) || b.stageHours - a.stageHours);
+}
+/** My Day narrowed by the overseer's owner control ('all' | 'unassigned' | 'me' | a member's id). */
+export function myDayFor(list: OpsCase[], owner: string, meId: string | null, canOversee: boolean): OpsCase[] {
+  if (!canOversee || owner === "all") return list;
+  if (owner === "unassigned") return list.filter((c) => !c.ownerUserId);
+  const want = owner === "me" ? meId : owner;
+  return list.filter((c) => c.ownerUserId === want);
 }
 
 // "YYYY-MM" → last calendar day "YYYY-MM-DD" (inclusive end of the month range).

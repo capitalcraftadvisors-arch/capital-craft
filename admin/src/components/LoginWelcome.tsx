@@ -13,7 +13,8 @@
 //   • EPC partner        → navy: its name 🤝 Capital Craft, "Welcome to Capital
 //                          Craft!", ☀ "Glad to have you on board!"; the solar
 //                          photo fading into the page
-// Names come from the signed-in account (never hard-coded).
+// Names come from the signed-in account (never hard-coded). onDone: the welcome has
+// gone (or wasn't due) — the console shows CC Robo's briefing after it.
 
 import { useEffect, useState } from "react";
 import { GREET_KEY, getBusiness, greetingName } from "@/lib/auth";
@@ -30,20 +31,22 @@ const PARTNER_MESSAGE = (
     <b className="text-cc-green">sustainable</b> and <b className="text-[#102b5c]">impactful</b>.</>
 );
 
-export default function LoginWelcome() {
+export default function LoginWelcome({ onDone }: { onDone?: () => void }) {
   const [kind, setKind] = useState<"team" | "partner" | null>(null);
   useEffect(() => {
     let show = false;
     try {
       show = sessionStorage.getItem(GREET_KEY) === "1";
       if (show) sessionStorage.removeItem(GREET_KEY);
-    } catch { return; }
+    } catch { onDone?.(); return; }
     const b = show ? getBusiness() : null;
     if (b) setKind(b.business_type === "admin" ? "team" : "partner");
-  }, []);
+    else onDone?.();
+  }, [onDone]);
 
-  if (kind === "team") return <TeamWelcome onDone={() => setKind(null)} />;
-  if (kind === "partner") return <PartnerWelcome onDone={() => setKind(null)} />;
+  const done = () => { setKind(null); onDone?.(); };
+  if (kind === "team") return <TeamWelcome onDone={done} />;
+  if (kind === "partner") return <PartnerWelcome onDone={done} />;
   return null;
 }
 

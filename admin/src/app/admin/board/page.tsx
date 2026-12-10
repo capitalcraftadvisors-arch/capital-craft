@@ -30,10 +30,13 @@ import { rupeesShort } from "@/lib/money";
 import { fmtAgo } from "@/lib/dates";
 import { notify } from "@/lib/notify";
 // The board's parts (./_parts): case rules, the screen state, My Day, the card, the month cards, the side-panel details, the lender pop-up.
-import { LOAN_OPENS_SCREEN, COMMENT_TBL, stageCheck, attention, loanOutline, nextAction, monthEnd, monthKey } from "./_parts/rules";
+import { LOAN_OPENS_SCREEN, COMMENT_TBL, stageCheck, monthEnd, monthKey, outlineRank, myDayTeamIds, myDayList, myDayFor } from "./_parts/rules";
 import { tmState, saveTm } from "./_parts/tm-state";
 import { detectPendingDocs } from "./_parts/whatsapp";
 import MyDayQueue from "./_parts/MyDayQueue";
+import RobotCoach from "./_parts/RobotCoach";
+import { briefsRole } from "./_parts/cc-robo";
+import EpcCalls from "./_parts/EpcCalls";
 import BoardCard from "./_parts/BoardCard";
 import CaseDetails, { DETAIL_COLS } from "./_parts/CaseDetails";
 import LenderPickerPopup from "./_parts/LenderPickerPopup";
@@ -86,7 +89,11 @@ function Inner() {
   // Back from a case → the same view (and My Day's tabs / filters, see TmState).
   const [view, setView] = useState<"myday" | "board">(() => tmState().view ?? (isMainAdmin ? "board" : "myday"));
   const [quick, setQuick] = useState<"none" | "myoverdue" | "unassigned" | "breaches">(() => tmState().quick ?? "none");
-  useEffect(() => { saveTm({ view, owner: myDayOwner, q, boardSrc: srcFilter, boardOwner: ownerFilter, quick }); }, [view, myDayOwner, q, srcFilter, ownerFilter, quick]);
+  // My Day's two tabs: the day's tasks (with the coach) and the monthly EPC calls.
+  const [mtab, setMtab] = useState<"tasks" | "calls">(() => tmState().mtab ?? "tasks");
+  const [waFor, setWaFor] = useState<OpsCase | null>(null); // the coach's WhatsApp → My Day's composer
+  const waOpened = useCallback(() => setWaFor(null), []);
+  useEffect(() => { saveTm({ view, mtab, owner: myDayOwner, q, boardSrc: srcFilter, boardOwner: ownerFilter, quick }); }, [view, mtab, myDayOwner, q, srcFilter, ownerFilter, quick]);
   // Back on the board → a return key a case left behind (browser Back) is spent.
   useEffect(() => { clearReturn(); }, []);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -233,15 +240,10 @@ function Inner() {
     });
   }, [cases, srcFilter, ownerFilter, canOversee, quick, sla, q, me, boardPeriod, boardFrom, boardTo]);
 
-  // Urgency rank for ordering: RED outline first, then yellow, then green, then
-  // neutral (abort), with rejected always at the very bottom. Within the same
-  // colour, the case that has sat LONGEST in this stage rises to the top — so
-  // the most urgent work is always at the top of every column.
-  const outlineRank = useCallback((c: OpsCase) => {
-    if (c.outcome === "rejected") return 4;
-    const lvl = c.source === "loan" ? loanOutline(c) : attention(c, sla);
-    return lvl === "red" ? 0 : lvl === "yellow" ? 1 : lvl === "green" ? 2 : 3;
-  }, [sla]);
+  // Urgency rank for ordering (rules.outlineRank): RED outline first, then yellow,
+  // then green, then neutral (abort), with rejected always at the very bottom.
+  // Within the same colour, the case that has sat LONGEST in this stage rises to
+  // the top — so the most urgent work is always at the top of every column.
   const createdMs = (c: OpsCase) => (c.createdAt ? new Date(c.createdAt).getTime() : 0);
   const byCol = (k: string) => {
     const items = visible.filter((c) => colOf(c) === k);
@@ -249,7 +251,7 @@ function Inner() {
     // the urgency/longest-in-stage ordering the other pipelines use.
     if (srcFilter === "lead") return items.sort((a, b) => createdMs(b) - createdMs(a));
     return items.sort((a, b) => {
-      const ra = outlineRank(a), rb = outlineRank(b);
+      const ra = outlineRank(a, sla), rb = outlineRank(b, sla);
       if (ra !== rb) return ra - rb;
       return b.stageHours - a.stageHours; // longest in this stage first
     });
@@ -420,39 +422,14 @@ function Inner() {
   // My Day scope: an RM sees only their own cases; a manager sees their whole
   // team (self + own RMs); the Main Admin oversees everyone (all managers +
   // RMs). All narrowable via the owner control.
-  const myTeamIds = useMemo(() => {
-    const ids: (string | null | undefined)[] = isMainAdmin
-      ? boardPeople.map((u) => u.id)
-      : isManager ? [me?.id, ...myRms.map((r) => r.id)] : [me?.id];
-    return new Set(ids.filter(Boolean) as string[]);
-  }, [isMainAdmin, isManager, boardPeople, myRms, me]);
+  const myTeamIds = useMemo(() => myDayTeamIds(users, me?.id ?? null, me?.role, isMainAdmin), [users, me, isMainAdmin]);
   // Open a case from My Day; its page's back link returns here.
   const openCase = (href: string) => { rememberBoardReturn(href); router.push(href); };
   // Today in IST ("YYYY-MM-DD") — for follow-up due/overdue comparisons.
   const todayStr = useMemo(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date()), []);
-  const myDay = useMemo(() => {
-    // Order: a due/overdue follow-up first (an explicit commitment), then urgency
-    // (red→yellow→green), then least-recently-contacted, then longest-in-stage.
-    const dueRank = (c: OpsCase) => (c.followUpAt && c.followUpAt <= todayStr ? 0 : 1);
-    const contactRank = (c: OpsCase) => (c.lastContactedAt ? new Date(c.lastContactedAt).getTime() : 0);
-    return cases
-      .filter((c) => {
-        if (!nextAction(c)) return false;
-        if (c.ownerUserId && myTeamIds.has(c.ownerUserId)) return true;
-        // Admin / manager also see UNASSIGNED actionable cases (e.g. a newly
-        // added EPC that hasn't been assigned yet) so nothing slips through
-        // unowned — they can work it or assign it from here.
-        if (canOversee && !c.ownerUserId) return true;
-        return false;
-      })
-      .sort((a, b) => dueRank(a) - dueRank(b) || outlineRank(a) - outlineRank(b) || contactRank(a) - contactRank(b) || b.stageHours - a.stageHours);
-  }, [cases, myTeamIds, canOversee, outlineRank, todayStr]);
-  const myDayScoped = useMemo(() => {
-    if (!canOversee || myDayOwner === "all") return myDay;
-    if (myDayOwner === "unassigned") return myDay.filter((c) => !c.ownerUserId);
-    const want = myDayOwner === "me" ? me?.id : myDayOwner;
-    return myDay.filter((c) => c.ownerUserId === want);
-  }, [myDay, canOversee, myDayOwner, me]);
+  // My Day's list (rules.myDayList) and the overseer's owner control on it.
+  const myDay = useMemo(() => myDayList(cases, myTeamIds, canOversee, todayStr, sla), [cases, myTeamIds, canOversee, todayStr, sla]);
+  const myDayScoped = useMemo(() => myDayFor(myDay, myDayOwner, me?.id ?? null, canOversee), [myDay, myDayOwner, me, canOversee]);
 
   const ownerTabs = useMemo(
     () => [
@@ -610,6 +587,20 @@ function Inner() {
             {view === "myday" ? (
               loading ? <p className="text-text-muted">Loading…</p> : (
                 <>
+                <div className="inline-flex border border-line rounded-lg overflow-hidden mb-4" role="tablist" aria-label="My Day">
+                  {([["tasks", "Tasks"], ["calls", "EPC Calls"]] as const).map(([k, label]) => (
+                    <button key={k} type="button" role="tab" aria-selected={mtab === k} onClick={() => setMtab(k)}
+                      className={["px-3.5 py-1.5 text-[12px] font-semibold border-r border-line last:border-r-0", mtab === k ? "bg-teal-700 text-white" : "text-text-mid bg-white hover:bg-bg-tint"].join(" ")}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {mtab === "calls" ? (
+                  <EpcCalls meId={me?.id ?? null} todayStr={todayStr} />
+                ) : (
+                <>
+                <RobotCoach items={myDayScoped} name={greetingName(me)} meId={me?.id ?? null} showTeam={canOversee} autoBrief={briefsRole(me?.role)} todayStr={todayStr}
+                  onOpen={openCase} onWhatsApp={setWaFor} onOpenCalls={() => setMtab("calls")} />
                 {/* The admin's approvals / send-backs — for the team, not the admin who made them. */}
                 {!isMainAdmin && <ReviewNotices loans={cases.filter((c) => c.source === "loan")} onOpen={openCase} />}
                 <EpcFiledList items={cases.map((c) => c.filed).filter((f): f is EpcFiled => !!f)} onOpen={openCase} />
@@ -627,7 +618,10 @@ function Inner() {
                       {boardPeople.map((r) => (<option key={r.id} value={r.id}>{r.name}</option>))}
                     </select>
                   ) : undefined}
+                  waFor={waFor} onWaOpened={waOpened}
                   onOpen={openCase} />
+                </>
+                )}
                 </>
               )
             ) : (

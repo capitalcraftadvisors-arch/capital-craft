@@ -10,7 +10,7 @@ import ActivityLogModal from "@/components/ActivityLogModal";
 import { columnsFor, type OpsCase, type CaseSource } from "@/lib/ops-board";
 import { waTel, waUrl, WA_LANGS, type WaLang } from "@/lib/wa-link";
 import { fmtRupees } from "@/lib/money";
-import { COMMENT_TBL, attention, loanOutline, OUTLINE_FILL, IDLE_TEXT, isClosedLoan, nextAction, WAIT_COLOR, waitingOn, type WaitParty } from "./rules";
+import { COMMENT_TBL, attention, dayLabel, loanOutline, OUTLINE_FILL, IDLE_TEXT, isClosedLoan, nextAction, WAIT_COLOR, waitingOn, type WaitParty } from "./rules";
 import { WA_PENDING, WA_INTENTS, WA_INTENTS_EPC, waPendingFor, buildWaMessage, type WaIntent } from "./whatsapp";
 import { tmState, saveTm } from "./tm-state";
 
@@ -35,8 +35,9 @@ function WhatsAppIcon({ size = 16 }: { size?: number }) {
   );
 }
 
-export default function MyDayQueue({ items, onOpen, q, onSearch, showOwner, ownerControl, defaultSrc, rmName, todayStr, onStampContact, onSetFollowUp, onAddNote, onDetectDocs }: {
+export default function MyDayQueue({ items, onOpen, q, onSearch, showOwner, ownerControl, defaultSrc, rmName, todayStr, onStampContact, onSetFollowUp, onAddNote, onDetectDocs, waFor, onWaOpened }: {
   items: OpsCase[]; onOpen: (href: string) => void; q: string; onSearch: (v: string) => void;
+  waFor?: OpsCase | null; onWaOpened?: () => void; // the coach's WhatsApp button → this composer
   showOwner: boolean; ownerControl?: React.ReactNode; defaultSrc: CaseSource; rmName: string;
   todayStr: string;
   onStampContact: (c: OpsCase) => void;
@@ -87,11 +88,12 @@ export default function MyDayQueue({ items, onOpen, q, onSearch, showOwner, owne
       setWaSel(new Set(need));
     } finally { setDetecting(false); }
   }, [onDetectDocs]);
-  const openWa = (c: OpsCase) => {
+  const openWa = useCallback((c: OpsCase) => {
     setWaCase(c); setWaIntent("docs"); setWaLang("hi"); setWaTo(waTel(c.mobile));
     setWaSel(new Set()); setWaHave(new Set());
     if (c.source === "loan") void runDetect(c);
-  };
+  }, [runDetect]);
+  useEffect(() => { if (waFor) { openWa(waFor); onWaOpened?.(); } }, [waFor, openWa, onWaOpened]);
   const toggleItem = (key: string) => setWaSel((prev) => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   // Rebuild the message whenever the case, intent, language, or selection changes.
   useEffect(() => {
@@ -134,7 +136,7 @@ export default function MyDayQueue({ items, onOpen, q, onSearch, showOwner, owne
   const delayCats: WaitParty[] = ["Customer", "Lender", "EPC", "Internal"];
   const delayCounts = delayCats.map((k) => ({ k, n: work.filter((c) => waitingOn(c) === k).length }));
   const delayMax = Math.max(1, ...delayCounts.map((d) => d.n));
-  const todayLabel = (() => { try { return new Date(todayStr + "T00:00:00").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short" }).toUpperCase(); } catch { return ""; } })();
+  const todayLabel = dayLabel(todayStr);
   // WhatsApp composer uses an EPC-specific doc list + intents when the open case
   // is a partner (source === "epc"); loan/lead/insurance keep the applicant set.
   const waPending = waCase ? waPendingFor(waCase.source) : WA_PENDING;

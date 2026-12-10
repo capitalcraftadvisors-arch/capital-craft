@@ -5,10 +5,10 @@ import type { CaseSource } from "@/lib/ops-board";
 
 // The Task Manager's screen, kept for this browser tab (sessionStorage — no
 // request): coming Back from a case returns to the same view, tabs, filters and
-// search, with the case last opened scrolled to and blinking. src / owner are
+// search, with the case last opened scrolled to and blinking. mtab / src / owner are
 // My Day's; boardSrc / boardOwner / quick are the board view's own.
 type TmState = {
-  view?: "myday" | "board"; src?: CaseSource; stage?: string; colour?: "all" | "red" | "yellow" | "green"; owner?: string; q?: string; last?: string;
+  view?: "myday" | "board"; mtab?: "tasks" | "calls"; src?: CaseSource; stage?: string; colour?: "all" | "red" | "yellow" | "green"; owner?: string; q?: string; last?: string;
   boardSrc?: "all" | CaseSource; boardOwner?: string; quick?: "none" | "myoverdue" | "unassigned" | "breaches";
 };
 const tmKey = () => `cc_tm_state:${getBusiness()?.id ?? ""}`;
