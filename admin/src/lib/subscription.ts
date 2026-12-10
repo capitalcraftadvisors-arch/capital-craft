@@ -8,12 +8,15 @@ import { supabase } from "./supabase";
 import { getBusiness, type Business } from "./auth";
 import { CUSTOM_LOCKED_MSG, CUSTOM_PLAN_LOCKED_MSG, PLAN_LOCKED_MSG, SUBSCRIPTION_MSG } from "./custom-template";
 import { getCached, setCached } from "./list-cache";
+import { ALL_FREE } from "./plan-free";
 
 export { SUBSCRIPTION_MSG, PLAN_LOCKED_MSG } from "./custom-template";
+export { ALL_FREE } from "./plan-free";
 
 export type Feature = "whatsapp" | "invoices";
 export type Subscription = { whatsapp: boolean; invoices: boolean; valid_until: string | null };
 const NONE: Subscription = { whatsapp: false, invoices: false, valid_until: null };
+const FREE: Subscription = { whatsapp: true, invoices: true, valid_until: null };
 const TTL = 15 * 60_000;
 
 /** On, and not past its end date (India time). */
@@ -23,8 +26,9 @@ export function hasFeature(s: Subscription | null | undefined, f: Feature): bool
   return !s.valid_until || s.valid_until >= today;
 }
 
-/** The signed-in EPC's subscription. */
+/** The signed-in EPC's subscription (in the free period: everything on, no read). */
 export async function fetchSubscription(): Promise<Subscription> {
+  if (ALL_FREE) return FREE;
   const key = `subscription.${getBusiness()?.id ?? ""}`;
   const hit = getCached<Subscription>(key, TTL);
   if (hit) return hit;
@@ -46,11 +50,11 @@ export const fetchWhatsAppOn = async () => hasFeature(await fetchSubscription(),
 //                                   and Reports, dedicated support
 // For now EPCs see only Ultra, free — the whole portal, so they get used to it
 // before plans are charged (the user, 09/12/2026); Pro and Max stay for later.
-// Each EPC's plan is epc_subscriptions.plan (0150, set by the main admin; none = Pro).
-// For now only the demo EPC (Pri Solars, is_demo) is on the plans — every other EPC
-// is unchanged. WhatsApp, Invoices and the custom template also keep their own
-// switches, which the server checks; picking Max or Ultra turns WhatsApp and
-// Invoices on (SubscriptionCard).
+// Every EPC is on the plans (10/12/2026; Pri Solars first, 07/12). In the free
+// period (lib/plan-free) every EPC is on Ultra; after it, each EPC's plan is
+// epc_subscriptions.plan (0150, set by the main admin; none = Pro). WhatsApp,
+// Invoices and the custom template also keep their own switches, which the server
+// checks; picking Max or Ultra turns WhatsApp and Invoices on (SubscriptionCard).
 export type PlanKey = "pro" | "max" | "ultra";
 export type PlanFeature = "custom_template" | "invoices" | "whatsapp" | "bill_photo" | "flow" | "insights" | "reports" | "support";
 
@@ -72,11 +76,11 @@ const PLAN_HAS: Record<PlanKey, ReadonlySet<PlanFeature>> = {
 // Not built yet: locked on every plan until their pages exist (none now — Business Insights is built, 07/12).
 const NOT_BUILT: ReadonlySet<PlanFeature> = new Set<PlanFeature>();
 
-/** On the plans (the grouped sidebar + the plan locks). */
-export const planOn = (me: Business | null | undefined): boolean => !!me?.is_demo;
+/** On the plans (the grouped sidebar + the plan locks): every signed-in EPC. */
+export const planOn = (me: Business | null | undefined): boolean => !!me;
 
-/** This EPC's plan (none picked = Pro). */
-export const planOf = (me: Business | null | undefined): PlanKey => me?.plan ?? "pro";
+/** This EPC's plan: Ultra in the free period, else its own (none picked = Pro). */
+export const planOf = (me: Business | null | undefined): PlanKey => (ALL_FREE ? "ultra" : me?.plan ?? "pro");
 
 /** Plan order: pro 0 < max 1 < ultra 2. */
 export const planRank = (p: PlanKey): number => PLAN_KEYS.indexOf(p);

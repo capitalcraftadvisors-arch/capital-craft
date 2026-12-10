@@ -16,6 +16,7 @@ import { QUOTE_STATUS_LABEL, type QuoteStatus } from "@/lib/quotes";
 import { STAGE_LABEL, PAYMENT_LABEL, type PaymentMode, type ProjectStage } from "@/lib/projects";
 import { OUTCOME_LABEL, lenderOutcome } from "@/lib/loan-status";
 import { DEFAULT_LOAN_LENDERS, lenderLabelIn } from "@/lib/loan-lenders";
+import { ALL_FREE } from "@/lib/plan-free";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -53,9 +54,11 @@ export async function GET(req: NextRequest) {
     const sinceTs = since ? `${since}T00:00:00+05:30` : null;
     const db = dbAs(auth.token);
 
-    // Ultra only (as the insights pages).
-    const { data: sub } = await db.from("epc_subscriptions").select("plan").maybeSingle();
-    if ((sub as { plan?: string } | null)?.plan !== "ultra") return err("Business Reports are on the Ultra plan.", 403);
+    // Ultra only (as the insights pages); every EPC in the free period (lib/plan-free).
+    if (!ALL_FREE) {
+      const { data: sub } = await db.from("epc_subscriptions").select("plan").maybeSingle();
+      if ((sub as { plan?: string } | null)?.plan !== "ultra") return err("Business Reports are on the Ultra plan.", 403);
+    }
 
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet(TITLE[kind]);
