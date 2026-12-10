@@ -1,7 +1,7 @@
 "use client";
 
 // Partner dashboard · My Account → Help & Support. A warm word from Capital Craft
-// with the Admin's Call / WhatsApp; what the Partner Portal does (help-content);
+// with the Admin's number; what the Partner Portal does (help-content);
 // the questions EPCs ask most, by topic, with a search; and "Message the Capital
 // Craft team": the EPC's problem + up to 4 pictures (picked, or a screenshot
 // pasted) → the main admin's Pendings (lib/support, 0153). No reads.
@@ -9,7 +9,6 @@
 import { useEffect, useId, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
 import Modal, { OVERLAY } from "@/components/ui/Modal";
 import { GROUP_ICON, ICON } from "@/components/partner/PartnerShell";
-import { waTel, waUrl } from "@/lib/wa-link";
 import { sendSupportMessage, SUPPORT_MAX_CHARS, SUPPORT_MAX_MB, SUPPORT_MAX_PHOTOS, SUPPORT_PHOTO_TYPES } from "@/lib/support";
 import { CC_ADMIN } from "./rows";
 import { HELP_FAQS, HELP_FEATURES, HELP_TOPICS, type HelpIcon, type HelpTopic } from "./help-content";
@@ -73,15 +72,9 @@ function Welcome({ onWrite }: { onWrite: () => void }) {
             <Svg size={18} width={2}>{CHAT}</Svg>
             Message the Capital Craft team
           </button>
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-white/10 ring-1 ring-white/15 px-4 py-2.5">
-            <span className="min-w-0">
-              <span className="block text-[14px] font-semibold">{r.name}</span>
-              <span className="block text-[12.5px] text-white/65">+{r.phone.slice(0, 2)} {r.phone.slice(2, 7)} {r.phone.slice(7)}</span>
-            </span>
-            <span className="flex items-center gap-2 shrink-0">
-              <a href={`tel:+${r.phone}`} className="inline-flex items-center h-9 px-3.5 rounded-lg ring-1 ring-white/30 text-[13px] font-semibold hover:bg-white/10">Call</a>
-              <a href={waUrl(waTel(r.phone), "")} target="_blank" rel="noopener noreferrer" className="inline-flex items-center h-9 px-3.5 rounded-lg bg-whatsapp text-white text-[13px] font-semibold hover:brightness-110">WhatsApp</a>
-            </span>
+          <div className="rounded-xl bg-white/10 ring-1 ring-white/15 px-4 py-2.5">
+            <span className="block text-[14px] font-semibold">{r.name}</span>
+            <span className="block text-[12.5px] text-white/65">+{r.phone.slice(0, 2)} {r.phone.slice(2, 7)} {r.phone.slice(7)}</span>
           </div>
         </div>
       </div>

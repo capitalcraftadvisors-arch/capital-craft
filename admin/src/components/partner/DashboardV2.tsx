@@ -1,8 +1,7 @@
 "use client";
 
 // The Partner Portal v2 dashboard — the new portal (portalV2), Site staff never
-// (they go straight to their projects). Soft UI (neumorphism, the tailwind neu*
-// tokens) on the shell's neu base. Top to bottom: Add lead / New quotation / EMI
+// (they go straight to their projects). Top to bottom: Add lead / New quotation / EMI
 // calculator / Apply for loan + the period; the business summary (5 equal tiles);
 // then equal cards, two a row: the sales pipeline, today's follow-ups, customer
 // payments due (WhatsApp reminder, paid), insurance due, lead owners (Owner /
@@ -16,6 +15,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import WhatsAppButton from "@/components/partner/WhatsAppButton";
+import { NAVY_ACCENT } from "@/components/partner/PartnerShell";
 import { getBusiness, loanAccess, loanLocked, insuranceAccess } from "@/lib/auth";
 import { showLoanReview } from "@/components/partner/PlanLock";
 import { canManageOrg, canWork, hasModule } from "@/lib/epc-roles";
@@ -45,7 +45,7 @@ const daysText = (d: number) => {
   return d < 0 ? `expired ${n} ${n === 1 ? "day" : "days"} ago` : `${n} ${n === 1 ? "day" : "days"} left`;
 };
 
-// ── Soft-UI pieces ────────────────────────────────────────────────────────────
+// ── Pieces ────────────────────────────────────────────────────────────────────
 const Svg = ({ children, size = 18, w = 1.9 }: { children: ReactNode; size?: number; w?: number }) => (
   <svg aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={w} strokeLinecap="round" strokeLinejoin="round">{children}</svg>
 );
@@ -66,27 +66,27 @@ const I = {
   chevron: <path d="m6 9 6 6 6-6" />,
 };
 
-/** A pressed-in well holding an icon (tile + card headings). */
+/** An icon on a navy chip (tile + card headings). */
 const Well = ({ children, className = "" }: { children: ReactNode; className?: string }) => (
-  <span aria-hidden className={`grid place-items-center shrink-0 bg-neu shadow-neu-in-sm text-navy ${className}`}>{children}</span>
+  <span aria-hidden className={`grid place-items-center shrink-0 bg-navy-tint text-navy ${className}`}>{children}</span>
 );
-/** A raised round avatar with a name's first letters. */
+/** A round avatar with a name's first letters. */
 const initials = (name: string) => (
-  <span aria-hidden className="w-9 h-9 rounded-full grid place-items-center shrink-0 bg-neu-raised shadow-neu-sm text-navy text-[12.5px] font-bold">
+  <span aria-hidden className="w-9 h-9 rounded-full grid place-items-center shrink-0 bg-navy-tint text-navy text-[12.5px] font-bold">
     {name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") || "•"}
   </span>
 );
-/** A list row inside a card: flat, pressed in on hover. */
-const ROW = "flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left cursor-pointer transition-shadow duration-150 hover:shadow-neu-in-sm focus-visible:outline-none focus-visible:shadow-neu-in-sm";
+/** A list row inside a card. */
+const ROW = "flex items-center gap-3 rounded-xl border border-line px-3 py-2.5 text-left cursor-pointer transition-colors hover:bg-navy-mist focus-visible:outline-none focus-visible:border-navy";
 const Empty = ({ text }: { text: string }) => (
   <div className="h-full grid place-items-center text-[13.5px] text-text-muted">{text}</div>
 );
 /** A count beside a card's title. */
 const Count = ({ n }: { n: number }) => (
-  <span className="min-w-[24px] h-6 px-2 rounded-full bg-neu shadow-neu-in-sm text-[12px] font-bold text-navy grid place-items-center tabular-nums">{n}</span>
+  <span className="min-w-[24px] h-6 px-2 rounded-full bg-navy-tint text-[12px] font-bold text-navy grid place-items-center tabular-nums">{n}</span>
 );
 
-/** Every dashboard card: the same size, raised; its body scrolls. */
+/** Every dashboard card: the same size; its body scrolls. */
 function Card({ title, icon, count, onTitle, id, children }: {
   title: string; icon: ReactNode; count?: number; onTitle?: () => void; id?: string; children: ReactNode;
 }) {
@@ -98,7 +98,7 @@ function Card({ title, icon, count, onTitle, id, children }: {
     </>
   );
   return (
-    <section id={id} className="flex flex-col h-[420px] min-w-0 rounded-[26px] bg-neu-raised shadow-neu p-5 sm:p-6 scroll-mt-4">
+    <section id={id} className="flex flex-col h-[420px] min-w-0 rounded-2xl bg-white border border-line p-5 sm:p-6 scroll-mt-4">
       <div className="flex items-center justify-between gap-3 mb-4 shrink-0">
         {onTitle ? (
           <button type="button" onClick={onTitle} className="group flex items-center gap-3 min-w-0 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy">
@@ -112,8 +112,8 @@ function Card({ title, icon, count, onTitle, id, children }: {
   );
 }
 
-const BTN = "inline-flex items-center gap-2 h-11 px-5 rounded-2xl text-[13.5px] font-semibold transition-[box-shadow,filter] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy focus-visible:ring-offset-2 focus-visible:ring-offset-neu";
-const BTN_SOFT = `${BTN} bg-neu-raised shadow-neu-sm text-navy hover:shadow-neu active:shadow-neu-in-sm`;
+const BTN = "inline-flex items-center gap-2 h-11 px-5 rounded-xl text-[13.5px] font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy focus-visible:ring-offset-2";
+const BTN_SOFT = `${BTN} bg-white border border-navy text-navy hover:bg-navy/[0.06]`;
 
 export default function DashboardV2({ rms, customers, onQuotation, onLoans, onInsurance, onRenew, renewing, onEmi }: {
   rms: Rm[];
@@ -180,20 +180,20 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
   ];
 
   const p = d?.pipeline;
-  const funnel: { rows: { label: string; n: number; amount?: number; open: () => void }[]; bar: string }[] = [
-    { bar: "bg-neu-navy", rows: [
+  const funnel: { rows: { label: string; n: number; amount?: number; open: () => void }[]; color: string }[] = [
+    { color: NAVY_ACCENT, rows: [
       { label: "Leads", n: p?.leads ?? 0, open: () => go("/dashboard/leads") },
       { label: LEAD_STATUS_LABEL.contacted, n: p?.contacted ?? 0, open: () => go("/dashboard/leads?f=contacted") },
       { label: LEAD_STATUS_LABEL.quoted, n: p?.quoted ?? 0, open: () => go("/dashboard/leads?f=quoted") },
       { label: LEAD_STATUS_LABEL.won, n: p?.won ?? 0, open: () => go("/dashboard/leads?f=won") },
     ] },
-    ...(seeLoans ? [{ bar: "bg-gradient-to-r from-emerald-400 to-cc-green", rows: [
+    ...(seeLoans ? [{ color: "#178a5c", rows: [
       { label: "Loans filed", n: p?.loans_filed ?? 0, open: () => onLoans("all") },
       { label: "Approved", n: p?.approved ?? 0, open: () => onLoans("approved") },
       { label: "1st tranche", n: p?.first_tranche ?? 0, open: () => onLoans("approved") },
       { label: "2nd tranche pending", n: p?.second_pending ?? 0, open: () => onLoans("tranche_pending") },
     ] }] : []),
-    ...(customers ? [{ bar: "bg-gradient-to-r from-cyan-500 to-cyan-700", rows: [
+    ...(customers ? [{ color: "#0e7490", rows: [
       { label: "Customer quotations", n: d?.customer_apps?.quotations ?? 0, amount: d?.customer_apps?.quotations_value ?? 0, open: onQuotation },
       { label: "PCRs", n: d?.customer_apps?.pcr ?? 0, amount: d?.customer_apps?.pcr_value ?? 0, open: onQuotation },
       { label: "Agreements", n: d?.customer_apps?.agreements ?? 0, amount: d?.customer_apps?.agreements_value ?? 0, open: onQuotation },
@@ -207,7 +207,7 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
         <div className="flex flex-wrap items-center gap-3 flex-1">
           {work && (
             <button type="button" onClick={() => go("/dashboard/leads?new=1")}
-              className={`${BTN} bg-neu-navy text-white shadow-neu-sm hover:shadow-neu hover:brightness-110 active:shadow-neu-in-sm`}>
+              className={`${BTN} text-white shadow-sm hover:brightness-110`} style={{ background: NAVY_ACCENT }}>
               <Svg size={16} w={2.4}>{I.plus}</Svg>
               Add lead
             </button>
@@ -222,7 +222,7 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
         </div>
         <div className="relative shrink-0">
           <select value={period} onChange={(e) => pick(e.target.value as DashPeriod)} aria-label="Period"
-            className="appearance-none h-11 rounded-2xl bg-neu shadow-neu-in-sm pl-4 pr-10 text-[13.5px] font-semibold text-navy-ink cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-navy">
+            className="appearance-none h-11 rounded-xl bg-white border border-line pl-4 pr-10 text-[13.5px] font-semibold text-navy-ink cursor-pointer hover:border-navy focus:outline-none focus:border-navy">
             {DASH_PERIODS.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
           </select>
           <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-navy"><Svg size={15} w={2.2}>{I.chevron}</Svg></span>
@@ -236,7 +236,7 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-5">
           {tiles.map((t) => (
             <button key={t.label} type="button" onClick={t.onClick}
-              className="flex flex-col justify-between h-[132px] rounded-[24px] bg-neu-raised shadow-neu-sm p-5 text-left transition-shadow duration-200 hover:shadow-neu active:shadow-neu-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy">
+              className="flex flex-col justify-between h-[132px] rounded-2xl bg-white border border-line p-5 text-left transition-all duration-150 hover:shadow-md hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy">
               <span className="flex items-center gap-2.5">
                 <Well className="w-9 h-9 rounded-xl"><Svg size={17}>{t.icon}</Svg></Well>
                 <span className="text-[12.5px] font-medium text-text-mid leading-tight">{t.label}</span>
@@ -254,14 +254,14 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
                 const max = Math.max(1, ...g.rows.map((r) => r.n));
                 const money = g.rows.some((r) => r.amount != null); // a row with ₹ needs a wider figure column
                 return (
-                  <div key={gi} className={gi > 0 ? "pt-4 border-t border-white/70" : ""}>
+                  <div key={gi} className={gi > 0 ? "pt-4 border-t border-line" : ""}>
                     {g.rows.map((r) => (
                       <button key={r.label} type="button" onClick={r.open}
-                        className={["w-full grid items-center gap-3 rounded-xl px-2 py-2 text-left transition-shadow hover:shadow-neu-in-sm focus-visible:outline-none focus-visible:shadow-neu-in-sm",
+                        className={["w-full grid items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-navy-mist focus-visible:outline-none focus-visible:bg-navy-mist",
                           money ? "grid-cols-[minmax(0,140px)_1fr_124px]" : "grid-cols-[minmax(0,140px)_1fr_48px]"].join(" ")}>
                         <span className="text-[13.5px] text-text-mid truncate">{r.label}</span>
-                        <span className="h-3 rounded-full bg-neu shadow-neu-in-sm overflow-hidden p-[2px]">
-                          <span className={`block h-full rounded-full transition-[width] duration-500 ${g.bar}`} style={{ width: `${r.n ? Math.max(4, (r.n / max) * 100) : 0}%` }} />
+                        <span className="h-3 rounded-full bg-grey-chip overflow-hidden">
+                          <span className="block h-full rounded-full transition-[width] duration-500" style={{ width: `${r.n ? Math.max(4, (r.n / max) * 100) : 0}%`, background: g.color }} />
                         </span>
                         <span className="text-[14.5px] font-bold text-navy-ink tabular-nums text-right whitespace-nowrap">
                           {r.amount != null && <span className="text-[12px] font-medium text-text-muted mr-2">{dash(rupeesShort(r.amount))}</span>}
@@ -288,7 +288,7 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
                         {[f.mobile ? `+91 ${f.mobile}` : null, manage ? f.owner : null].filter(Boolean).join(" · ")}
                       </span>
                     </span>
-                    <span className={`shrink-0 px-2.5 py-1 rounded-full bg-neu shadow-neu-in-sm text-[12px] font-semibold whitespace-nowrap ${f.follow_up_at < today ? "text-red-600" : "text-amber-700"}`}>
+                    <span className={`shrink-0 px-2.5 py-1 text-[12px] font-semibold whitespace-nowrap ${f.follow_up_at < today ? "text-red-600" : "text-amber-700"}`}>
                       {fmtDate(f.follow_up_at)}
                     </span>
                   </li>
@@ -342,7 +342,7 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
                       </span>
                       {work && (
                         <button type="button" disabled={renewing} onClick={(e) => { e.stopPropagation(); onRenew(); }}
-                          className="shrink-0 h-8 px-3.5 rounded-full bg-neu-raised shadow-neu-sm text-navy text-[12px] font-semibold transition-shadow hover:shadow-neu active:shadow-neu-in-sm disabled:opacity-60">
+                          className="shrink-0 h-8 px-3.5 rounded-lg border border-navy text-navy text-[12px] font-semibold hover:bg-navy/[0.06] disabled:opacity-60">
                           {renewing ? "Starting…" : "Renew"}
                         </button>
                       )}
@@ -356,8 +356,8 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
           {manage && !!d?.lead_owners.length && (
             <Card title="Lead owners" icon={I.users}>
               <table className="w-full text-[13.5px]">
-                <thead className="sticky top-0 bg-neu">
-                  <tr className="text-left text-[12px] text-text-muted">
+                <thead className="sticky top-0 bg-white">
+                  <tr className="text-left text-[12px] text-text-muted border-b border-line">
                     <th className="px-3 py-2 font-medium">Owner</th>
                     <th className="px-3 py-2 font-medium text-right">Leads</th>
                     <th className="px-3 py-2 font-medium text-right">Won</th>
@@ -367,7 +367,7 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
                 <tbody>
                   {d.lead_owners.map((o) => (
                     <tr key={o.member_id ?? "company"} onClick={() => go(`/dashboard/leads?owner=${o.member_id ?? "company"}`)}
-                      className="cursor-pointer transition-shadow hover:shadow-neu-in-sm [&>td:first-child]:rounded-l-xl [&>td:last-child]:rounded-r-xl">
+                      className="border-b border-line last:border-0 cursor-pointer hover:bg-bg-soft">
                       <td className="px-3 py-2.5 font-semibold text-navy-ink">{o.name}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{o.leads}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-cc-green font-semibold">{o.won}</td>
@@ -384,12 +384,12 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
               {rms.map((rm) => (
                 <li key={rm.phone}>
                   <a href={`tel:+${rm.phone}`} className={ROW}>
-                    <span aria-hidden className="w-10 h-10 rounded-full grid place-items-center shrink-0 bg-neu-navy text-white font-bold text-[14px] shadow-neu-sm">{rm.name.slice(0, 1)}</span>
+                    <span aria-hidden className="w-10 h-10 rounded-full grid place-items-center shrink-0 text-white font-bold text-[14px]" style={{ background: NAVY_ACCENT }}>{rm.name.slice(0, 1)}</span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-[14px] font-semibold text-navy-ink truncate">{rm.name}</span>
                       <span className="block text-[12px] text-text-muted">+{rm.phone.slice(0, 2)} {rm.phone.slice(2, 7)} {rm.phone.slice(7)}</span>
                     </span>
-                    <span className="w-9 h-9 rounded-full grid place-items-center shrink-0 bg-neu-raised shadow-neu-sm text-navy"><Svg size={16}>{I.phone}</Svg></span>
+                    <span className="w-9 h-9 rounded-full grid place-items-center shrink-0 bg-navy-tint text-navy"><Svg size={16}>{I.phone}</Svg></span>
                   </a>
                 </li>
               ))}

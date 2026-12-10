@@ -1,6 +1,7 @@
 // The words of My Account → Help & Support (HelpSupport.tsx): what the Partner
 // Portal does, and the questions EPCs ask most. Answers follow the portal as built
 // (the team guide, 07/12/2026); keep them in step when a feature changes.
+// Only the positive side: never say what the portal can't do (the user, 10/12/2026).
 
 import type { ICON, GROUP_ICON } from "@/components/partner/PartnerShell";
 
@@ -9,7 +10,7 @@ export type HelpFeature = { icon: HelpIcon; title: string; text: string; where: 
 
 export const HELP_FEATURES: HelpFeature[] = [
   { icon: "home", title: "Dashboard", where: "Dashboard → Dashboard",
-    text: "Your business on one page: loans, projects, payments due, today's follow-ups and anything that needs your attention." },
+    text: "Your business on one page: projects, the sales pipeline, today's follow-ups, customer payments due and insurance due." },
   { icon: "leads", title: "Leads", where: "My Business → Leads",
     text: "Add every enquiry, set a follow-up date and move each lead from New to Won. A red count reminds you of follow-ups due." },
   { icon: "quotation", title: "Quotations", where: "My Business → Quotation",
@@ -24,7 +25,7 @@ export const HELP_FEATURES: HelpFeature[] = [
     text: "Apply for solar plant insurance for your customers and renew each policy before it ends." },
   { icon: "emi", title: "EMI calculator", where: "Dashboard → EMI calculator",
     text: "Show a customer the monthly EMI and subsidy for their system before they decide." },
-  { icon: "group.insights", title: "Business Insights", where: "Dashboard → Lead Conversion and the other insights",
+  { icon: "group.insights", title: "Business Insights", where: "Business Insights",
     text: "Lead, quotation, project and loan figures with monthly charts, plus Excel reports you can download." },
   { icon: "documents", title: "Document pending", where: "Loan → Document pending",
     text: "Messages and document requests from the Capital Craft team. The red count shows what is waiting for you." },
@@ -49,28 +50,26 @@ export const HELP_FAQS: HelpFaq[] = [
   // Login & account
   { topic: "login", q: "How do I send the Capital Craft team a screenshot of a problem?",
     a: "Press \"Message the Capital Craft team\" on this page, describe what happened and attach up to 4 pictures. You can also paste a screenshot straight into the message box." },
-  { topic: "login", q: "I'm not getting an OTP to log in.",
-    a: "The Partner Portal doesn't send an OTP to log in. Enter your registered mobile number and tap Login. If a Password box appears, type your password." },
   { topic: "login", q: "It's asking for a password and I don't have one.",
     a: "The Capital Craft team sets your first password and emails it to you. The first time you log in with it, the portal asks you to set your own." },
   { topic: "login", q: "Why was I logged out?",
-    a: "A login ends after 12 hours, or after 1 hour with no activity. Just log in again. If you're a team member and still can't get in, ask your Owner or Manager to check that your login is switched on." },
+    a: "For your security, a login ends after 12 hours, or after 1 hour with no activity. Just log in again. If you're a team member and still can't get in, ask your Owner or Manager to check that your login is switched on." },
   { topic: "login", q: "Can I change my GSTIN, PAN or bank account?",
-    a: "Not from the portal. Capital Craft verified these details when you joined, so they are read-only. Send us a message from this page and the team will update them for you." },
+    a: "Yes. Send us the new details with \"Message the Capital Craft team\" on this page and the team will update them for you. We verified these details when you joined, so we keep them safe on our side." },
 
   // Leads & quotations
   { topic: "sales", q: "Is the customer's mobile number compulsory on a lead?",
-    a: "No, only the name is. Without a mobile number the WhatsApp button won't show on that lead." },
+    a: "Only the name is needed to save a lead. Add the mobile number to message the customer on WhatsApp straight from the lead." },
   { topic: "sales", q: "It says the customer already applied for a loan through another partner. Who is it?",
-    a: "For privacy the portal only tells you that an application exists, never who made it. You can still save the lead." },
-  { topic: "sales", q: "Why is there no subsidy on my quotation?",
-    a: "Subsidy shows only on a Residential quotation with DCR modules for an On-grid or Hybrid system. Check Kind, Solar modules (DCR) and System type." },
+    a: "To protect every customer's privacy, the other application's details stay private. You can save the lead and carry on." },
+  { topic: "sales", q: "How do I add subsidy to my quotation?",
+    a: "The portal adds the subsidy by itself on a Residential quotation with DCR modules for an On-grid or Hybrid system. Set Kind, Solar modules (DCR) and System type." },
   { topic: "sales", q: "Why is GST 8.9% and not 5% or 18%?",
     a: "A solar plant is taxed 70% at 5% and 30% at 18%, which works out to 8.9% overall. To tax each item at its own rate, switch the bill of material to \"Per item\"." },
   { topic: "sales", q: "Our logo is not on the quotation PDF.",
     a: "The PDF uses the branding saved in My Account → Business Profile → Branding. Upload your logo there and download the PDF again." },
   { topic: "sales", q: "I sent the quotation on WhatsApp but it still says Draft.",
-    a: "Sharing doesn't change the status by itself. Set it to Sent from the Status dropdown." },
+    a: "You choose when the status changes. Set it to Sent from the Status dropdown." },
   { topic: "sales", q: "Does the customer need an OTP to accept the proposal link?",
     a: "No. They open the link, type their full name and tap \"Accept proposal\"." },
   { topic: "sales", q: "How do I make an invoice from a quotation?",
@@ -90,11 +89,11 @@ export const HELP_FAQS: HelpFaq[] = [
 
   // Loans & insurance
   { topic: "loans", q: "\"Apply for loan\" says Profile Under Review. Why?",
-    a: "Your profile hasn't been approved by a lender yet. You can apply as soon as it is. Insurance is open to you already." },
+    a: "Your profile is with the lender for approval. Loans open for you as soon as it is approved, and Insurance is open to you already." },
   { topic: "loans", q: "The customer doesn't have one of the documents. Can we still apply?",
-    a: "Yes, for most rows. Tick \"Don't have it\" and continue. The Aadhaar is always needed, and the PAN is needed for the bill owner. The Capital Craft team may ask for a missing document later." },
+    a: "Yes. Tick \"Don't have it\" on that document and continue. Only the Aadhaar, and the PAN of the bill owner, are always needed. The Capital Craft team may ask for the rest later." },
   { topic: "loans", q: "I closed the browser halfway through a loan application. Do I start again?",
-    a: "No. Press \"Apply for loan\" again in the same browser with the same login and the chat continues where you stopped. A different phone or browser won't have it." },
+    a: "No. Press \"Apply for loan\" again in the same browser with the same login and the chat continues right where you stopped." },
   { topic: "loans", q: "What interest rate will the customer get?",
     a: "The lender confirms the rate after reviewing the case. Until then the portal shows an estimated EMI for each tenure from 1 to 5 years." },
   { topic: "loans", q: "My file shows \"Under review\" for a long time. Is it stuck?",
@@ -110,9 +109,9 @@ export const HELP_FAQS: HelpFaq[] = [
 
   // Team members
   { topic: "team", q: "Can my staff log in with my number?",
-    a: "No. Each team member gets their own login (mobile number and password) under My Account → Team Members." },
+    a: "Each team member gets their own login (mobile number and password) with the role you choose, under My Account → Team Members." },
   { topic: "team", q: "A staff member left the company. What should I do?",
     a: "Press \"Switch off\" on their row to stop their access at once, or \"Delete\" to remove the login for good." },
   { topic: "team", q: "My staff member forgot their password.",
-    a: "The Owner or a Manager presses \"Reset password\" on their row and shares the new one-time password. There is no \"forgot password\" link on the login page." },
+    a: "The Owner or a Manager goes to My Account → Team Members, presses \"Reset password\" on their row and shares the new one-time password." },
 ];

@@ -80,15 +80,17 @@ function planGroups(me: Business | null, o: { quotes: boolean; manage: boolean }
     ({ key, label, show: true, plan, name, why: planLocked(me, plan) ? PLAN_LOCKED_MSG : undefined });
   const loans = hasModule(me, "loans") && (loanAccess(me) || loanLocked(me));
   return [
-    // Dashboard: the home + Business Insights (the user, 11/12/2026).
     { key: "dashboard", label: "Dashboard", icon: ICON.home, tabs: [
       { key: "home", label: "Dashboard", show: true },
+      { key: "emi", label: "EMI Calculator", show: true, strip: false },
+    ] },
+    // Business Insights: its own group, right under Dashboard (the user, 10/12/2026).
+    { key: "insights", label: "Business Insights", icon: GROUP_ICON.insights, tabs: [
       locked("lead_insights", "Lead Conversion", "insights"),
-      locked("quote_insights", "Quotation Insights", "insights"),
-      locked("project_insights", "Project Insights", "insights"),
+      locked("quote_insights", "Quotation", "insights", "Quotation insights"),
+      locked("project_insights", "Project", "insights", "Project insights"),
       locked("finance_insights", "Financing Analytics", "insights"),
       locked("reports", "Business Reports", "reports"),
-      { key: "emi", label: "EMI Calculator", show: true, strip: false },
     ] },
     { key: "business", label: "My Business", icon: GROUP_ICON.business, tabs: [
       { key: "leads", label: "Leads", show: true, href: "/dashboard/leads" },
@@ -207,8 +209,7 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
   const toggle = (key: string) => setOpenKey((k) => (k === key ? null : key));
 
   return (
-    // The new portal (v2) sits on the soft-UI base (tailwind neu).
-    <div className={`min-h-screen flex ${v2 ? "bg-neu" : "bg-bg-soft"}`}>
+    <div className="min-h-screen flex bg-bg-soft">
       {/* Sidebar (desktop) — a slim icon rail that expands on hover to reveal
           labels + the full logo, overlaying the content (which reserves 68px). */}
       <div className="hidden md:block w-[68px] shrink-0" aria-hidden />
