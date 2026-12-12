@@ -7,6 +7,7 @@
 // mirror /api/admin/loan-app/[id]/download-zip.
 //
 //   Tranche 1: feasibility_report, mmr_advance_receipt
+//              + the optional additional documents (0156) when present
 //   Tranche 2: completion_invoice + 3 geo photos + completion_report
 
 import { NextRequest } from "next/server";
@@ -19,6 +20,7 @@ import { loanDisplayId } from "@/lib/loan-labels";
 import { baseName, loadLoanAndDocs, zipResponse } from "@/lib/zip-response";
 import { rupees } from "@/lib/money";
 import { errText } from "@/lib/errors";
+import { EXTRA_TRANCHE1_DOCS } from "@/lib/stage-docs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,6 +41,12 @@ const TRANCHE_DOCS: Record<"1" | "2", { category: string; label: string }[]> = {
   ],
 };
 
+// Optional docs per tranche: zipped when present, never listed as missing.
+const OPTIONAL_DOCS: Record<"1" | "2", readonly { category: string; label: string }[]> = {
+  "1": EXTRA_TRANCHE1_DOCS,
+  "2": [],
+};
+
 // rupees imported from @/lib/money
 
 export async function GET(
@@ -57,7 +65,8 @@ export async function GET(
     if (trancheParam !== "1" && trancheParam !== "2") return err("missing_or_invalid_tranche", 400);
     const tranche = trancheParam as "1" | "2";
     const expected = TRANCHE_DOCS[tranche];
-    const wantCats = new Set(expected.map((e) => e.category));
+    const optional = OPTIONAL_DOCS[tranche];
+    const wantCats = new Set([...expected, ...optional].map((e) => e.category));
 
     const supabase = dbAs(token);
 
@@ -95,6 +104,9 @@ export async function GET(
     chkHdr.font = { bold: true };
     for (const e of expected) {
       ws.addRow([e.label, haveCats.has(e.category) ? "✓ Attached" : "✗ Missing"]);
+    }
+    for (const e of optional) {
+      if (haveCats.has(e.category)) ws.addRow([e.label, "✓ Attached"]);
     }
     for (let i = 3; i <= 6; i++) ws.getRow(i).getCell(1).font = { color: { argb: "FF5A8A76" } };
     const xlsxBuffer = Buffer.from(await wb.xlsx.writeBuffer());

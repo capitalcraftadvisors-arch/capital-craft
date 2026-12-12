@@ -23,6 +23,10 @@
 // LOCK (0138): once the EPC sends its 2nd-tranche documents, its slots are
 // view-only — except the ones the team reopened with Message to EPC. The
 // Capital Craft team is never locked (the DB enforces the same rule).
+//
+// ADDITIONAL DOCUMENTS (the user, 12/12/2026; 0156): loan agreement, VKYC and
+// e-NACH / p-NACH, once kept under "Other documents" — own slots under the 1st
+// Tranche Docs, optional: never counted, never a gate.
 
 import { useEffect, useState } from "react";
 import FileUpload, { UPLOAD_BOX_COMPACT } from "@/components/FileUpload";
@@ -33,6 +37,7 @@ import { askConfirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
 import { I } from "@/components/view/ViewKit";
 import { COMPLETION_CATEGORIES, COMPLETION_OTHER, type CompletionCategory } from "@/lib/disbursement";
+import { EXTRA_TRANCHE1_DOCS } from "@/lib/stage-docs";
 
 // Tranche-1 admin documents — uploaded here alongside the completion set but
 // NOT part of the 2nd-tranche review gate (they belong to the 1st tranche).
@@ -57,8 +62,9 @@ type Props = {
   refreshKey?: number;
   /** Fired when the uploaded-count changes, so parents can gate the review. */
   onCountChange?: (uploaded: number, total: number) => void;
-  /** Which slots to render. "tranche1" = Feasibility + MMR only (shown before
-   *  the 1st disbursement, to satisfy the RFD gate); "tranche2" = the
+  /** Which slots to render. "tranche1" = Feasibility + MMR (+ the optional
+   *  additional documents; shown before the 1st disbursement, to satisfy the
+   *  RFD gate); "tranche2" = the
    *  completion set only; "all" (default) = both. */
   mode?: "all" | "tranche1" | "tranche2";
   /** The approving lender is Solfin: no MMR / Advance Receipt — no upload slot
@@ -82,7 +88,10 @@ export default function CompletionDocsSection({ applicationId, uploadedBy, refre
         .select("id, category, file_name, mime_type")
         .eq("application_id", applicationId)
         // Also pull the legacy plant photo (read-only) + the Tranche-1 docs.
-        .in("category", [...COMPLETION_CATEGORIES, COMPLETION_OTHER.category, "completion_plant_photo", ...TRANCHE1_DOCS.map((d) => d.category)]);
+        .in("category", [
+          ...COMPLETION_CATEGORIES, COMPLETION_OTHER.category, "completion_plant_photo",
+          ...TRANCHE1_DOCS.map((d) => d.category), ...EXTRA_TRANCHE1_DOCS.map((d) => d.category),
+        ]);
       if (cancelled) return;
       const rows = (data ?? []) as DocRow[];
       setDocs(rows);
@@ -127,8 +136,9 @@ export default function CompletionDocsSection({ applicationId, uploadedBy, refre
 
   return (
     <div className="space-y-5">
-      {/* 1st Tranche Docs — admin-only (feasibility report, MMR/receipt). Kept
-          out of the EPC mirror so EPC-facing flows are unchanged. */}
+      {/* 1st Tranche Docs — admin-only (feasibility report, MMR/receipt, then the
+          optional additional documents). Kept out of the EPC mirror so EPC-facing
+          flows are unchanged. */}
       {mode !== "tranche2" && uploadedBy === "admin" && (
         <>
           <p className="text-[12px] font-bold uppercase tracking-wide text-cc-muted">1st Tranche Docs</p>
@@ -144,6 +154,23 @@ export default function CompletionDocsSection({ applicationId, uploadedBy, refre
                   label=""
                   compact
                   onUploaded={() => setTick((n) => n + 1)}
+                />
+              </DocSlot>
+            ))}
+          </div>
+          <p className="text-[12px] font-semibold text-cc-muted">Additional documents</p>
+          <div className={grid}>
+            {EXTRA_TRANCHE1_DOCS.map((d) => (
+              <DocSlot key={d.category} title={d.label} doc={byCat(d.category)} onOpen={open} onRemove={removeDoc}>
+                <FileUpload
+                  applicationId={applicationId}
+                  table="user_application_docs"
+                  category={d.category}
+                  uploadedBy={uploadedBy}
+                  maxFiles={1}
+                  label=""
+                  compact
+                  onUploaded={refresh}
                 />
               </DocSlot>
             ))}

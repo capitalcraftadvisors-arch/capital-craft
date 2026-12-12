@@ -2,6 +2,7 @@
 // ones shown empty), read from both document stores (doc rows + *_path columns).
 
 import { aadhaarFaceCountsAsPhoto } from "@/lib/applicant-photo";
+import { EXTRA_TRANCHE1_DOCS } from "@/lib/stage-docs";
 
 export type Loan = Record<string, any>;
 export type Doc  = {
@@ -70,6 +71,7 @@ const NAMED_SLOT_CATEGORIES = new Set<string>([
   "bank_statement", "sanction_letter", "disbursement_advice", "feasibility_report", "mmr_advance_receipt",
   "completion_invoice", "completion_panel_photo", "completion_inverter_photo",
   "completion_meter_photo", "completion_report", "completion_other", "rooftop_photo_extra",
+  ...EXTRA_TRANCHE1_DOCS.map((d) => d.category),
 ]);
 
 export function buildLoanDocGroups(loan: Loan, docsIn: Doc[]): LoanDocGroup[] {
@@ -190,6 +192,10 @@ export function buildLoanDocGroups(loan: Loan, docsIn: Doc[]): LoanDocGroup[] {
     slots: [
       slot("feasibility_report",  "Feasibility Approval Report", ["feasibility_report"],  null),
       ...(receiptSlot ? [slot("mmr_advance_receipt", "MMR / Advance Receipt", ["mmr_advance_receipt"], null)] : []),
+      // The additional documents (0156) are optional: shown once uploaded, so an
+      // empty one never holds back the group's Download Tranche 1.
+      ...EXTRA_TRANCHE1_DOCS.filter((d) => docs.some((x) => x.category === d.category))
+        .map((d) => slot(d.category, d.label, [d.category], null)),
     ],
   });
 

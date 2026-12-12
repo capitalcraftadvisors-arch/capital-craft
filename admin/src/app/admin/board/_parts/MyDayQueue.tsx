@@ -35,10 +35,8 @@ function WhatsAppIcon({ size = 16 }: { size?: number }) {
   );
 }
 
-export default function MyDayQueue({ items, onOpen, q, onSearch, showOwner, ownerControl, defaultSrc, rmName, todayStr, onStampContact, onSetFollowUp, onAddNote, onDetectDocs, waFor, onWaOpened, noteFor, onNoteOpened }: {
+export default function MyDayQueue({ items, onOpen, q, onSearch, showOwner, ownerControl, defaultSrc, rmName, todayStr, onStampContact, onSetFollowUp, onAddNote, onDetectDocs }: {
   items: OpsCase[]; onOpen: (href: string) => void; q: string; onSearch: (v: string) => void;
-  waFor?: OpsCase | null; onWaOpened?: () => void; // the coach's WhatsApp button → this composer
-  noteFor?: OpsCase | null; onNoteOpened?: () => void; // the coach's Comment button → this pop-up
   showOwner: boolean; ownerControl?: React.ReactNode; defaultSrc: CaseSource; rmName: string;
   todayStr: string;
   onStampContact: (c: OpsCase) => void;
@@ -94,8 +92,6 @@ export default function MyDayQueue({ items, onOpen, q, onSearch, showOwner, owne
     setWaSel(new Set()); setWaHave(new Set());
     if (c.source === "loan") void runDetect(c);
   }, [runDetect]);
-  useEffect(() => { if (waFor) { openWa(waFor); onWaOpened?.(); } }, [waFor, openWa, onWaOpened]);
-  useEffect(() => { if (noteFor) { setNoteCase(noteFor); setNoteText(""); onNoteOpened?.(); } }, [noteFor, onNoteOpened]);
   const toggleItem = (key: string) => setWaSel((prev) => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   // Rebuild the message whenever the case, intent, language, or selection changes.
   useEffect(() => {
@@ -110,7 +106,7 @@ export default function MyDayQueue({ items, onOpen, q, onSearch, showOwner, owne
     setWaCase(null);
   };
   const counts: Record<CaseSource, number> = { loan: 0, lead: 0, insurance: 0, epc: 0 };
-  for (const c of items) counts[c.source]++;
+  for (const c of items) if (!isClosedLoan(c)) counts[c.source]++;
   // A closed loan (rejected / 2nd Phase) has no TAT here — pale fill, never "urgent".
   const lvlOf = (c: OpsCase) => (isClosedLoan(c) ? "neutral" : c.source === "loan" ? loanOutline(c) : attention(c, 1));
   const ql = q.trim().toLowerCase();
@@ -135,7 +131,7 @@ export default function MyDayQueue({ items, onOpen, q, onSearch, showOwner, owne
   const custCases = work.filter((c) => waitingOn(c) === "Customer");
   const blocked = work.filter((c) => Math.floor(c.stageHours / 24) >= 2).reduce((s, c) => s + (c.amount || 0), 0);
   const recoverable = custCases.reduce((s, c) => s + (c.amount || 0), 0);
-  const delayCats: WaitParty[] = ["Customer", "Lender", "EPC", "Internal"];
+  const delayCats: WaitParty[] = ["Customer", "Lender", "EPC", "Admin", "Internal"];
   const delayCounts = delayCats.map((k) => ({ k, n: work.filter((c) => waitingOn(c) === k).length }));
   const delayMax = Math.max(1, ...delayCounts.map((d) => d.n));
   const todayLabel = dayLabel(todayStr);

@@ -106,6 +106,10 @@ export function nextAction(c: OpsCase): { text: string; cta: string; tone?: stri
     // The admin sent a stage back — fixing it comes first.
     const back = c.reviews?.find((v) => v.status === "sent_back");
     if (back) return { text: `Sent back by Admin · ${REVIEW_LABEL[back.item]}${back.note ? ` — ${back.note}` : ""}`, cta: "Open", tone: "#b42318" };
+    // Saved and waiting for the admin's check — the next step is locked till then.
+    const pending = c.reviews?.find((v) => v.status === "pending");
+    if (pending) return { text: `Waiting on Admin's check · ${REVIEW_LABEL[pending.item]}`, cta: "Open", tone: "#64748b" };
+    if (isEpcDraft(c)) return { text: "The EPC hasn't submitted it yet", cta: "Open", tone: "#64748b" };
     switch (c.column) {
       case "ready_login":       return { text: "Send the documents to a lender", cta: "Open" };
       case "send_lender":       return { text: "Follow up the lender · record the decision", cta: "Open" };
@@ -121,6 +125,34 @@ export function nextAction(c: OpsCase): { text: string; cta: string; tone?: stri
   if (c.source === "insurance") return c.column === "issued" ? null : { text: c.statusLabel, cta: "Open" };
   if (c.source === "epc") return c.column === "approved" ? null : { text: c.statusLabel, cta: "Open" };
   return { text: c.statusLabel, cta: "Open" };
+}
+
+/** A loan the EPC started on the Partner Portal and hasn't submitted. */
+export const isEpcDraft = (c: OpsCase) => c.source === "loan" && c.rawStatus === "draft" && c.createdBy === "epc";
+
+/** Who can move a case today (CC Robo's walk, 12/12/2026):
+ *  fix  — Admin sent it back;
+ *  do   — our own move today: a due follow-up, a file to send / finish / collect
+ *         documents for, the EPC's 2nd-tranche papers in, a lead never called,
+ *         an EPC or insurance application to review;
+ *  rest — open, mostly waiting on a lender / customer / EPC (how often to chase
+ *         these is still to be decided by the owner);
+ *  wait — nothing to do now: Admin's check pending (locked), an EPC draft not
+ *         submitted, a follow-up set for a later day, or closed. */
+export type Lane = "fix" | "do" | "rest" | "wait";
+export function lane(c: OpsCase, today: string): Lane {
+  if (isClosedLoan(c) || !nextAction(c)) return "wait";
+  const reviews = c.reviews ?? [];
+  if (reviews.some((v) => v.status === "sent_back")) return "fix";
+  if (reviews.some((v) => v.status === "pending") || isEpcDraft(c)) return "wait";
+  if (c.followUpAt) return c.followUpAt > today ? "wait" : "do";
+  switch (c.source) {
+    case "loan": return c.column === "ready_login" || c.column === "docs_pending" || (c.column === "phase1" && !!c.tranche2) ? "do" : "rest";
+    case "lead": return c.lastContactedAt ? "rest" : "do";
+    case "insurance": return c.column === "review" ? "do" : "rest";
+    case "epc": return c.column === "review_cc" ? "do" : "rest";
+  }
+  return "rest";
 }
 
 // My Day's date line: "WEDNESDAY, 10 DEC" for "2026-12-10".
@@ -173,11 +205,14 @@ export function monthEnd(ym: string): string {
 }
 
 // "Act today" — who is blocking each case, so the day reads as a ranked list.
-export type WaitParty = "Customer" | "Lender" | "EPC" | "Internal";
-export const WAIT_COLOR: Record<WaitParty, string> = { Customer: "#dc2626", Lender: "#d97706", EPC: "#185fa5", Internal: "#64748b" };
+export type WaitParty = "Customer" | "Lender" | "EPC" | "Admin" | "Internal";
+export const WAIT_COLOR: Record<WaitParty, string> = { Customer: "#dc2626", Lender: "#d97706", EPC: "#185fa5", Admin: "#6d28d9", Internal: "#64748b" };
 export function waitingOn(c: OpsCase): WaitParty {
-  if (c.source === "epc") return "EPC";
-  if (c.source === "lead" || c.source === "insurance") return "Customer";
+  if (c.source === "epc") return c.column === "review_cc" ? "Internal" : c.column === "send_lender" ? "Lender" : "EPC";
+  if (c.source === "insurance") return c.column === "review" ? "Internal" : "Customer";
+  if (c.source === "lead") return "Customer";
+  if (c.reviews?.some((v) => v.status === "pending")) return "Admin";
+  if (isEpcDraft(c)) return "EPC";
   switch (c.column) {
     case "send_lender":
     case "approved": return "Lender";

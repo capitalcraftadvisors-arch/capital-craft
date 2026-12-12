@@ -22,8 +22,13 @@ describe("routeForBusiness", () => {
     expect(routeForBusiness(epc({ current_step: null as unknown as number }))).toBe("/onboarding/step-1");
   });
 
-  it("sends the Capital Craft team to its console", () => {
-    expect(routeForBusiness(epc({ business_type: "admin", status: "approved" }))).toBe("/admin");
+  it("sends the main Admin to the console, a Manager / RM to My Day, the owner to Pri", () => {
+    const team = (over: Partial<Business>) => epc({ business_type: "admin", status: "approved", ...over });
+    expect(routeForBusiness(team({}))).toBe("/admin");
+    expect(routeForBusiness(team({ role: "MAIN_ADMIN" }))).toBe("/admin");
+    expect(routeForBusiness(team({ role: "MANAGER" }))).toBe("/admin/board");
+    expect(routeForBusiness(team({ role: "OPERATIONS_USER" }))).toBe("/admin/board");
+    expect(routeForBusiness(team({ role: "MAIN_ADMIN", is_owner: true }))).toBe("/admin/pri");
   });
 
   it("sends a submitted EPC straight to its Partner Portal", () => {
@@ -146,6 +151,16 @@ describe("pageOpened", () => {
     pageOpened(approved, "/dashboard");
     expect(store.get(GREET_KEY)).toBe("1");
     pageOpened(approved, "/dashboard/leads");
+    expect(store.has(GREET_KEY)).toBe(false);
+  });
+
+  it("keeps the login welcome for a Manager / RM on My Day, not on the console", () => {
+    stubStorage();
+    const rm = epc({ business_type: "admin", status: "approved", role: "OPERATIONS_USER" });
+    store.set(GREET_KEY, "1");
+    pageOpened(rm, "/admin/board");
+    expect(store.get(GREET_KEY)).toBe("1");
+    pageOpened(rm, "/admin");
     expect(store.has(GREET_KEY)).toBe(false);
   });
 

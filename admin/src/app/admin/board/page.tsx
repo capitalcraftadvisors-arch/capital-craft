@@ -6,37 +6,45 @@
 // an OPERATIONS_USER (RM) sees only their own (RLS-enforced, 0067). Clicking a
 // card opens a side panel with the case details, actions that persist + log,
 // and the case's comments. Footer surfaces SLA breaches + monthly disbursement.
+// My Day (a Manager / RM's home after login — the user, 12/12/2026) has four tabs:
+// Robo · Tracking · Service Calls · Tasks; the day is read once and held here.
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import AuthGuard from "@/components/AuthGuard";
 import AdminSidebar, { ACCENTS, SectionMark, themeStyle } from "@/components/AdminSidebar";
 import NotificationBell from "@/components/NotificationBell";
-import ReviewNotices from "@/components/ReviewNotices";
+import LoginWelcome from "@/components/LoginWelcome";
+import ReviewNotices, { useReviewNotices } from "@/components/ReviewNotices";
 import { EpcFiledList, Tranche2List } from "@/components/MyDayAlerts";
-import type { EpcFiled } from "@/lib/epc-filed";
-import type { Tranche2 } from "@/lib/tranche2";
+import { useUnreadEpcFiled, type EpcFiled } from "@/lib/epc-filed";
+import { useUnreadTranche2, type Tranche2 } from "@/lib/tranche2";
 import type { PickerLender } from "@/components/LoanLenderPickerModal";
 import Select from "@/components/ui/Select";
 import Modal, { OVERLAY } from "@/components/ui/Modal";
 import { supabase } from "@/lib/supabase";
-import { authHeaders, getBusiness, greetingName, isMainAdmin as isMainAdminUser } from "@/lib/auth";
-import { loadOpsCases, columnsFor, SOURCE_META, type OpsCase, type TeamUser, type CaseSource } from "@/lib/ops-board";
+import { GREET_KEY, authHeaders, getBusiness, greetingName, isMainAdmin as isMainAdminUser } from "@/lib/auth";
+import { loadOpsCases, patchOpsCase, columnsFor, SOURCE_META, type OpsCase, type TeamUser, type CaseSource } from "@/lib/ops-board";
 import { PERIOD_OPTIONS, inPeriod, type Period } from "@/lib/period";
 import { LOAN_LENDER_COLS, type LoanLenderRow } from "@/lib/loan-lenders";
 import { useLenders } from "@/lib/lenders";
 import { logLoanActivity } from "@/lib/loanAudit";
 import { rupeesShort } from "@/lib/money";
-import { fmtAgo } from "@/lib/dates";
+import { fmtAgo, todayIST } from "@/lib/dates";
 import { notify } from "@/lib/notify";
+import { TRACK_STAGES, type TrackStage } from "@/lib/stage-docs";
+import type { CallTask } from "@/lib/epc-calls";
 // The board's parts (./_parts): case rules, the screen state, My Day, the card, the month cards, the side-panel details, the lender pop-up.
 import { LOAN_OPENS_SCREEN, COMMENT_TBL, stageCheck, monthEnd, monthKey, outlineRank, myDayTeamIds, myDayList, myDayFor } from "./_parts/rules";
-import { tmState, saveTm } from "./_parts/tm-state";
+import { tmState, saveTm, type MyDayTab, type TasksSub } from "./_parts/tm-state";
 import { detectPendingDocs } from "./_parts/whatsapp";
 import MyDayQueue from "./_parts/MyDayQueue";
-import RobotCoach from "./_parts/RobotCoach";
+import AdminRobo from "./_parts/AdminRobo";
+import RoboTab from "./_parts/RoboTab";
+import TrackingTab from "./_parts/TrackingTab";
 import { briefsRole } from "./_parts/cc-robo";
-import EpcCalls from "./_parts/EpcCalls";
+import { epcTasks, useCallBoard, useTrackDay, type LoanTask, type TrackDay } from "./_parts/use-track-day";
+import EpcCalls, { CallPopup } from "./_parts/EpcCalls";
 import BoardCard from "./_parts/BoardCard";
 import CaseDetails, { DETAIL_COLS } from "./_parts/CaseDetails";
 import LenderPickerPopup from "./_parts/LenderPickerPopup";
@@ -47,6 +55,32 @@ import { clearReturn, rememberReturn } from "@/components/view/hooks";
 // (href; the profile views read it via components/view/hooks).
 function rememberBoardReturn(href: string) {
   rememberReturn("/admin/board", href);
+}
+
+// My Day's tabs (the user, 12/12/2026); on phones Service Calls reads "Calls".
+const MY_DAY_TABS: { key: MyDayTab; label: string; short?: string }[] = [
+  { key: "robo", label: "Robo" },
+  { key: "tracking", label: "Tracking" },
+  { key: "calls", label: "Service Calls", short: "Calls" },
+  { key: "tasks", label: "Tasks" },
+];
+const TASKS_SUBS: { key: TasksSub; label: string }[] = [
+  { key: "today", label: "Act today" },
+  { key: "attention", label: "Need your attention" },
+];
+const NO_LOANS: OpsCase[] = [];
+const TAB = "flex-1 sm:flex-none px-3.5 py-1.5 min-h-[44px] sm:min-h-0 text-[12px] font-semibold border-r border-line last:border-r-0 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-inset transition-colors motion-reduce:transition-none";
+const PILL = "px-3 py-1 min-h-[44px] sm:min-h-0 rounded-full text-[12px] font-semibold border inline-flex items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-teal-700/50 focus-visible:ring-offset-1 transition-colors motion-reduce:transition-none";
+
+/** Arrow keys / Home / End move along a tab list; focus follows (WAI-ARIA tabs). */
+function onTabKeys<K extends string>(e: React.KeyboardEvent, keys: K[], cur: K, pick: (k: K) => void, idOf: (k: K) => string) {
+  const i = keys.indexOf(cur), n = keys.length;
+  const j = e.key === "ArrowRight" ? (i + 1) % n : e.key === "ArrowLeft" ? (i - 1 + n) % n
+    : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+  if (j < 0) return;
+  e.preventDefault();
+  pick(keys[j]);
+  document.getElementById(idOf(keys[j]))?.focus();
 }
 
 export default function OpsBoardPage() {
@@ -63,6 +97,10 @@ function Inner() {
   const isMainAdmin = isMainAdminUser(me);
   const isManager = me?.role === "MANAGER";
   const canOversee = isMainAdmin || isManager; // sees owner tabs + workload strip
+  const worksMyDay = briefsRole(me?.role); // a Manager / RM — the main Admin has no day of his own
+  const meId = me?.id ?? null;
+  const meRole = me?.role ?? null;
+  const meName = greetingName(me);
 
   const [cases, setCases] = useState<OpsCase[]>([]);
   const [users, setUsers] = useState<TeamUser[]>([]);
@@ -85,17 +123,28 @@ function Inner() {
   const [boardPeriod, setBoardPeriod] = useState<Period>("month");
   const [boardFrom, setBoardFrom] = useState("");
   const [boardTo, setBoardTo] = useState("");
+  // A fresh login (its welcome still due, lib/auth GREET_KEY) opens My Day on Robo;
+  // CC Robo starts talking once the welcome has gone.
+  const [fresh] = useState(() => { try { return sessionStorage.getItem(GREET_KEY) === "1"; } catch { return false; } });
+  const [greetingOnScreen, setGreetingOnScreen] = useState(fresh);
+  const onWelcomed = useCallback(() => setGreetingOnScreen(false), []);
   // RMs / managers default to the "My Day" action queue; admins stay on the board.
   // Back from a case → the same view (and My Day's tabs / filters, see TmState).
-  const [view, setView] = useState<"myday" | "board">(() => tmState().view ?? (isMainAdmin ? "board" : "myday"));
+  const [view, setView] = useState<"myday" | "board">(() => (fresh && worksMyDay ? "myday" : tmState().view ?? (isMainAdmin ? "board" : "myday")));
   const [quick, setQuick] = useState<"none" | "myoverdue" | "unassigned" | "breaches">(() => tmState().quick ?? "none");
-  // My Day's two tabs: the day's tasks (with the coach) and the monthly EPC calls.
-  const [mtab, setMtab] = useState<"tasks" | "calls">(() => tmState().mtab ?? "tasks");
-  const [waFor, setWaFor] = useState<OpsCase | null>(null); // the coach's WhatsApp → My Day's composer
-  const waOpened = useCallback(() => setWaFor(null), []);
-  const [noteFor, setNoteFor] = useState<OpsCase | null>(null);
-  const noteOpened = useCallback(() => setNoteFor(null), []);
-  useEffect(() => { saveTm({ view, mtab, owner: myDayOwner, q, boardSrc: srcFilter, boardOwner: ownerFilter, quick }); }, [view, mtab, myDayOwner, q, srcFilter, ownerFilter, quick]);
+  // My Day's tabs; Tracking's stage (none = the first with work) and whose day; Tasks' sub-tab (none = by what's there).
+  const [mtab, setMtab] = useState<MyDayTab>(() => (fresh && worksMyDay ? "robo" : tmState().mtab ?? "robo"));
+  const [tstage, setTstage] = useState<TrackStage | null>(() => tmState().tstage ?? null);
+  const [tmember, setTmember] = useState<string | null>(() => tmState().tmember ?? null);
+  const [tsub, setTsub] = useState<TasksSub | null>(() => tmState().tsub ?? null);
+  // Once: the file / EPC to blink (CC Robo's arrow, or Back from a case).
+  const [tfocus, setTfocus] = useState<string | null>(() => tmState().tfocus ?? null);
+  const [cfocus, setCfocus] = useState<string | null>(() => tmState().cfocus ?? null);
+  useEffect(() => { saveTm({ tfocus: undefined, cfocus: undefined }); }, []);
+  const [callFor, setCallFor] = useState<CallTask | null>(null); // CC Robo's Done on an EPC call
+  useEffect(() => {
+    saveTm({ view, mtab, tstage: tstage ?? undefined, tmember: tmember ?? undefined, tsub: tsub ?? undefined, owner: myDayOwner, q, boardSrc: srcFilter, boardOwner: ownerFilter, quick });
+  }, [view, mtab, tstage, tmember, tsub, myDayOwner, q, srcFilter, ownerFilter, quick]);
   // Back on the board → a return key a case left behind (browser Back) is spent.
   useEffect(() => { clearReturn(); }, []);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -117,44 +166,52 @@ function Inner() {
 
   // force=true after any action so the board reflects the change immediately;
   // plain mount/navigation reuses the short (20s) cache to cut egress.
+  // A failed read keeps what's on screen; with nothing on screen, CC Robo says so.
+  const [loadFailed, setLoadFailed] = useState(false);
   const reload = useCallback(async (force = false) => {
-    const { cases, users } = await loadOpsCases({ force });
-    setCases(cases);
-    setUsers(users);
+    try {
+      const { cases, users, failed } = await loadOpsCases({ force });
+      setLoadFailed(!!failed);
+      if (!failed) { setCases(cases); setUsers(users); }
+    } catch { setLoadFailed(true); }
     setLoading(false);
   }, []);
 
   useEffect(() => { void reload(); }, [reload]);
 
-  // ── My Day writes (all one-shot, no polling — egress-conscious) ──
+  // ── My Day writes (all one-shot, no polling — egress-conscious). Each changes
+  // the one case on screen and in the tab's copy — no reload of every list. ──
   const nowIso = () => new Date().toISOString();
-  // Stamp "last contacted" when an RM calls / WhatsApps (preserves follow-up).
-  const stampContact = useCallback(async (c: OpsCase) => {
-    try {
-      await supabase().from("ops_case_touch").upsert(
-        { source: c.source, case_id: c.id, follow_up_at: c.followUpAt ?? null, last_contacted_at: nowIso(), updated_by: me?.id ?? null, updated_at: nowIso() },
-        { onConflict: "source,case_id" });
-      void reload(true);
-    } catch { /* non-blocking */ }
-  }, [me, reload]);
-  // Set / clear a follow-up date (preserves last-contacted).
-  const setFollowUp = useCallback(async (c: OpsCase, date: string | null) => {
-    try {
-      await supabase().from("ops_case_touch").upsert(
-        { source: c.source, case_id: c.id, follow_up_at: date, last_contacted_at: c.lastContactedAt ?? null, updated_by: me?.id ?? null, updated_at: nowIso() },
-        { onConflict: "source,case_id" });
-      void reload(true);
-    } catch { /* non-blocking */ }
-  }, [me, reload]);
+  const patchCase = useCallback((c: OpsCase, patch: Partial<OpsCase>) => {
+    setCases((cs) => cs.map((x) => (x.source === c.source && x.id === c.id ? { ...x, ...patch } : x)));
+    patchOpsCase(c.source, c.id, patch);
+  }, []);
+  // contacted → last contacted = now; followUp: the date to set (null clears; left out keeps it). True = saved.
+  const touchCase = useCallback(async (c: OpsCase, t: { contacted?: boolean; followUp?: string | null }): Promise<boolean> => {
+    const last = t.contacted ? nowIso() : c.lastContactedAt ?? null;
+    const follow = t.followUp !== undefined ? t.followUp : c.followUpAt ?? null;
+    const { error } = await supabase().from("ops_case_touch").upsert(
+      { source: c.source, case_id: c.id, follow_up_at: follow, last_contacted_at: last, updated_by: meId, updated_at: nowIso() },
+      { onConflict: "source,case_id" });
+    if (error) { notify.error("Couldn't save. Please try again."); return false; }
+    patchCase(c, { lastContactedAt: last, followUpAt: follow });
+    return true;
+  }, [meId, patchCase]);
+  // A call / WhatsApp: last contacted = now; a follow-up due today or earlier is met
+  // (a later one the RM chose stays).
+  const stampContact = useCallback((c: OpsCase) => {
+    const due = !!c.followUpAt && c.followUpAt <= todayIST();
+    return touchCase(c, due ? { contacted: true, followUp: null } : { contacted: true });
+  }, [touchCase]);
+  const setFollowUp = useCallback((c: OpsCase, date: string | null) => touchCase(c, { followUp: date }), [touchCase]);
   // Add a note = a comment on the case (visible to everyone, same store).
   const addNote = useCallback(async (c: OpsCase, text: string) => {
     const meta = COMMENT_TBL[c.source];
     if (!meta || !text.trim()) return;
-    try {
-      await supabase().from(meta.table).insert({ [meta.key]: c.id, author_id: me?.id ?? null, author_name: me?.contact_name ?? "Admin", comment_text: text.trim() });
-      void reload(true);
-    } catch { /* non-blocking */ }
-  }, [me, reload]);
+    const { error } = await supabase().from(meta.table).insert({ [meta.key]: c.id, author_id: me?.id ?? null, author_name: me?.contact_name ?? "Admin", comment_text: text.trim() });
+    if (error) { notify.error("Couldn't save the comment. Please try again."); return; }
+    patchCase(c, { commentCount: c.commentCount + 1 });
+  }, [me, patchCase]);
 
   useEffect(() => { try { localStorage.setItem("opsboard.target", String(target)); } catch { /* ignore */ } }, [target]);
   useEffect(() => { try { localStorage.setItem("opsboard.epcTarget", String(epcTarget)); } catch { /* ignore */ } }, [epcTarget]);
@@ -428,10 +485,85 @@ function Inner() {
   // Open a case from My Day; its page's back link returns here.
   const openCase = (href: string) => { rememberBoardReturn(href); router.push(href); };
   // Today in IST ("YYYY-MM-DD") — for follow-up due/overdue comparisons.
-  const todayStr = useMemo(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date()), []);
-  // My Day's list (rules.myDayList) and the overseer's owner control on it.
-  const myDay = useMemo(() => myDayList(cases, myTeamIds, canOversee, todayStr, sla), [cases, myTeamIds, canOversee, todayStr, sla]);
-  const myDayScoped = useMemo(() => myDayFor(myDay, myDayOwner, me?.id ?? null, canOversee), [myDay, myDayOwner, me, canOversee]);
+  const todayStr = todayIST(); // each render: a tab left open overnight moves to the new day
+  // Tasks → Act today's list (rules.myDayList) and the overseer's owner control on it.
+  const dayList = useMemo(() => myDayList(cases, myTeamIds, canOversee, todayStr, sla), [cases, myTeamIds, canOversee, todayStr, sla]);
+  const myDayScoped = useMemo(() => myDayFor(dayList, myDayOwner, meId, canOversee), [dayList, myDayOwner, meId, canOversee]);
+
+  // ── My Day's day (lib/track-day): made once a day and held here for Robo, Tracking
+  // and Service Calls — a tab switch never reads again. ──
+  const myDayTabs = isMainAdmin || worksMyDay ? MY_DAY_TABS : MY_DAY_TABS.filter((t) => t.key === "tasks");
+  const mtabShown = myDayTabs.some((t) => t.key === mtab) ? mtab : myDayTabs[0].key;
+  const onTracking = view === "myday" && mtabShown === "tracking";
+  const casesReady = !loading && !loadFailed;
+  const trackMe = useMemo(() => (meId ? { id: meId, role: meRole } : null), [meId, meRole]);
+  const myDay = useTrackDay({ member: worksMyDay ? meId : null, me: trackMe, cases, users, casesReady, todayStr, onTouch: touchCase });
+  // Tracking's "whose day": a Manager → himself + his RMs; the main Admin → every Manager / RM.
+  const trackMembers = useMemo(() => {
+    const people = boardPeople.map((u) => ({ id: u.id, name: u.name }));
+    if (isMainAdmin) return people;
+    return isManager && meId ? [{ id: meId, name: "Me" }, ...people] : [];
+  }, [boardPeople, isMainAdmin, isManager, meId]);
+  const shown = tmember && trackMembers.some((m) => m.id === tmember) ? tmember : worksMyDay ? meId : trackMembers[0]?.id ?? null;
+  // Someone else's day: read only, and read only while Tracking shows it.
+  const theirDay = useTrackDay({ member: onTracking && shown !== meId ? shown : null, me: trackMe, cases, users, casesReady, todayStr, onTouch: touchCase });
+  // The cases come first: while they load (or could not load), the day says so.
+  const casesFailed = loadFailed && !cases.length;
+  const retryCases = useCallback(() => { setLoading(true); void reload(true); }, [reload]);
+  const withCases = (d: TrackDay): TrackDay => (casesFailed ? { ...d, status: "failed", retry: retryCases } : loading ? { ...d, status: "loading" } : d);
+  const roboDay = withCases(myDay);
+  const trackDay = withCases(shown && shown !== meId ? theirDay : myDay);
+  const stageShown: TrackStage = tstage ?? trackDay.stages.find((g) => g.tasks.some((t) => !t.done))?.key ?? "second";
+  // The EPC service calls board (one read a day), for CC Robo and Service Calls.
+  const calls = useCallBoard(view === "myday" && (worksMyDay || isMainAdmin));
+  const fixedKey = myDay.epcIds.join(",");
+  const fixedEpcs = useMemo(() => (fixedKey ? fixedKey.split(",") : []), [fixedKey]);
+  const roboCalls = useMemo(() => epcTasks(calls.board, meId, todayStr, fixedEpcs), [calls.board, meId, todayStr, fixedEpcs]);
+  const roboMe = useMemo(() => ({ id: meId ?? "", name: meName, role: meRole }), [meId, meName, meRole]);
+  // CC Robo's arrows: a file → Tracking at its stage (my own day), an EPC → Service Calls.
+  const openFile = useCallback((t: LoanTask) => {
+    setTmember(meId); setTstage(t.stage); setTfocus(t.c?.id ?? null); setMtab("tracking");
+  }, [meId]);
+  const openCall = useCallback((id: string) => { setCfocus(id); setMtab("calls"); }, []);
+  // Message EPC → the loan's Partner Portal messages; Back comes to My Day, the file blinking.
+  const messageEpc = useCallback((t: LoanTask) => {
+    const id = t.c?.id ?? t.pick.case_id;
+    if (!id) return;
+    const to = `/admin/app/${id}/messages`;
+    saveTm({ tfocus: id });
+    rememberBoardReturn(to);
+    router.push(to);
+  }, [router]);
+  // A blink is once: gone a moment after it shows, or when its tab is left.
+  const trackStatus = trackDay.status;
+  useEffect(() => {
+    if (!tfocus) return;
+    if (!onTracking) { setTfocus(null); return; }
+    if (trackStatus !== "ready") return;
+    const t = setTimeout(() => setTfocus(null), 3000);
+    return () => clearTimeout(t);
+  }, [tfocus, onTracking, trackStatus]);
+  const onCalls = view === "myday" && mtabShown === "calls";
+  const callsIn = !!calls.board;
+  useEffect(() => {
+    if (!cfocus) return;
+    if (!onCalls) { setCfocus(null); return; }
+    if (!callsIn) return;
+    const t = setTimeout(() => setCfocus(null), 3000);
+    return () => clearTimeout(t);
+  }, [cfocus, onCalls, callsIn]);
+
+  // Tasks → Need your attention: what EPCs did on their portal and the admin's
+  // decisions, counted here for the sub-tab's badge (from the cases already loaded).
+  const filedAll = useMemo(() => cases.map((c) => c.filed).filter((f): f is EpcFiled => !!f), [cases]);
+  const t2All = useMemo(() => cases.map((c) => c.tranche2).filter((t): t is Tranche2 => !!t), [cases]);
+  const teamLoans = useMemo(() => (isMainAdmin ? NO_LOANS : cases.filter((c) => c.source === "loan")), [cases, isMainAdmin]); // his own decisions aren't for him
+  const filedUnread = useUnreadEpcFiled(filedAll);
+  const t2Unread = useUnreadTranche2(t2All);
+  const decisions = useReviewNotices(teamLoans);
+  const needCount = filedUnread.length + t2Unread.length + decisions.list.length;
+  const tsubShown: TasksSub = tsub ?? (needCount > 0 ? "attention" : "today");
+  const tabsId = useId();
 
   const ownerTabs = useMemo(
     () => [
@@ -476,8 +608,18 @@ function Inner() {
     return { id: u.id, name: u.name, wip, done, oldest: wipCases.reduce((m, c) => Math.max(m, c.tatDays), 0) };
   }), [workloadPeople, cases, thisMonthKey, srcFilter]);
 
+  // The tabs that need the cases themselves (Tasks, the main Admin's Robo): loading / could not load.
+  const casesGate = loading ? <p className="text-text-muted">Loading…</p>
+    : casesFailed ? (
+      <p className="text-[13px] text-danger-ink">
+        Couldn&rsquo;t load. <button type="button" onClick={retryCases} className="font-semibold underline hover:no-underline">Try again</button>
+      </p>
+    ) : null;
+
   return (
     <div className="min-h-screen lg:flex" style={{ ...themeStyle("board"), backgroundColor: "#fff" }}>
+      {/* The welcome right after a login: a Manager / RM lands here (lib/auth). */}
+      <LoginWelcome onDone={onWelcomed} />
       <AdminSidebar active="board" />
       {/* Fixed-height app shell: the page itself doesn't scroll — the board and
           the side panel each scroll in their own container (no scroll bleed). */}
@@ -587,45 +729,91 @@ function Inner() {
           {/* Kanban — its own scroll container. */}
           <div className="flex-1 overflow-auto p-4 sm:p-6">
             {view === "myday" ? (
-              loading ? <p className="text-text-muted">Loading…</p> : (
-                <>
-                <div className="inline-flex border border-line rounded-lg overflow-hidden mb-4" role="tablist" aria-label="My Day">
-                  {([["tasks", "Tasks"], ["calls", "EPC Calls"]] as const).map(([k, label]) => (
-                    <button key={k} type="button" role="tab" aria-selected={mtab === k} onClick={() => setMtab(k)}
-                      className={["px-3.5 py-1.5 text-[12px] font-semibold border-r border-line last:border-r-0", mtab === k ? "bg-teal-700 text-white" : "text-text-mid bg-white hover:bg-bg-tint"].join(" ")}>
-                      {label}
-                    </button>
-                  ))}
+              <>
+                {/* My Day's tabs — outside the cases' Loading gate: each tab shows its own. */}
+                <div role="tablist" aria-label="My Day" className="flex sm:inline-flex border border-line rounded-lg overflow-hidden mb-4">
+                  {myDayTabs.map((t) => {
+                    const on = mtabShown === t.key;
+                    return (
+                      <button key={t.key} type="button" role="tab" id={`${tabsId}-${t.key}`} aria-selected={on} aria-controls={`${tabsId}-panel`} tabIndex={on ? 0 : -1}
+                        onClick={() => setMtab(t.key)}
+                        onKeyDown={(e) => onTabKeys(e, myDayTabs.map((x) => x.key), mtabShown, setMtab, (k) => `${tabsId}-${k}`)}
+                        className={[TAB, on ? "bg-teal-700 text-white focus-visible:ring-white/80" : "text-text-mid bg-white hover:bg-bg-tint focus-visible:ring-teal-700/50"].join(" ")}>
+                        {t.short ? <><span className="sm:hidden">{t.short}</span><span className="hidden sm:inline">{t.label}</span></> : t.label}
+                      </button>
+                    );
+                  })}
                 </div>
-                {mtab === "calls" ? (
-                  <EpcCalls meId={me?.id ?? null} todayStr={todayStr} />
-                ) : (
-                <>
-                <RobotCoach items={myDayScoped} name={greetingName(me)} meId={me?.id ?? null} showTeam={canOversee} autoBrief={briefsRole(me?.role)} todayStr={todayStr}
-                  onOpen={openCase} onWhatsApp={setWaFor} onComment={setNoteFor} onOpenCalls={() => setMtab("calls")} />
-                {/* The admin's approvals / send-backs — for the team, not the admin who made them. */}
-                {!isMainAdmin && <ReviewNotices loans={cases.filter((c) => c.source === "loan")} onOpen={openCase} />}
-                <EpcFiledList items={cases.map((c) => c.filed).filter((f): f is EpcFiled => !!f)} onOpen={openCase} />
-                <Tranche2List items={cases.map((c) => c.tranche2).filter((t): t is Tranche2 => !!t)} onOpen={openCase} />
-                <MyDayQueue items={myDayScoped} q={q} onSearch={setQ} showOwner={canOversee}
-                  defaultSrc={canOversee ? "epc" : "loan"} rmName={me?.contact_name || greetingName(me) || "Capital Craft"}
-                  todayStr={todayStr} onStampContact={(c) => void stampContact(c)} onSetFollowUp={(c, d) => void setFollowUp(c, d)}
-                  onAddNote={(c, t) => void addNote(c, t)} onDetectDocs={detectPendingDocs}
-                  ownerControl={canOversee ? (
-                    <select value={myDayOwner} onChange={(e) => setMyDayOwner(e.target.value)}
-                      className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-[12px] font-medium text-text outline-none focus:border-teal-700 cursor-pointer">
-                      <option value="all">Everyone</option>
-                      <option value="unassigned">Unassigned</option>
-                      {isManager && <option value="me">Me</option>}
-                      {boardPeople.map((r) => (<option key={r.id} value={r.id}>{r.name}</option>))}
-                    </select>
-                  ) : undefined}
-                  waFor={waFor} onWaOpened={waOpened} noteFor={noteFor} onNoteOpened={noteOpened}
-                  onOpen={openCase} />
-                </>
-                )}
-                </>
-              )
+                <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${mtabShown}`}>
+                  {mtabShown === "robo" ? (
+                    isMainAdmin ? (casesGate ?? <AdminRobo items={cases} name={meName} meId={meId} todayStr={todayStr} onOpen={openCase} />)
+                    : (
+                      <RoboTab me={roboMe} todayStr={todayStr} ready={!greetingOnScreen} day={roboDay} calls={roboCalls}
+                        callsState={calls.board ? "ready" : calls.error ? "failed" : "loading"}
+                        onOpenFile={openFile} onOpenCall={openCall} onLogCall={(t: CallTask) => setCallFor(t)} onMessageEpc={messageEpc} />
+                    )
+                  ) : mtabShown === "tracking" ? (
+                    <TrackingTab todayStr={todayStr} day={trackDay} members={trackMembers} member={shown} onMember={setTmember}
+                      stage={stageShown} onStage={setTstage} focus={tfocus}
+                      onView={(t) => {
+                        const id = t.pick.case_id;
+                        if (!id) return;
+                        saveTm({ tfocus: id }); // Back: the file blinks
+                        openCase(`${t.c?.href ?? `/admin/app/${id}/view`}?tab=${TRACK_STAGES.find((s) => s.key === t.stage)!.tab}`);
+                      }}
+                      onMessageEpc={messageEpc} />
+                  ) : mtabShown === "calls" ? (
+                    <EpcCalls meId={meId} todayStr={todayStr} board={calls.board} error={calls.error} fixed={fixedEpcs} focusEpc={cfocus} onCall={calls.addCall} />
+                  ) : (
+                    <>
+                      {/* Tasks: Act today (the ranked list) · Need your attention (EPCs' submits, admin decisions, 2nd tranche). */}
+                      <div role="tablist" aria-label="Tasks" className="flex items-center gap-1.5 flex-wrap mb-4">
+                        {TASKS_SUBS.map((t) => {
+                          const on = tsubShown === t.key;
+                          return (
+                            <button key={t.key} type="button" role="tab" id={`${tabsId}-sub-${t.key}`} aria-selected={on} aria-controls={`${tabsId}-sub-panel`} tabIndex={on ? 0 : -1}
+                              onClick={() => setTsub(t.key)}
+                              onKeyDown={(e) => onTabKeys(e, TASKS_SUBS.map((x) => x.key), tsubShown, setTsub, (k) => `${tabsId}-sub-${k}`)}
+                              className={[PILL, on ? "bg-teal-700 text-white border-teal-700" : "bg-white text-text-mid border-line hover:bg-bg-tint"].join(" ")}>
+                              {t.label}
+                              {t.key === "attention" && needCount > 0 && (
+                                <span className={["min-w-[18px] h-[18px] px-1 rounded-full text-[10.5px] font-bold leading-[18px] text-center", on ? "bg-white text-teal-800" : "bg-red-600 text-white"].join(" ")}>{needCount}</span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div role="tabpanel" id={`${tabsId}-sub-panel`} aria-labelledby={`${tabsId}-sub-${tsubShown}`}>
+                        {casesGate ?? (tsubShown === "today" ? (
+                          <MyDayQueue items={myDayScoped} q={q} onSearch={setQ} showOwner={canOversee}
+                            defaultSrc={canOversee ? "epc" : "loan"} rmName={me?.contact_name || meName || "Capital Craft"}
+                            todayStr={todayStr} onStampContact={(c) => void stampContact(c)} onSetFollowUp={(c, d) => void setFollowUp(c, d)}
+                            onAddNote={(c, t) => void addNote(c, t)} onDetectDocs={detectPendingDocs}
+                            ownerControl={canOversee ? (
+                              <select value={myDayOwner} onChange={(e) => setMyDayOwner(e.target.value)} aria-label="Whose tasks"
+                                className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-[12px] font-medium text-text outline-none focus:border-teal-700 cursor-pointer">
+                                <option value="all">Everyone</option>
+                                <option value="unassigned">Unassigned</option>
+                                {isManager && <option value="me">Me</option>}
+                                {boardPeople.map((r) => (<option key={r.id} value={r.id}>{r.name}</option>))}
+                              </select>
+                            ) : undefined}
+                            onOpen={openCase} />
+                        ) : (
+                          <>
+                            {needCount === 0 && (
+                              <div className="text-[13px] text-text-muted border border-dashed border-line rounded-lg p-10 text-center">Nothing needs your attention right now.</div>
+                            )}
+                            {!isMainAdmin && <ReviewNotices notices={decisions.list} onMarkAll={decisions.markAll} onOpen={openCase} />}
+                            <EpcFiledList unread={filedUnread} onOpen={openCase} />
+                            <Tranche2List unread={t2Unread} onOpen={openCase} />
+                          </>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </>
             ) : (
             <>
             {!canOversee && !loading && <MyMonthCard cases={cases} srcFilter={srcFilter} me={me} thisMonthKey={thisMonthKey} />}
@@ -815,6 +1003,13 @@ function Inner() {
           </Modal>
         );
       })()}
+
+      {/* CC Robo's Done on an EPC call — the Service Calls pop-up. */}
+      {callFor && (
+        <CallPopup t={callFor} mode="done" todayStr={todayStr}
+          onSaved={(c) => { calls.addCall(c); setCallFor(null); notify.success("Saved"); }}
+          onClose={() => setCallFor(null)} />
+      )}
 
       {/* Inline loan lender / decision popup — same modal the loan page uses. */}
       {picker && (

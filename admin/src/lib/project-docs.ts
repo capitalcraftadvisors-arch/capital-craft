@@ -16,6 +16,7 @@ import { authHeaders, getBusiness } from "./auth";
 import { getCached, setCached } from "./list-cache";
 import { fmtDateIST } from "./dates";
 import { LOAN_PATH_COLUMNS } from "./loan-doc-checklist";
+import { EXTRA_TRANCHE1_DOCS } from "./stage-docs";
 import { openWhatsApp } from "./wa-link";
 import type { ProjectRow } from "./projects";
 
@@ -57,6 +58,7 @@ const LOAN_CATEGORY_LABEL: Record<string, string> = {
   disbursement_advice: "Disbursement advice", feasibility_report: "Feasibility report", mmr_advance_receipt: "Advance receipt",
   completion_invoice: "Completion invoice", completion_report: "Completion report", completion_plant_photo: "Plant photo",
   completion_panel_photo: "Panel photo", completion_inverter_photo: "Inverter photo", completion_meter_photo: "Meter photo",
+  ...Object.fromEntries(EXTRA_TRANCHE1_DOCS.map((d) => [d.category, d.label])),
   other: "Other document",
 };
 function pretty(c: string): string {

@@ -6,6 +6,7 @@
 import { useState } from "react";
 import { FilterTabs, ListCard, ListTitle, ListToolbar, SearchBox, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
 import { borrower, fmtDateTimeOrBlank, stage4, statusChangedAt, type AppRow } from "./rows";
+import StepTracker, { type TrackerStep } from "@/components/StepTracker";
 
 // ── Loan Case Tracking ────────────────────────────────────────────────────────
 const STEPS = ["Submitted", "Under review", "Approved", "1st tranche", "2nd tranche"] as const;
@@ -65,7 +66,7 @@ export function CaseTracking({ loans, loading, onOpenCase }: {
                       <div className="text-[11.5px] text-text-muted">{r.loan_display_id || "—"}</div>
                     </td>
                     <td className="px-3 py-3.5 align-middle">
-                      {n < 0 ? <span className="inline-block px-2 py-1 rounded-[6px] text-[11px] font-semibold bg-red-50 text-red-700">Rejected</span> : <Tracker done={n} />}
+                      {n < 0 ? <span className="inline-block px-2 py-1 rounded-[6px] text-[11px] font-semibold bg-red-50 text-red-700">Rejected</span> : <StepTracker steps={trackerSteps(n)} tone="navy" ariaLabel={`${n} of ${STEPS.length} steps done`} />}
                     </td>
                     <td className="px-3 py-3.5 align-middle whitespace-nowrap font-semibold text-cc-ink">
                       {n < 0 ? "Rejected" : n === 5 ? "Completed" : n === 0 ? "Draft" : STEPS[n]}
@@ -81,22 +82,6 @@ export function CaseTracking({ loans, loading, onOpenCase }: {
   );
 }
 
-/** Five steps on one line: done in green, the current one ringed. */
-function Tracker({ done }: { done: number }) {
-  return (
-    <ol className="flex items-start" aria-label={`${done} of ${STEPS.length} steps done`}>
-      {STEPS.map((s, i) => {
-        const ok = i < done, now = i === done;
-        return (
-          <li key={s} className={"flex flex-col items-center min-w-0 " + (i < STEPS.length - 1 ? "flex-1" : "")}>
-            <div className="w-full flex items-center">
-              <span className={["w-3 h-3 rounded-full shrink-0", ok ? "bg-cc-green" : now ? "bg-white ring-2 ring-navy" : "bg-line"].join(" ")} />
-              {i < STEPS.length - 1 && <span className={"h-0.5 flex-1 mx-1 rounded-full " + (i < done - 1 ? "bg-cc-green" : "bg-line")} />}
-            </div>
-            <span className={["self-start mt-1 text-[10.5px] whitespace-nowrap", ok || now ? "text-text-mid" : "text-text-muted"].join(" ")}>{s}</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
+/** Five steps on one line (components/StepTracker): done in green, the current one ringed. */
+const trackerSteps = (done: number): TrackerStep[] =>
+  STEPS.map((s, i) => ({ key: s, label: s, state: i < done ? "done" : i === done ? "current" : "todo" }));

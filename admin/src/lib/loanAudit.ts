@@ -21,7 +21,10 @@ export type LoanAction =
   | "approved"
   | "rejected"
   | "status_change"
-  | "field_edit";
+  | "field_edit"
+  // My Day → Tracking (0156)
+  | "epc_called"
+  | "doc_by_hand";
 
 type Extra = { step?: number | null; detail?: string | null };
 

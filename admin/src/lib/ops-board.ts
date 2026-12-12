@@ -11,7 +11,7 @@
 import { supabase } from "./supabase";
 import { getBusiness } from "./auth";
 import { isUndefinedColumn } from "./optional-column";
-import { getCached, setCached, invalidate } from "./list-cache";
+import { getCached, setCached, invalidate, updateCached } from "./list-cache";
 import { REVIEW_COLS, loanReviews, type LoanReview } from "./review";
 import { TRANCHE2_COLS, publishTranche2, tranche2Of, type Tranche2 } from "./tranche2";
 import { EPC_FILED_COLS, epcFiledOf, publishEpcFiled, type EpcFiled } from "./epc-filed";
@@ -108,6 +108,12 @@ export type OpsCase = {
   followUpAt: string | null;      // "YYYY-MM-DD" call-back date (ops_case_touch)
   lastContactedAt: string | null; // ISO — when an RM last called / WhatsApp'd
   href: string;
+  createdBy?: string | null; // loans: "epc" (the EPC's own application) | "admin"
+  epcId?: string | null;      // loans: the EPC behind the file
+  epcTrade?: string | null;   // loans: the EPC's business name only (never a person's — said aloud by CC Robo)
+  epcMobile?: string | null;  // loans: the EPC's contact number (Tracking → Called EPC on a phone)
+  attentionAt?: string | null; // loans: when the team last sent the EPC a Partner Portal message
+  rawStatus?: string | null; // loans: the application's own status (a "draft" isn't submitted yet)
   reviews?: LoanReview[]; // loans: the admin's checks (approval, 1st / 2nd disbursement)
   tranche2?: Tranche2 | null; // loans: 2nd-tranche documents from the EPC, 2nd not paid (0125)
   filed?: EpcFiled | null;    // loans + insurance: submitted by the EPC in the last 14 days (0147)
@@ -231,9 +237,9 @@ function loanLenderLabel(rows: Record<string, any>[]): string | null {
   return (pick.lender_label || pick.lender_key || null) as string | null;
 }
 
-// `force` bypasses the short cache — the board passes it after every action so
-// the user sees fresh data immediately; plain navigation to the board reuses a
-// result up to 20s old to cut egress.
+// `force` bypasses the cache — the board passes it after a stage move so the user
+// sees fresh data immediately; plain navigation (Back from a file) reuses a result
+// up to 10 minutes old, and small writes patch it in place (patchOpsCase).
 // After a loan's state changes (approve / reject / abort / docs-sent / hold…),
 // clear EVERY cached view that shows it — the Task Manager board and the admin
 // Loans list (the KPI tiles are worked out from that list) — so all of them
@@ -252,15 +258,20 @@ type TeamRow = { id: string; contact_name: string | null; role: string | null; p
 type EpcLenderRow = { business_id: string; docs_given: boolean | null; approved: boolean | null; rejected: boolean | null };
 type TouchRow = { source: string; case_id: string; follow_up_at: string | null; last_contacted_at: string | null };
 
-/** Keep the last load fresh for the next screen: CC Robo's briefing on the console
- *  hands over to My Day a moment later, which then reuses it instead of reading again. */
-export function keepOpsCases(): void {
-  const key = `opscases.${getBusiness()?.id ?? "anon"}`;
-  const v = getCached<{ cases: OpsCase[]; users: TeamUser[] }>(key, 10 * 60_000);
-  if (v) setCached(key, v);
+/** How long My Day reuses its read (Back from a file, another tab of My Day). */
+const OPS_TTL = 10 * 60_000;
+
+/** Change one case where it is already held — the page's list and the cached copy —
+ *  after a small write (contact stamp, follow-up date, comment), instead of reading
+ *  every table again. */
+export function patchOpsCase(source: CaseSource, id: string, patch: Partial<OpsCase>): void {
+  updateCached<{ cases: OpsCase[]; users: TeamUser[] }>(`opscases.${getBusiness()?.id ?? "anon"}`, (v) => ({
+    ...v, cases: v.cases.map((c) => (c.source === source && c.id === id ? { ...c, ...patch } : c)),
+  }));
 }
 
-export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ cases: OpsCase[]; users: TeamUser[] }> {
+/** failed: a read went wrong — the list is NOT "nothing to do" and isn't cached. */
+export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ cases: OpsCase[]; users: TeamUser[]; failed?: boolean }> {
   const db = supabase();
   const nowISO = new Date().toISOString(); // active cases → current month
   const me = getBusiness();
@@ -269,7 +280,7 @@ export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ ca
 
   const cacheKey = `opscases.${myId ?? "anon"}`;
   if (!opts.force) {
-    const cached = getCached<{ cases: OpsCase[]; users: TeamUser[] }>(cacheKey, 20000);
+    const cached = getCached<{ cases: OpsCase[]; users: TeamUser[] }>(cacheKey, OPS_TTL);
     if (cached) return cached;
   }
 
@@ -277,7 +288,7 @@ export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ ca
     // lead_owner_name arrives with migration 0074. Until it exists in prod the
     // select must not fail (42703 = undefined column) — retry without it.
     (async () => {
-      const LOAN_COLS = `id, borrower_name, aadhaar_name, borrower_mobile, loan_amount, loan_amount_required, status, created_at, submitted_at, docs_sent_at, hold_at, approved_at, rejected_at, rfd_at, first_disbursement_amount, second_disbursement_amount, first_disbursement_date, second_disbursement_date, aborted_at, updated_at, review_notes, assigned_to_user_id, epc_business_id, ${REVIEW_COLS}`;
+      const LOAN_COLS = `id, borrower_name, aadhaar_name, borrower_mobile, loan_amount, loan_amount_required, status, created_by, approved_lender, attention_raised_at, created_at, submitted_at, docs_sent_at, hold_at, approved_at, rejected_at, rfd_at, first_disbursement_amount, second_disbursement_amount, first_disbursement_date, second_disbursement_date, aborted_at, updated_at, review_notes, assigned_to_user_id, epc_business_id, ${REVIEW_COLS}`;
       const sel = (cols: string) => db.from("epc_applications").select(cols);
       // tranche2_* (0125) and epc_submitted_at (0147) — same fallback until they are everywhere.
       const withT2 = await sel(`${LOAN_COLS}, lead_owner_name, ${TRANCHE2_COLS}, ${EPC_FILED_COLS}`);
@@ -304,6 +315,10 @@ export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ ca
     db.from("ops_case_touch").select("source, case_id, follow_up_at, last_contacted_at"),
   ]);
 
+  if ([loans, lenders, insurance, leads, epcs, epcLenders, team, loanComments, epcComments, leadComments, touches].some((r) => r.error)) {
+    return { cases: [], users: [], failed: true };
+  }
+
   const users: TeamUser[] = ((team.data ?? []) as TeamRow[]).map((u) => ({ id: u.id, name: u.contact_name || "(unnamed)", role: u.role, parentUserId: u.parent_user_id ?? null }));
   const nameOf = new Map(users.map((u) => [u.id, u.name]));
 
@@ -315,9 +330,11 @@ export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ ca
   // EPC id → display name (reused from the epc_business fetch above; approved
   // EPCs that own loans are included, so no extra query needed).
   const epcNameById = new Map<string, string>();
+  const epcInfoById = new Map<string, { trade: string | null; mobile: string | null }>();
   for (const r of (epcs.data ?? []) as Row[]) {
     const nm = r.trade_name || r.legal_name || r.contact_name;
     if (nm) epcNameById.set(r.id, nm);
+    epcInfoById.set(r.id, { trade: r.trade_name || null, mobile: r.contact_mobile || null });
   }
   const epcLenderBy = new Map<string, { docs: boolean; approved: boolean; rejected: boolean }>();
   for (const r of (epcLenders.data ?? []) as EpcLenderRow[]) {
@@ -385,6 +402,12 @@ export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ ca
       followUpAt: touchBy.get(`loan:${r.id}`)?.followUpAt ?? null,
       lastContactedAt: touchBy.get(`loan:${r.id}`)?.lastContactedAt ?? null,
       href: `/admin/app/${r.id}/view`,
+      createdBy: r.created_by ?? null,
+      epcId: r.epc_business_id ?? null,
+      epcTrade: (r.epc_business_id ? epcInfoById.get(r.epc_business_id)?.trade : null) ?? null,
+      epcMobile: (r.epc_business_id ? epcInfoById.get(r.epc_business_id)?.mobile : null) ?? null,
+      attentionAt: r.attention_raised_at ?? null,
+      rawStatus: r.status ?? null,
       reviews: loanReviews(r),
       tranche2: tranche2Of(r, r.aadhaar_name || r.borrower_name || "—", epcName),
       filed: epcFiledOf(r, "loan", r.aadhaar_name || r.borrower_name || "—", epcName),
@@ -407,7 +430,7 @@ export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ ca
       outcome: column === "issued" ? "approved" : column === "rejected" ? "rejected" : null,
       stageHours: hoursSince(r.updated_at),
       tatDays: daysSince(r.updated_at),
-      idleDays: daysSince(r.updated_at), onHold: r.status === "hold", blocker: null,
+      idleDays: daysSince(latest([r.updated_at, touchBy.get(`insurance:${r.id}`)?.lastContactedAt])), onHold: r.status === "hold", blocker: null,
       createdAt: r.created_at ?? r.updated_at ?? null,
       boardDate: (column === "issued" || column === "rejected") ? (r.updated_at ?? nowISO) : nowISO,
       disbursed: 0, disbursedThisMonthAt: null, tranches: [],
@@ -434,12 +457,12 @@ export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ ca
       ownerName: r.assigned_to_user_id ? nameOf.get(r.assigned_to_user_id) ?? null : null,
       leadOwnerName: r.lead_owner_name ?? null,
       epcName: r.epc_name_custom || (r.epc_business_id ? epcNameById.get(r.epc_business_id) : null) || null,
-      lender: r.epc_name_custom || null,
+      lender: null,
       statusLabel: label, column, allColumn: allColumnFor("lead", column, r),
       outcome: column === "converted" ? "approved" : null,
       stageHours: hoursSince(r.reviewed_at || r.created_at),
       tatDays: daysSince(r.created_at),
-      idleDays: daysSince(r.reviewed_at || r.created_at), onHold: false, blocker: null,
+      idleDays: daysSince(latest([r.reviewed_at || r.created_at, touchBy.get(`lead:${r.id}`)?.lastContactedAt])), onHold: false, blocker: null,
       createdAt: r.created_at ?? null,
       boardDate: column === "converted" ? (r.reviewed_at ?? r.created_at ?? nowISO) : nowISO,
       disbursed: 0, disbursedThisMonthAt: null, tranches: [],
@@ -466,7 +489,7 @@ export async function loadOpsCases(opts: { force?: boolean } = {}): Promise<{ ca
       outcome: column === "approved" ? "approved" : column === "rejected" ? "rejected" : null,
       stageHours: hoursSince(r.updated_at),
       tatDays: daysSince(r.updated_at),
-      idleDays: daysSince(r.updated_at), onHold: r.status === "on_hold", blocker: null,
+      idleDays: daysSince(latest([r.updated_at, touchBy.get(`epc:${r.id}`)?.lastContactedAt])), onHold: r.status === "on_hold", blocker: null,
       createdAt: r.created_at ?? r.updated_at ?? null,
       boardDate: (column === "approved" || column === "rejected") ? (r.updated_at ?? nowISO) : nowISO,
       disbursed: 0, disbursedThisMonthAt: null, tranches: [],

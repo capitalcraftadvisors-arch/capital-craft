@@ -2,27 +2,32 @@
 
 // My Day: the admin's approvals and send-backs on the team's loans that aren't
 // read yet. Built from the cases My Day already loaded (no extra request); the
-// read state is shared with the bell (lib/notif-seen).
+// read state is shared with the bell (lib/notif-seen). The page holds the list
+// (useReviewNotices) for Tasks → Need your attention's badge (12/12/2026).
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { fmtDate } from "@/lib/dates";
-import { REVIEW_LABEL, reviewNotices, type LoanReview } from "@/lib/review";
+import { REVIEW_LABEL, reviewNotices, type LoanReview, type ReviewNotice } from "@/lib/review";
 import { markNotifSeen, notifSeen, onNotifSeen } from "@/lib/notif-seen";
 import { AlertSection } from "@/components/MyDayAlerts";
 
-export default function ReviewNotices({ loans, onOpen }: {
-  loans: { id: string; name: string; reviews?: LoanReview[] }[];
-  onOpen: (href: string) => void;
-}) {
+/** The admin's decisions not read yet, and Mark all read. */
+export function useReviewNotices(loans: { id: string; name: string; reviews?: LoanReview[] }[]) {
   const [seen, setSeen] = useState(notifSeen);
   useEffect(() => onNotifSeen(setSeen), []);
+  const list = useMemo(() => reviewNotices(loans).filter((n) => new Date(n.at).getTime() > seen), [loans, seen]);
+  const markAll = useCallback(() => setSeen(markNotifSeen()), []);
+  return { list, markAll };
+}
 
-  const list = reviewNotices(loans).filter((n) => new Date(n.at).getTime() > seen);
-  if (!list.length) return null;
+export default function ReviewNotices({ notices, onMarkAll, onOpen }: {
+  notices: ReviewNotice[]; onMarkAll: () => void; onOpen: (href: string) => void;
+}) {
+  if (!notices.length) return null;
 
   return (
-    <AlertSection title="Admin decisions" count={list.length} onMarkAll={() => setSeen(markNotifSeen())}>
-        {list.map((n) => {
+    <AlertSection title="Admin decisions" count={notices.length} onMarkAll={onMarkAll} defaultOpen>
+        {notices.map((n) => {
           const ok = n.status === "approved";
           return (
             <li key={n.loanId + n.item}>

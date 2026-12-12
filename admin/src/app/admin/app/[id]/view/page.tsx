@@ -45,6 +45,8 @@ import { fmtDate, fmtDateTime } from "@/lib/dates";
 import { fmtRupees } from "@/lib/money";
 import { initialsOf } from "@/lib/names";
 import { invalidateLoanBoards } from "@/lib/ops-board";
+import { noteTrackDocs } from "@/lib/track-day";
+import { EXTRA_TRANCHE1_DOCS } from "@/lib/stage-docs";
 import { notify } from "@/lib/notify";
 import { askConfirm } from "@/lib/confirm";
 import {
@@ -222,6 +224,8 @@ function Inner() {
     return loan.epc_business.trade_name || loan.epc_business.legal_name || loan.epc_business.contact_name || "—";
   }, [loan]);
   const docGroups = useMemo(() => (loan ? buildLoanDocGroups(loan, docs) : []), [loan, docs]);
+  // My Day → Tracking: this file's bar follows what the profile sees (no request).
+  useEffect(() => { if (loan) noteTrackDocs(loan, docs.map((d) => d.category)); }, [loan, docs]);
 
   // A URL from the one-shot doc-urls batch while it's still valid, else null.
   const fresh = (u: string | undefined) => (u && urls && Date.now() - urls.at < URL_TTL_MS ? u : null);
@@ -443,7 +447,7 @@ function Inner() {
 
   // Tranche ZIPs are offered in the Download menu only when that tranche's
   // documents actually exist (no empty-tranche ZIP).
-  const tranche1Exists = docs.some((d) => ["feasibility_report", "mmr_advance_receipt"].includes(d.category));
+  const tranche1Exists = docs.some((d) => ["feasibility_report", "mmr_advance_receipt", ...EXTRA_TRANCHE1_DOCS.map((x) => x.category)].includes(d.category));
   const tranche2Exists = docs.some((d) => (COMPLETION_CATEGORIES as readonly string[]).includes(d.category));
 
   // Change review — undo the current lender decision (and any abort) and move

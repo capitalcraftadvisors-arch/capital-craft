@@ -265,12 +265,17 @@ export function getImpersonatedBusiness(): Business | null {
 
 // Decides where a user should land after login (or on any page mount).
 //
+// The Capital Craft team: the owner → Pri; a Manager / RM → My Day (the user,
+// 12/12/2026); the main Admin → the console. A path only (pageOpened compares it).
 // The EPC-facing routing:
 //   - draft     → onboarding wizard (the step it is on, then Review)
 //   - submitted → /dashboard, its Partner Portal (loans locked until unlocked)
 //   - rejected  → /status
 export function routeForBusiness(b: Business): string {
-  if (b.business_type === "admin") return b.is_owner ? "/admin/pri" : "/admin"; // owner lands on Pri
+  if (b.business_type === "admin") {
+    if (b.is_owner) return "/admin/pri";
+    return b.role === "MANAGER" || b.role === "OPERATIONS_USER" ? "/admin/board" : "/admin";
+  }
   // The last step saves current_step 6 = "all steps done" → the Review page (there is no step-6).
   if (b.status === "draft") {
     const n = b.current_step || 1;

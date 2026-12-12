@@ -2,11 +2,12 @@
 // partner and each of its people (the owner + every active team member). Not
 // urgent work: to ask about any issue with our team and why their business with us
 // isn't growing (the user, 10/12/2026). Each EPC has one caller, a Manager or an RM
-// (Manish, Malvika), kept in the database; each gets a batch of 6–7 new people a
-// day, whole EPCs at a time, plus the follow-ups of calls nobody picked up. Kept
-// separate in the database too: an RM only ever receives her own EPCs and calls.
-// One read when My Day → EPC Calls opens (team_epc_call_board, kept 30 minutes in
-// the tab); a logged call joins the copy in hand, no reload.
+// (Manish, Malvika), kept in the database; each gets 3 new EPCs a day (all their
+// people), fixed for the day in My Day's list (0156), plus the follow-ups of calls
+// nobody picked up (12/12/2026: fewer calls a day, every EPC still called each
+// month). Kept separate in the database too: an RM only ever receives her own EPCs
+// and calls. One read a day (team_epc_call_board, kept in the tab until midnight);
+// a logged call joins the copy in hand, no reload.
 
 import { supabase } from "./supabase";
 import { getBusiness } from "./auth";
@@ -37,8 +38,8 @@ export const CALL_REASONS = {
 export type CallIssue = keyof typeof CALL_ISSUES;
 export type CallReason = keyof typeof CALL_REASONS;
 
-/** New people a caller gets a day (whole EPCs, so 6–7). */
-export const DAILY_NEW = 7;
+/** New EPCs a caller gets a day (each with all its people). */
+export const NEW_EPCS_A_DAY = 3;
 
 export type CallRole = "OWNER" | "ADMIN" | "SALES" | "VIEWER" | "SITE";
 export const CALL_ROLE_LABEL: Record<CallRole, string> = { OWNER: "Owner", ADMIN: "Manager", SALES: "Sales", VIEWER: "Viewer", SITE: "Site staff" };
@@ -55,20 +56,25 @@ export type EpcCall = {
 /** What the signed-in member may see (team_epc_call_board): the callers, their EPCs and calls. */
 export type CallBoard = { month: string; callers: { id: string; name: string }[]; epcs: CallEpc[]; calls: EpcCall[] };
 
-const TTL = 30 * 60_000;
-const boardKey = () => `epccalls.${getBusiness()?.id ?? ""}`;
+const TTL = 24 * 3600_000;
+const boardKey = () => `epccalls.${getBusiness()?.id ?? ""}.${istDay(new Date().toISOString())}`;
 
-/** The EPC Calls tab's data (one read, then kept in the tab for 30 minutes). */
+/** The EPC Calls tab's data (one read a day, kept in the tab; your own calls join it). */
+let inFlight: Promise<CallBoard> | null = null; // My Day's list and the calls tab ask at once: one read
 export async function fetchCallBoard(force = false): Promise<CallBoard> {
   if (!force) {
     const hit = getCached<CallBoard>(boardKey(), TTL);
     if (hit) return hit;
+    if (inFlight) return inFlight;
   }
-  const { data, error } = await supabase().rpc("team_epc_call_board");
-  if (error) throw new Error(error.message);
-  const board = data as CallBoard;
-  setCached(boardKey(), board);
-  return board;
+  inFlight = (async () => {
+    const { data, error } = await supabase().rpc("team_epc_call_board");
+    if (error) throw new Error(error.message);
+    const board = data as CallBoard;
+    setCached(boardKey(), board);
+    return board;
+  })().finally(() => { inFlight = null; });
+  return inFlight;
 }
 
 /** The board with a call just logged (kept in the tab like the read). */
@@ -117,8 +123,7 @@ export type CallTask = {
 };
 export type CallDay = {
   followUps: CallTask[];  // didn't pick up / asked to call back, due today or before (ticked once called today)
-  batch: CallTask[];      // today's new people, whole EPCs, 6–7 (fixed for the day)
-  more: CallTask[];       // once the batch is called: the next EPC, one at a time
+  batch: CallTask[];      // today's new EPCs, all their people (fixed for the day)
   doneToday: number;      // calls logged today
   people: number; reached: number; epcs: number; epcsReached: number; // this month
   monthCalls: EpcCall[];  // this month's calls
@@ -131,9 +136,16 @@ function epcOrder(a: CallEpc, b: CallEpc): number {
   return r(a) - r(b) || (a.lastLoanAt ?? "").localeCompare(b.lastLoanAt ?? "") || a.name.localeCompare(b.name);
 }
 
+/** Today's new EPCs for a caller, in order — what My Day's list keeps for the day. */
+export function newEpcIds(board: CallBoard, scope: string, today: string): string[] {
+  return [...new Set(buildCallDay(board, scope, today).batch.map((t) => t.epc.id))];
+}
+
 /** The day for one caller (or every EPC: `scope` null). The lists come from the
- *  calls made before today, so they hold all day; today's calls only tick them. */
-export function buildCallDay(board: CallBoard, scope: string | null, today: string): CallDay {
+ *  calls made before today, so they hold all day; today's calls only tick them.
+ *  `fixed`: today's new EPCs as kept in My Day's list (0156) — else the first
+ *  NEW_EPCS_A_DAY in order. */
+export function buildCallDay(board: CallBoard, scope: string | null, today: string, fixed?: string[] | null): CallDay {
   const month = board.month.slice(0, 10);
   const epcs = board.epcs.filter((e) => scope == null || e.callerId === scope).sort(epcOrder);
   const inScope = new Set(epcs.map((e) => e.id));
@@ -146,7 +158,7 @@ export function buildCallDay(board: CallBoard, scope: string | null, today: stri
   }
 
   const followUps: CallTask[] = [];
-  const fresh: CallTask[][] = []; // per EPC: people not tried yet this month
+  const fresh: CallTask[][] = []; // per EPC, in order: people not tried yet this month
   let people = 0, reached = 0, epcsReached = 0;
   for (const epc of epcs) {
     const chunk: CallTask[] = [];
@@ -171,27 +183,13 @@ export function buildCallDay(board: CallBoard, scope: string | null, today: stri
     if (chunk.length) fresh.push(chunk);
   }
 
-  // Whole EPCs, in order, until 6–7 people (one that doesn't fit waits for tomorrow;
-  // a bigger EPC goes alone).
-  const batch: CallTask[] = [];
-  const taken = new Set<number>();
-  for (let j = 0; j < fresh.length && batch.length < DAILY_NEW - 1; j++) {
-    if (batch.length && batch.length + fresh[j].length > DAILY_NEW) continue;
-    batch.push(...fresh[j]);
-    taken.add(j);
-  }
-  const more: CallTask[] = [];
-  if (batch.every((t) => t.calledToday)) {
-    for (let j = 0; j < fresh.length; j++) {
-      if (taken.has(j)) continue;
-      more.push(...fresh[j]);
-      if (fresh[j].some((t) => !t.calledToday)) break;
-    }
-  }
+  const batch = (fixed
+    ? fixed.map((id) => fresh.find((ch) => ch[0].epc.id === id)).filter((ch): ch is CallTask[] => !!ch)
+    : fresh.slice(0, NEW_EPCS_A_DAY)).flat();
   const monthCalls = calls.filter((c) => istDay(c.calledAt) >= month);
   return {
     followUps: followUps.sort((a, b) => (a.prev?.followUpOn ?? "").localeCompare(b.prev?.followUpOn ?? "")),
-    batch, more,
+    batch,
     doneToday: monthCalls.filter((c) => istDay(c.calledAt) === today).length,
     people, reached, epcs: epcs.length, epcsReached, monthCalls,
   };

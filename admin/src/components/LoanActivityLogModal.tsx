@@ -110,6 +110,11 @@ function evFromLog(r: LogRow, names: Map<string, string>): Ev {
       return { at: r.created_at, by, text: editText(r.detail), tone: BLUE, svg: I_PENCIL };
     case "email_sent":
       return { at: r.created_at, by, text: r.detail || "Emailed to lender", tone: BLUE, svg: I_MAIL };
+    // My Day → Tracking (0156).
+    case "epc_called":
+      return { at: r.created_at, by, text: r.detail || "Called EPC for documents", tone: BLUE, svg: I_SEND };
+    case "doc_by_hand":
+      return { at: r.created_at, by, text: r.detail || "Document received by hand", tone: GREEN, svg: I_CHECK_CIRC };
     default:
       return { at: r.created_at, by, text: r.detail || `Status changed`, tone: AMBER, svg: I_TARGET };
   }

@@ -4,13 +4,12 @@
 // the main admin's KPI strip, and tab switching. Each tab lives in _console/,
 // except Loan Leads (components/LoanLeadsTab).
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import AuthGuard from "@/components/AuthGuard";
 import AdminSidebar, { ACCENTS, SectionMark, themeStyle } from "@/components/AdminSidebar";
 import { getBusiness, allowedModules, greetingName, isMainAdmin as isMainAdminUser } from "@/lib/auth";
 import NotificationBell from "@/components/NotificationBell";
 import LoginWelcome from "@/components/LoginWelcome";
-import CcRoboBriefing from "./board/_parts/CcRoboBriefing";
 import LoanLeadsTab from "@/components/LoanLeadsTab";
 import { PeriodPicker, type Period, type TabPeriodProps } from "./_console/console-period";
 import DashboardKpis, { type EpcKpis, type KpiRow } from "./_console/DashboardKpis";
@@ -128,14 +127,10 @@ function Inner() {
   // Tabs that carry summary cards + a period picker (loanleads/analytics don't).
   const showPeriod = tab === "epcs" || tab === "apps" || tab === "insurance" || tab === "otherins" || tab === "leads";
   const periodProps: TabPeriodProps = { period, pFrom, pTo };
-  // CC Robo's briefing comes once the login welcome has gone.
-  const [welcomed, setWelcomed] = useState(false);
-  const onWelcomed = useCallback(() => setWelcomed(true), []);
 
   return (
     <div className="min-h-screen lg:flex transition-colors duration-300" style={themeStyle(tab)}>
-      <LoginWelcome onDone={onWelcomed} />
-      <CcRoboBriefing ready={welcomed} />
+      <LoginWelcome />
       <AdminSidebar active={tab} onSelectTab={setTab} />
       <div className="flex-1 min-w-0">
         <section className="w-full px-4 sm:px-6 py-8">

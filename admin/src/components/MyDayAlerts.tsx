@@ -2,8 +2,9 @@
 
 // My Day's lists of what EPCs did on their portal, built from the cases My Day
 // already loaded (no extra request); new since the bell was last read = green dot
-// (lib/notif-seen). Read is per person (lib/epc-alerts); the header opens / closes
-// the list (closed at first, so My Day stays short) and has Mark all read.
+// (lib/notif-seen). Read is per person (lib/epc-alerts): the page holds the unread
+// ones (its "Need your attention" badge, 12/12/2026). The header opens / closes the
+// list (open at first on Tasks → Need your attention) and has Mark all read.
 //   Submitted by EPC     — files the EPC submitted or re-submitted after changes
 //                          (lib/epc-filed), 14 days → the file.
 //   2nd tranche received — loans whose EPC uploaded 2nd-tranche documents, 2nd
@@ -16,8 +17,8 @@ import { I } from "@/components/view/ViewKit";
 import { fmtDate } from "@/lib/dates";
 import { notify } from "@/lib/notify";
 import { notifSeen, onNotifSeen } from "@/lib/notif-seen";
-import { TRANCHE2_TOTAL, markTranche2Read, tranche2Href, useUnreadTranche2, type Tranche2 } from "@/lib/tranche2";
-import { markEpcFiledRead, useUnreadEpcFiled, type EpcFiled } from "@/lib/epc-filed";
+import { TRANCHE2_TOTAL, markTranche2Read, tranche2Href, type Tranche2 } from "@/lib/tranche2";
+import { markEpcFiledRead, type EpcFiled } from "@/lib/epc-filed";
 
 const ICON_BTN = "shrink-0 grid place-items-center w-8 h-8 rounded-[8px] border border-cc-line bg-white text-cc-green hover:bg-cc-wash hover:border-cc-green transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white disabled:hover:border-cc-line";
 const CHIP = "ml-auto shrink-0 text-[11.5px] font-semibold px-2 py-0.5 rounded-[8px] border whitespace-nowrap";
@@ -30,9 +31,11 @@ function useSeen() {
   return seen;
 }
 
-// The titled box: a drop-down (closed at first), its count and Mark all read.
-export function AlertSection({ title, count, onMarkAll, children }: { title: string; count: number; onMarkAll: () => void; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+// The titled box: a drop-down (closed at first unless defaultOpen), its count and Mark all read.
+export function AlertSection({ title, count, onMarkAll, defaultOpen = false, children }: {
+  title: string; count: number; onMarkAll: () => void; defaultOpen?: boolean; children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
   const listId = useId();
   return (
     <section className="mb-4 rounded-xl border bg-white overflow-hidden cc-table-card">
@@ -77,13 +80,13 @@ function AlertRow({ name, epc, chip, at, isNew, onOpen, onRead, children }: {
   );
 }
 
-export function EpcFiledList({ items, onOpen }: { items: EpcFiled[]; onOpen: (href: string) => void }) {
+/** `unread`: useUnreadEpcFiled's list (held by the page). */
+export function EpcFiledList({ unread, onOpen }: { unread: EpcFiled[]; onOpen: (href: string) => void }) {
   const seen = useSeen();
-  const unread = useUnreadEpcFiled(items);
   if (!unread.length) return null;
   const list = [...unread].sort((a, b) => b.at.localeCompare(a.at));
   return (
-    <AlertSection title="Submitted by EPC" count={list.length} onMarkAll={() => markEpcFiledRead(list.map((f) => f.id))}>
+    <AlertSection title="Submitted by EPC" count={list.length} onMarkAll={() => markEpcFiledRead(list.map((f) => f.id))} defaultOpen>
       {list.map((f) => (
         <AlertRow key={f.id} name={f.name} epc={f.epc} at={f.at} isNew={new Date(f.at).getTime() > seen}
           chip={<span className={`${CHIP} ${f.updated ? CHIP_PENDING : CHIP_DONE}`}>{f.source === "insurance" ? "Insurance" : f.updated ? "Updated" : "New loan"}</span>}
@@ -93,17 +96,17 @@ export function EpcFiledList({ items, onOpen }: { items: EpcFiled[]; onOpen: (hr
   );
 }
 
-export function Tranche2List({ items, onOpen }: { items: Tranche2[]; onOpen: (href: string) => void }) {
+/** `unread`: useUnreadTranche2's list (held by the page). */
+export function Tranche2List({ unread, onOpen }: { unread: Tranche2[]; onOpen: (href: string) => void }) {
   const seen = useSeen();
   const [emailFor, setEmailFor] = useState<Tranche2 | null>(null);
-  const unread = useUnreadTranche2(items);
   if (!unread.length && !emailFor) return null;
   const list = [...unread].sort((a, b) => b.at.localeCompare(a.at));
 
   return (
     <>
       {list.length > 0 && (
-        <AlertSection title="2nd tranche received" count={list.length} onMarkAll={() => markTranche2Read(list.map((t) => t.id))}>
+        <AlertSection title="2nd tranche received" count={list.length} onMarkAll={() => markTranche2Read(list.map((t) => t.id))} defaultOpen>
           {list.map((t) => {
             const full = t.docs >= TRANCHE2_TOTAL;
             return (

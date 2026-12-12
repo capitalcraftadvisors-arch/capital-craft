@@ -4,9 +4,10 @@
 // "cc_greet"; it is consumed once here, so the welcome plays for that login only,
 // over the landing page as it loads — when it fades, the page is already there.
 //
-// Mounted on the admin console (admin/page.tsx), the owner's portal (admin/pri)
-// and the EPC dashboard (dashboard/page.tsx). Each page is role-scoped by its
-// AuthGuard, so the business_type read here tells the two apart:
+// Mounted on each home page (lib/auth routeForBusiness): the console (admin/page.tsx,
+// the main Admin), My Day (admin/board, a Manager / RM — the user, 12/12/2026), the
+// owner's portal (admin/pri) and the EPC dashboard (dashboard/page.tsx). Each page
+// is role-scoped by its AuthGuard, so the business_type read here tells the two apart:
 //   • Capital Craft team → green: "Welcome back," + the person's name; the photo:
 //                          Manish the namaste man, Malvika the namaste woman,
 //                          the main Admin (and anyone else) the team photo
@@ -14,9 +15,9 @@
 //                          Craft!", ☀ "Glad to have you on board!"; the solar
 //                          photo fading into the page
 // Names come from the signed-in account (never hard-coded). onDone: the welcome has
-// gone (or wasn't due) — the console shows CC Robo's briefing after it.
+// gone (or wasn't due) — My Day's CC Robo starts talking after it.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { GREET_KEY, getBusiness, greetingName } from "@/lib/auth";
 import { fetchEpcName } from "@/lib/epc-name";
 import WelcomeScreen, { PartnerLine, PartnerLockup, WelcomePhoto } from "./WelcomeScreen";
@@ -33,7 +34,10 @@ const PARTNER_MESSAGE = (
 
 export default function LoginWelcome({ onDone }: { onDone?: () => void }) {
   const [kind, setKind] = useState<"team" | "partner" | null>(null);
+  const decided = useRef(false); // once per mount (dev Strict Mode runs effects twice)
   useEffect(() => {
+    if (decided.current) return;
+    decided.current = true;
     let show = false;
     try {
       show = sessionStorage.getItem(GREET_KEY) === "1";
@@ -44,7 +48,7 @@ export default function LoginWelcome({ onDone }: { onDone?: () => void }) {
     else onDone?.();
   }, [onDone]);
 
-  const done = () => { setKind(null); onDone?.(); };
+  const done = useCallback(() => { setKind(null); onDone?.(); }, [onDone]);
   if (kind === "team") return <TeamWelcome onDone={done} />;
   if (kind === "partner") return <PartnerWelcome onDone={done} />;
   return null;
@@ -58,7 +62,7 @@ function TeamWelcome({ onDone }: { onDone: () => void }) {
   const who = b?.contact_name || "";
   const photo = /malvika/i.test(who) ? "woman" : /manish/i.test(who) ? "man" : "team"; // the main Admin (and anyone else): the team photo
   return (
-    <WelcomeScreen tone="team" badge="Team Portal" onDone={onDone}
+    <WelcomeScreen tone="team" badge="Team Portal" holdMs={2050} onDone={onDone}
       lead={isMain ? "Welcome back to" : "Welcome back,"}
       name={isMain ? "your workspace!" : `${name}!`}
       message={message}

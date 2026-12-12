@@ -1,7 +1,8 @@
 "use client";
 
-// The full-screen welcome right after a login (LoginWelcome) — ~3.2 s, then it
-// fades into the page underneath (a click skips it). A clean two-part card:
+// The full-screen welcome right after a login (LoginWelcome) — holdMs on screen
+// (3.2 s; the team's ~2 s, ~2.5 s with the fade — the user, 12/12/2026), then it
+// fades into the page underneath; a click, tap or Escape ends it at once. A clean two-part card:
 // the greeting on the left, the picture on the right.
 //   team    — Capital Craft green: "Welcome back," + the name, the message; the team
 //             photo that melts into the page (no frame)
@@ -11,15 +12,16 @@
 // Top right: a "Team Portal" / "Partner Portal" badge; bottom left: a short
 // hand-written line.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 export type WelcomeTone = "team" | "partner";
 const TONE: Record<WelcomeTone, { ink: string; accent: string; rule: string; dot: string }> = {
   team:    { ink: "#0f4d3a", accent: "#178a5c", rule: "#f5a623", dot: "#2fae7f" },
   partner: { ink: "#102b5c", accent: "#2455a4", rule: "#f5a623", dot: "#249c8a" },
 };
+const FADE_MS = 450; // .ccw-out
 
-export default function WelcomeScreen({ tone, badge, above, lead, name, message, chip, tagline, picture, onDone }: {
+export default function WelcomeScreen({ tone, badge, above, lead, name, message, chip, tagline, picture, holdMs = 3200, onDone }: {
   tone: WelcomeTone;
   badge: string;           // "Team Portal" / "Partner Portal"
   above?: ReactNode;       // over the greeting (the partner's name 🤝 Capital Craft)
@@ -29,14 +31,23 @@ export default function WelcomeScreen({ tone, badge, above, lead, name, message,
   chip?: ReactNode;        // the card under the message (team / partner)
   tagline: string;         // the hand-written line
   picture: ReactNode;      // the right side (WelcomePhoto)
+  holdMs?: number;         // on screen before the fade
   onDone: () => void;
 }) {
   const [leaving, setLeaving] = useState(false);
+  // The latest onDone: the page re-rendering underneath never restarts the clock.
+  const doneRef = useRef(onDone);
+  useEffect(() => { doneRef.current = onDone; }, [onDone]);
   useEffect(() => {
-    const t1 = setTimeout(() => setLeaving(true), 3200); // begin fade-out
-    const t2 = setTimeout(onDone, 3650);                 // hand off
-    return () => { clearTimeout(t1); clearTimeout(t2); };
-  }, [onDone]);
+    if (leaving) {
+      const t = setTimeout(() => doneRef.current(), FADE_MS); // hand off right after the fade
+      return () => clearTimeout(t);
+    }
+    const t = setTimeout(() => setLeaving(true), holdMs);
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setLeaving(true); };
+    window.addEventListener("keydown", onKey);
+    return () => { clearTimeout(t); window.removeEventListener("keydown", onKey); };
+  }, [leaving, holdMs]);
   const t = TONE[tone];
 
   return (
@@ -130,7 +141,9 @@ export default function WelcomeScreen({ tone, badge, above, lead, name, message,
         }
         @media (prefers-reduced-motion: reduce) {
           .ccw, .ccw-copy, .ccw-chip, .ccw-tag { animation: ccw-in .3s ease both; }
+          .ccw.ccw-out { animation: ccw-out .3s ease forwards; }
         }
+        @keyframes ccw-out { to { opacity: 0 } }
       `}</style>
     </div>
   );

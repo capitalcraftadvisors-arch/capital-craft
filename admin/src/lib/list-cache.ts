@@ -36,6 +36,20 @@ export function setCached<T>(key: string, v: T): void {
   }
 }
 
+/** Change a cached value in place, keeping its age (a local edit doesn't make the rest fresher). */
+export function updateCached<T>(key: string, fn: (v: T) => T): void {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = sessionStorage.getItem(PREFIX + key);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { t: number; v: T };
+    if (!parsed || typeof parsed.t !== "number") return;
+    sessionStorage.setItem(PREFIX + key, JSON.stringify({ t: parsed.t, v: fn(parsed.v) }));
+  } catch {
+    /* best-effort */
+  }
+}
+
 export function invalidate(key: string): void {
   if (typeof window === "undefined") return;
   try {

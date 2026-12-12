@@ -6,6 +6,8 @@
 // ticks the rows to open for editing — a message can't be sent until at least
 // one row is ticked. Those ticked rows become the EPC's edit grant (0085): the
 // EPC's edit chatbot then shows exactly those rows and nothing else.
+// A message sent marks the file messaged today for My Day → Tracking (the user,
+// 12/12/2026); Back returns to My Day when it opened this page.
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -15,6 +17,8 @@ import EditTable, { editGroups } from "@/components/EditTable";
 import { hydrateLoanForm, type LoanForm, type LoanDocRow } from "@/lib/loan-form";
 import { invalidate } from "@/lib/list-cache";
 import { epcUpdatesKey } from "@/lib/use-epc-updates";
+import { noteMessaged } from "@/lib/track-day";
+import { backLabel, clearReturn, returnFor } from "@/components/view/hooks";
 
 export default function AdminLoanMessagesPage() {
   return (
@@ -34,6 +38,14 @@ function Inner() {
   const [sel, setSel] = useState<string[]>([]);
   // 1st disbursement in, 2nd not yet → the 2nd-tranche documents can be reopened too.
   const [tranche2, setTranche2] = useState(false);
+  // Back: where the Task Manager stashed for THIS page, else the profile.
+  const base = `/admin/app/${id}/messages`;
+  const [returnTo, setReturnTo] = useState<string | null>(null);
+  useEffect(() => { setReturnTo(returnFor(base)); }, [base]);
+  function goBack() {
+    if (returnTo) clearReturn();
+    router.push(returnTo ?? `/admin/app/${id}/view`);
+  }
 
   useEffect(() => {
     // Opening the thread marks it seen for this admin → refresh the console's
@@ -52,7 +64,7 @@ function Inner() {
   return (
     <main className="min-h-screen bg-bg-soft">
       <div className="max-w-[1180px] mx-auto px-5 sm:px-7 py-8">
-        <button onClick={() => router.push(`/admin/app/${id}/view`)} className="text-[13px] text-text-muted hover:text-cc-ink mb-3">← Back to profile</button>
+        <button onClick={goBack} className="text-[13px] text-text-muted hover:text-cc-ink mb-3">← {backLabel(returnTo, "Back to profile")}</button>
         <div className="mb-5">
           <h1 className="font-display text-[24px] font-bold text-cc-ink">Message to EPC</h1>
           <p className="text-[13.5px] text-text-mid mt-0.5">
@@ -64,7 +76,7 @@ function Inner() {
           {/* Thread + composer */}
           <MessageThread
             kind="loan" id={id} role="admin"
-            sendKeys={sel} requireKeys onSent={() => setSel([])}
+            sendKeys={sel} requireKeys onSent={() => { setSel([]); noteMessaged(id); }}
           />
 
           {/* The edit table — what the EPC is allowed to change */}
