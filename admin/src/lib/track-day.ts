@@ -138,8 +138,10 @@ export async function loadMyDay(o: {
   epcIds: () => Promise<string[]>;
 }): Promise<DayCache> {
   const { me, cases, users, today } = o;
+  // A kept copy counts only with something in it — this browser may hold an empty
+  // one from an earlier version, or from someone else's login looking at this day.
   const kept = readDay(me.id, today);
-  if (kept) return kept;
+  if (kept?.picks.length) return kept;
 
   const { data: recent, error } = await supabase().from("ops_track_picks").select(PICK_COLS)
     .eq("member_id", me.id).gte("day", addDays(today, -7)).order("day", { ascending: false }).limit(120);
@@ -192,20 +194,22 @@ export async function loadMyDay(o: {
   const missingRows = picks.flatMap((p) => (p.case_id && !docRows[p.case_id] ? [p.case_id] : []));
   const extra = missingRows.length ? await readRows(missingRows) : {};
   const day = { picks, rows: Object.fromEntries(picks.flatMap((p) => (p.case_id ? [[p.case_id, docRows[p.case_id] ?? extra[p.case_id]]] : [])).filter(([, r]) => !!r)) };
-  writeDay(me.id, today, day);
+  // An empty day isn't kept: the next open tries again.
+  if (picks.length) writeDay(me.id, today, day);
   return day;
 }
 
 /** Someone else's day (a Manager looking at his RM's, the boss at anyone's) — read
- *  only; kept in this browser for the day too. */
+ *  only; kept in this browser for the day once it exists (not before: until the
+ *  member opens My Day there is no day yet, and it must show when they do). */
 export async function loadTheirDay(member: string, today: string): Promise<DayCache> {
   const kept = readDay(member, today);
-  if (kept) return kept;
+  if (kept?.picks.length) return kept;
   const { data, error } = await supabase().from("ops_track_picks").select(PICK_COLS).eq("member_id", member).eq("day", today).order("rank");
   if (error) throw new Error(error.message);
   const picks = (data ?? []) as Pick[];
   const day = { picks, rows: await readRows(picks.flatMap((p) => (p.case_id ? [p.case_id] : []))) };
-  writeDay(member, today, day);
+  if (picks.length) writeDay(member, today, day);
   return day;
 }
 
