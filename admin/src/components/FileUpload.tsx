@@ -23,9 +23,7 @@ type LoanCategory =
   | "completion_invoice" | "completion_plant_photo" | "completion_report"
   | "completion_other" // 2nd-tranche "Additional documents" (0137)
   // Tranche-1 admin docs (migration 0056).
-  | "feasibility_report" | "mmr_advance_receipt"
-  // Tranche-1 additional documents, optional (0156).
-  | "loan_agreement" | "vkyc" | "nach";
+  | "feasibility_report" | "mmr_advance_receipt";
 
 type Props = {
   businessId?: string;

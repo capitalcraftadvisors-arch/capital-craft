@@ -22,7 +22,7 @@ import { istDay } from "./epc-calls";
 import { logLoanActivity } from "./loanAudit";
 import { patchOpsCase, type OpsCase, type TeamUser } from "./ops-board";
 import {
-  TRACK_SELECT, TRACK_STAGES, missingOf, stageFor, stepLabel, stepsFor, toTrackRow,
+  EXTRA_TRANCHE1_DOCS, TRACK_SELECT, TRACK_STAGES, missingOf, stageFor, stepLabel, stepsFor, toTrackRow,
   type TrackRow, type TrackStage, type TrackStep,
 } from "./stage-docs";
 
@@ -243,7 +243,10 @@ export async function setByHand(caseId: string, key: string, on: boolean): Promi
     ? await db.insert({ application_id: caseId, doc_key: key, marked_by: me })
     : await db.delete().eq("application_id", caseId).eq("doc_key", key);
   if (error && !(on && error.code === "23505")) throw new Error(error.message);
-  void logLoanActivity(caseId, "doc_by_hand", { detail: `${stepLabel(key)} ${on ? "received by hand" : "— by hand mark removed"}` });
+  const reminder = EXTRA_TRANCHE1_DOCS.some((d) => d.category === key);
+  void logLoanActivity(caseId, "doc_by_hand", {
+    detail: `${stepLabel(key)} ${reminder ? (on ? "done" : "— done mark removed") : on ? "received by hand" : "— by hand mark removed"}`,
+  });
   for (const [member, day] of keptDays()) {
     editDay(member, day, (v) => {
       const r = v.rows[caseId];

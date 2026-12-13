@@ -1,7 +1,7 @@
 "use client";
 
 // Projects — the company's confirmed jobs and the stage each is at (epc_projects,
-// 0128): filter by stage, search, add / open one. A project shows its stages
+// 0128): Live / Completed tabs (13/12/2026), filter by stage, search, add / open one. A project shows its stages
 // (the loan stage only for loan / part-loan jobs), days in the current stage,
 // site photos (Installation done needs 2) and every stage move. Site staff see
 // only the projects given to them and change only the stage, photos and notes.
@@ -25,11 +25,12 @@ import { MOBILE_RE } from "@/lib/validators";
 import { askConfirm } from "@/lib/confirm";
 import {
   fetchProjects, fetchHistory, saveProject, saveNotes, setStage, deleteProject, fetchPhotos, addPhoto, removePhoto,
-  stagesFor, needsPhotos, daysInStage, PROJECT_STAGES, STAGE_LABEL, PAYMENT_MODES, PAYMENT_LABEL, PHOTOS_NEEDED,
-  type ProjectRow, type ProjectStage, type PaymentMode, type Photo, type StageMove,
+  stagesFor, needsPhotos, daysInStage, phaseOf, PROJECT_STAGES, STAGE_LABEL, PAYMENT_MODES, PAYMENT_LABEL, PHOTOS_NEEDED,
+  type ProjectRow, type ProjectStage, type ProjectPhase, type PaymentMode, type Photo, type StageMove,
 } from "@/lib/projects";
 
 type Filter = "all" | ProjectStage;
+const PHASES: [ProjectPhase, string][] = [["live", "Live"], ["completed", "Completed"]];
 const STAGE_PILL = (s: ProjectStage) =>
   s === "closed" ? "bg-grey-chip text-[#475569]" : s === "commissioned" ? "bg-cc-tint text-cc-green"
   : needsPhotos(s) ? "bg-[#efedff] text-[#5b3fc4]" : "bg-navy-tint text-navy";
@@ -42,6 +43,7 @@ export default function ProjectsPage() {
   const work = canWork(me), assign = canManageOrg(me);
   const [rows, setRows] = useState<ProjectRow[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [phase, setPhase] = useState<ProjectPhase>("live");
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<ProjectRow | "new" | null>(null);
@@ -55,20 +57,21 @@ export default function ProjectsPage() {
       const u = new URLSearchParams(window.location.search);
       const id = u.get("open"), stage = u.get("stage") as ProjectStage | null;
       const hit = id && r.find((p) => p.id === id);
-      if (hit) setOpen(hit);
-      if (stage && PROJECT_STAGES.includes(stage)) setFilter(stage);
+      if (hit) { setOpen(hit); setPhase(phaseOf(hit.stage)); }
+      if (stage && PROJECT_STAGES.includes(stage)) { setPhase(phaseOf(stage)); setFilter(stage); }
     }, () => setFailed(true));
   }, []);
   useEffect(() => {
     if (open && assign && !crew.length) fetchMembers().then((m) => setCrew(m.filter((x) => x.active && x.member_role === "SITE")), () => {});
   }, [open, assign, crew.length]);
 
-  const count = (f: Filter) => (rows ?? []).filter((r) => f === "all" || r.stage === f).length;
+  const inPhase = useMemo(() => (rows ?? []).filter((r) => phaseOf(r.stage) === phase), [rows, phase]);
+  const count = (f: Filter) => inPhase.filter((r) => f === "all" || r.stage === f).length;
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return (rows ?? []).filter((r) => (filter === "all" || r.stage === filter)
+    return inPhase.filter((r) => (filter === "all" || r.stage === filter)
       && (!s || [r.customer_name, r.mobile, r.city].some((v) => String(v ?? "").toLowerCase().includes(s))));
-  }, [rows, filter, q]);
+  }, [inPhase, filter, q]);
   const seeCrew = !site && role !== "SALES";
 
   const replace = (r: ProjectRow) => setRows((all) => (all ?? []).map((x) => (x.id === r.id ? r : x)));
@@ -83,7 +86,17 @@ export default function ProjectsPage() {
 
   return (
     <div>
-      <ListToolbar>
+      <ListToolbar left={
+        <div className="inline-flex p-1 rounded-xl bg-white border border-line">
+          {PHASES.map(([k, label]) => (
+            <button key={k} type="button" onClick={() => { setPhase(k); setFilter("all"); }} aria-pressed={phase === k}
+              className={["px-5 py-2 rounded-lg text-[14px] font-semibold", phase === k ? "text-white" : "text-text-mid hover:text-text"].join(" ")}
+              style={phase === k ? { background: NAVY } : undefined}>
+              {label} <span className="opacity-70">{(rows ?? []).filter((r) => phaseOf(r.stage) === k).length}</span>
+            </button>
+          ))}
+        </div>
+      }>
         <SearchBox q={q} onQ={setQ} placeholder="Search name, mobile, city" />
         {work && (
           <button type="button" onClick={() => setOpen("new")} className={LIST_BTN} style={{ background: NAVY }}>
@@ -98,7 +111,7 @@ export default function ProjectsPage() {
         <p className="text-[13px] text-text-muted">Loading…</p>
       ) : (
         <ListCard tabs={<FilterTabs label="Stage" active={filter} onPick={setFilter}
-          tabs={(["all", ...PROJECT_STAGES] as Filter[]).map((k) => ({ key: k, label: k === "all" ? "All" : STAGE_LABEL[k], count: count(k) }))} />}>
+          tabs={(["all", ...PROJECT_STAGES.filter((s) => phaseOf(s) === phase)] as Filter[]).map((k) => ({ key: k, label: k === "all" ? "All" : STAGE_LABEL[k], count: count(k) }))} />}>
             <table className="w-full text-[13.5px] min-w-[860px]">
               <thead className={LIST_THEAD}>
                 <tr className={LIST_HEAD_ROW}>

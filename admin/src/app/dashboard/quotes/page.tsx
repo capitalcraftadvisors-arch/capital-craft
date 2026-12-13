@@ -4,6 +4,10 @@
 // Commercial tabs: search, status filter, open (edit), download. "New quotation"
 // asks for the template — Simple (standard) or the company's Custom one.
 // "From bill photo" (Partner Portal v2) drafts one from the customer's electricity bill.
+// The gozerobils builder (Sustera Ventures) makes its quotations in Customer
+// applications: they are listed here too, under Residential (13/12/2026) — no
+// status of their own (the furthest document made shows instead); a row opens
+// its form there.
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -20,6 +24,8 @@ import { customOf, fetchQuote, fetchQuotes, downloadQuotePdf, setQuoteStatus, QU
 import { invoiceStartOfQuote, type InvoiceStart } from "@/lib/invoices";
 import { InvoiceModal, PaidButton } from "@/components/partner/ProjectInvoices";
 import { fetchQuoteTemplate, type QuoteTemplate } from "@/lib/quotation-template";
+import { SARVATRA } from "@/lib/quotation-brands";
+import { customerDocBody, customerFormHref, fetchCustomerQuoteRows, fetchCustomerRecord, type CustomerQuoteRow } from "@/lib/customer-quotes";
 import { fmtDate } from "@/lib/dates";
 import { fmtRupees } from "@/lib/money";
 import { getBusiness } from "@/lib/auth";
@@ -31,6 +37,10 @@ import WhatsAppButton from "@/components/partner/WhatsAppButton";
 
 type Segment = "residential" | "commercial";
 const SEGMENTS: [Segment, string][] = [["residential", "Residential"], ["commercial", "Commercial"]];
+type Row = QuoteRow | CustomerQuoteRow;
+const CUSTOMER_PILL = QUOTE_STATUS_PILL.draft; // the neutral grey: a customer quotation's furthest document
+// A customer quotation has no status: it counts under All only.
+const isStatus = (r: Row, k: QuoteStatus | "all") => k === "all" || (r.kind !== "customer" && r.status === k);
 
 export default function QuotesList() {
   const router = useRouter();
@@ -51,6 +61,16 @@ export default function QuotesList() {
   useEffect(() => { if (new URLSearchParams(window.location.search).get("seg") === "commercial") setSegment("commercial"); }, []);
   useEffect(() => { fetchQuotes().then(setRows, () => setFailed(true)); }, []);
   useEffect(() => { fetchQuoteTemplate().then(setTpl, () => setTpl(null)); }, []);
+  // Customer applications' quotations — only for the gozerobils builder, one narrow read.
+  const [cust, setCust] = useState<CustomerQuoteRow[] | null>(null);
+  useEffect(() => {
+    if (tpl === undefined) return;
+    if (tpl?.storage_path !== SARVATRA.key) { setCust([]); return; }
+    fetchCustomerQuoteRows().then(setCust, () => setFailed(true));
+  }, [tpl]);
+  // Both lists, newest first.
+  const list = useMemo<Row[] | null>(() => (rows && cust
+    ? [...rows, ...cust].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)) : null), [rows, cust]);
   // One-tap WhatsApp share (Partner Portal v2, paid).
   const v2 = portalV2(me);
   const [wa, setWa] = useState(false);
@@ -75,19 +95,21 @@ export default function QuotesList() {
     try { await whatsAppQuote(id); } catch (e) { notify.error((e as Error).message); } finally { setBusy(null); }
   }
 
-  const inSegment = useMemo(() => (rows ?? []).filter((r) => r.segment === segment), [rows, segment]);
+  const inSegment = useMemo(() => (list ?? []).filter((r) => r.segment === segment), [list, segment]);
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return inSegment.filter((r) => (status === "all" || r.status === status)
+    return inSegment.filter((r) => isStatus(r, status)
       && (!s || [r.quote_no, r.customer_name, r.customer_mobile].some((v) => String(v ?? "").toLowerCase().includes(s))));
   }, [inSegment, status, q]);
-  const count = (k: QuoteStatus | "all") => inSegment.filter((r) => k === "all" || r.status === k).length;
+  const count = (k: QuoteStatus | "all") => inSegment.filter((r) => isStatus(r, k)).length;
 
-  // A custom-template quotation's PDF is made again from its saved request.
-  async function download(r: QuoteRow) {
+  // A custom-template quotation's PDF is made again from its saved request; a
+  // customer quotation's as Customer applications makes it.
+  async function download(r: Row) {
     setBusy(r.id);
     try {
-      if (r.kind !== "custom") await downloadQuotePdf(r.id);
+      if (r.kind === "customer") await downloadQuotation(customerDocBody(await fetchCustomerRecord(r.id), "quotation"));
+      else if (r.kind === "standard") await downloadQuotePdf(r.id);
       else {
         const c = customOf((await fetchQuote(r.id)).doc);
         if (!c) throw new Error("This quotation was not found.");
@@ -107,7 +129,7 @@ export default function QuotesList() {
             <button key={k} type="button" onClick={() => { setSegment(k); setStatus("all"); window.history.replaceState(null, "", k === "commercial" ? "/dashboard/quotes?seg=commercial" : "/dashboard/quotes"); }}
               className={["px-5 py-2 rounded-lg text-[14px] font-semibold", segment === k ? "text-white" : "text-text-mid hover:text-text"].join(" ")}
               style={segment === k ? { background: NAVY } : undefined}>
-              {label} <span className="opacity-70">{(rows ?? []).filter((r) => r.segment === k).length}</span>
+              {label} <span className="opacity-70">{(list ?? []).filter((r) => r.segment === k).length}</span>
             </button>
           ))}
         </div>
@@ -134,7 +156,7 @@ export default function QuotesList() {
 
       {failed ? (
         <p className="text-[13px] text-red-600">Couldn&apos;t load your quotations. Please refresh.</p>
-      ) : !rows ? (
+      ) : !list ? (
         <p className="text-[13px] text-text-muted">Loading…</p>
       ) : (
         <ListCard tabs={<FilterTabs label="Status" active={status} onPick={setStatus}
@@ -154,7 +176,8 @@ export default function QuotesList() {
             </thead>
             <tbody>
               {shown.map((r) => (
-                <tr key={r.id} onClick={() => router.push(r.kind === "custom" ? `/dashboard/quotation?id=${r.id}` : `/dashboard/quotes/${r.id}`)} className={LIST_ROW}>
+                <tr key={r.id} className={LIST_ROW}
+                  onClick={() => router.push(r.kind === "customer" ? customerFormHref(r.id) : r.kind === "custom" ? `/dashboard/quotation?id=${r.id}` : `/dashboard/quotes/${r.id}`)}>
                   <td className="px-4 py-3 whitespace-nowrap">{fmtDate(r.quote_date)}</td>
                   <td className="px-4 py-3 font-semibold text-navy whitespace-nowrap">{r.quote_no}</td>
                   <td className="px-4 py-3">
@@ -163,8 +186,10 @@ export default function QuotesList() {
                   </td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">{r.kw ? `${+Number(r.kw).toFixed(2)} kW` : "—"}</td>
                   <td className="px-4 py-3 text-right font-semibold whitespace-nowrap">{fmtRupees(r.total)}</td>
-                  <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                    {work ? (
+                  <td className="px-4 py-3" onClick={(e) => { if (r.kind !== "customer") e.stopPropagation(); }}>
+                    {r.kind === "customer" ? (
+                      <span className={`px-2.5 py-1 rounded-full text-[12px] font-semibold ${CUSTOMER_PILL}`}>{r.doc}</span>
+                    ) : work ? (
                       <select value={r.status} onChange={(e) => void changeStatus(r, e.target.value as QuoteStatus)} disabled={busy === `st:${r.id}`} aria-label={`Status of ${r.quote_no}`}
                         className={`px-2.5 py-1 rounded-full text-[12px] font-semibold border-0 outline-none cursor-pointer disabled:opacity-60 ${QUOTE_STATUS_PILL[r.status]}`}>
                         {QUOTE_STATUSES.map((s) => <option key={s} value={s}>{QUOTE_STATUS_LABEL[s]}</option>)}
@@ -173,8 +198,8 @@ export default function QuotesList() {
                   </td>
                   <td className="px-4 py-3 text-text-mid whitespace-nowrap">{r.created_by?.name || ownerName}</td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">
-                    {v2 && work && r.status === "accepted" && <PaidButton on={invOn} busy={busy === `inv:${r.id}`} label="Invoice" onClick={() => void invoice(r)} className="mr-4" />}
-                    {v2 && r.kind !== "custom" && <WhatsAppButton on={wa} busy={busy === `wa:${r.id}`} onClick={() => void share(r.id)} className="mr-4" />}
+                    {v2 && work && r.kind !== "customer" && r.status === "accepted" && <PaidButton on={invOn} busy={busy === `inv:${r.id}`} label="Invoice" onClick={() => void invoice(r)} className="mr-4" />}
+                    {v2 && r.kind === "standard" && <WhatsAppButton on={wa} busy={busy === `wa:${r.id}`} onClick={() => void share(r.id)} className="mr-4" />}
                     <button type="button" onClick={(e) => { e.stopPropagation(); void download(r); }} disabled={busy === r.id}
                       className="text-[13px] font-semibold text-navy hover:underline disabled:opacity-60 whitespace-nowrap">
                       {busy === r.id ? "Preparing…" : "PDF"}

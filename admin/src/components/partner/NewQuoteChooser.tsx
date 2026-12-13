@@ -20,6 +20,7 @@ import { markCustomTemplateSeen } from "@/components/partner/CustomTemplateBanne
 import { SARVATRA } from "@/lib/quotation-brands";
 import type { QuoteTemplate } from "@/lib/quotation-template";
 import { handQuotePrefill, type QuotePrefill } from "@/lib/quote-prefill";
+import { customerFormHref } from "@/lib/customer-quotes";
 
 export default function NewQuoteChooser({ segment, tpl, prefill = null, onClose }: {
   segment: "residential" | "commercial";
@@ -29,7 +30,8 @@ export default function NewQuoteChooser({ segment, tpl, prefill = null, onClose 
 }) {
   const router = useRouter();
   const me = getBusiness();
-  // The gozerobils builder (Sustera) is its Customer applications, and never locks.
+  // The gozerobils builder (Sustera) is its Customer applications, and never locks:
+  // Make quotation opens a new one there (13/12/2026).
   const customers = tpl?.storage_path === SARVATRA.key;
   const state = tpl ? (customers ? "ready" : customState(tpl)) : null;
   const [samples, setSamples] = useState(0); // the sample quotations uploaded (no template yet)
@@ -67,7 +69,7 @@ export default function NewQuoteChooser({ segment, tpl, prefill = null, onClose 
 
           {state === "ready" && tpl ? (
             <>
-              <button type="button" onClick={() => { if (customers) { router.push("/dashboard?s=customers"); return; } markCustomTemplateSeen(tpl); go(`/dashboard/quotation?segment=${segment}`); }}
+              <button type="button" onClick={() => { if (customers) { router.push(customerFormHref()); return; } markCustomTemplateSeen(tpl); go(`/dashboard/quotation?segment=${segment}`); }}
                 className={primary + " mt-auto"} style={{ background: NAVY }}>
                 Make quotation
               </button>

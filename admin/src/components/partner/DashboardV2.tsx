@@ -115,10 +115,10 @@ function Card({ title, icon, count, onTitle, id, children }: {
 const BTN = "inline-flex items-center gap-2 h-11 px-5 rounded-xl text-[13.5px] font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy focus-visible:ring-offset-2";
 const BTN_SOFT = `${BTN} bg-white border border-navy text-navy hover:bg-navy/[0.06]`;
 
-export default function DashboardV2({ rms, customers, onQuotation, onLoans, onInsurance, onRenew, renewing, onEmi }: {
+export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, onInsurance, onRenew, renewing, onEmi }: {
   rms: Rm[];
-  customers?: boolean;                   // the company works in Customer applications (gozerobils builder)
-  onQuotation: () => void;               // the company's quotation builder
+  onCustomers?: () => void;              // the company works in Customer applications (gozerobils builder): opens it
+  onQuotation: () => void;               // "New quotation" — the company's quotation builder
   onLoans: (f: LoanFilter) => void;      // the Loans section, filtered
   onInsurance: (due: boolean) => void;   // the Insurance section (due = Due for renewal)
   onRenew: () => void; renewing: boolean; // a new insurance application
@@ -193,10 +193,11 @@ export default function DashboardV2({ rms, customers, onQuotation, onLoans, onIn
       { label: "1st tranche", n: p?.first_tranche ?? 0, open: () => onLoans("approved") },
       { label: "2nd tranche pending", n: p?.second_pending ?? 0, open: () => onLoans("tranche_pending") },
     ] }] : []),
-    ...(customers ? [{ color: "#0e7490", rows: [
-      { label: "Customer quotations", n: d?.customer_apps?.quotations ?? 0, amount: d?.customer_apps?.quotations_value ?? 0, open: onQuotation },
-      { label: "PCRs", n: d?.customer_apps?.pcr ?? 0, amount: d?.customer_apps?.pcr_value ?? 0, open: onQuotation },
-      { label: "Agreements", n: d?.customer_apps?.agreements ?? 0, amount: d?.customer_apps?.agreements_value ?? 0, open: onQuotation },
+    // Its quotations are listed in Quotations; PCRs and agreements live in Customer applications (13/12/2026).
+    ...(onCustomers ? [{ color: "#0e7490", rows: [
+      { label: "Customer quotations", n: d?.customer_apps?.quotations ?? 0, amount: d?.customer_apps?.quotations_value ?? 0, open: () => go("/dashboard/quotes") },
+      { label: "PCRs", n: d?.customer_apps?.pcr ?? 0, amount: d?.customer_apps?.pcr_value ?? 0, open: onCustomers },
+      { label: "Agreements", n: d?.customer_apps?.agreements ?? 0, amount: d?.customer_apps?.agreements_value ?? 0, open: onCustomers },
     ] }] : []),
   ];
 

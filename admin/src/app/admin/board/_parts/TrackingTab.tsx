@@ -101,7 +101,7 @@ export default function TrackingTab({ todayStr, day, members, member, onMember, 
     try { await day.toggleHand(t, key); } finally { setHandBusy(null); }
   };
   const bar = (t: LoanTask): TrackerStep[] => t.steps.map((s) => ({
-    key: s.key, label: s.label, short: s.short, state: STATE[s.state], optional: s.optional,
+    key: s.key, label: s.label, short: s.short, state: s.reminder && s.state === "hand" ? "done" : STATE[s.state], optional: s.optional,
     onToggle: s.byHand && !day.readOnly && s.state !== "in" && t.c ? () => void hand(t, s.key) : undefined,
   }));
 

@@ -46,7 +46,6 @@ import { fmtRupees } from "@/lib/money";
 import { initialsOf } from "@/lib/names";
 import { invalidateLoanBoards } from "@/lib/ops-board";
 import { noteTrackDocs } from "@/lib/track-day";
-import { EXTRA_TRANCHE1_DOCS } from "@/lib/stage-docs";
 import { notify } from "@/lib/notify";
 import { askConfirm } from "@/lib/confirm";
 import {
@@ -447,7 +446,7 @@ function Inner() {
 
   // Tranche ZIPs are offered in the Download menu only when that tranche's
   // documents actually exist (no empty-tranche ZIP).
-  const tranche1Exists = docs.some((d) => ["feasibility_report", "mmr_advance_receipt", ...EXTRA_TRANCHE1_DOCS.map((x) => x.category)].includes(d.category));
+  const tranche1Exists = docs.some((d) => ["feasibility_report", "mmr_advance_receipt"].includes(d.category));
   const tranche2Exists = docs.some((d) => (COMPLETION_CATEGORIES as readonly string[]).includes(d.category));
 
   // Change review — undo the current lender decision (and any abort) and move

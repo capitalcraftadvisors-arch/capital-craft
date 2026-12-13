@@ -21,6 +21,10 @@ export const STAGE_LABEL: Record<ProjectStage, string> = {
 export type PaymentMode = "cash" | "loan" | "part_loan";
 export const PAYMENT_MODES: PaymentMode[] = ["cash", "loan", "part_loan"];
 export const PAYMENT_LABEL: Record<PaymentMode, string> = { cash: "Cash", loan: "Loan", part_loan: "Part loan" };
+/** Live = the EPC is still working on it; Completed = commissioned or closed (the
+ *  user, 13/12/2026: two tabs on Projects). */
+export type ProjectPhase = "live" | "completed";
+export const phaseOf = (s: ProjectStage): ProjectPhase => (s === "commissioned" || s === "closed" ? "completed" : "live");
 /** Installation done and every stage after it need this many site photos. */
 export const PHOTOS_NEEDED = 2;
 

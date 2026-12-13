@@ -24,8 +24,8 @@ export const TRACK_STAGES: { key: TrackStage; label: string; tab: string }[] = [
 ];
 export const stageLabel = (s: TrackStage) => TRACK_STAGES.find((t) => t.key === s)!.label;
 
-/** The extra 1st-tranche documents (0156), optional — kept as named slots, no longer
- *  under "Other documents". */
+/** Reminders for Malvika and Manish, never uploaded to the website (the user,
+ *  13/12/2026): ticked in My Day → Tracking once the lender's step is done. */
 export const EXTRA_TRANCHE1_DOCS = [
   { category: "loan_agreement", label: "Loan agreement" },
   { category: "vkyc", label: "VKYC" },
@@ -38,6 +38,8 @@ export type TrackStep = {
   optional?: boolean;
   /** Can be ticked "received by hand" (documents only — not a form or a check). */
   byHand: boolean;
+  /** A reminder only (EXTRA_TRANCHE1_DOCS): ticked = done, nothing to upload. */
+  reminder?: boolean;
 };
 
 /** What the bar needs about one file — its ID, flags and which documents are in. No
@@ -65,7 +67,6 @@ export const TRACK_SELECT = [
 // user_application_docs categories that count on their own (approval, tranches).
 const CATEGORY_KEYS = [
   "sanction_letter", "disbursement_advice", "feasibility_report", "mmr_advance_receipt",
-  ...EXTRA_TRANCHE1_DOCS.map((d) => d.category),
   ...COMPLETION_DOCS.map((d) => d.category),
 ];
 
@@ -126,7 +127,7 @@ const tranche1 = (row: TrackRow, optional: boolean) => [
   step(row, "feasibility_report", { optional }),
   ...(row.solfin ? [] : [step(row, "mmr_advance_receipt", { optional })]),
 ];
-const extras = (row: TrackRow) => EXTRA_TRANCHE1_DOCS.map((d) => step(row, d.category, { optional: true }));
+const extras = (row: TrackRow) => EXTRA_TRANCHE1_DOCS.map((d) => ({ ...step(row, d.category, { optional: true }), reminder: true }));
 
 /** Which of the five stages a file is in (null = none: closed, or not a loan). */
 export function stageFor(c: OpsCase, row: TrackRow | null): TrackStage | null {
@@ -158,5 +159,5 @@ export function stepsFor(stage: TrackStage, row: TrackRow, onHold = false): Trac
 
 /** Required steps not in (missing, or a sanction letter marked not available). */
 export const missingOf = (steps: TrackStep[]) => steps.filter((s) => !s.optional && (s.state === "missing" || s.state === "na"));
-/** Received by hand but not uploaded yet. */
-export const toUploadOf = (steps: TrackStep[]) => steps.filter((s) => s.state === "hand");
+/** Received by hand but not uploaded yet (a ticked reminder has nothing to upload). */
+export const toUploadOf = (steps: TrackStep[]) => steps.filter((s) => s.state === "hand" && !s.reminder);

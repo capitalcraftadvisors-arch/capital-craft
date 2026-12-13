@@ -8,12 +8,18 @@
 // when that document was first made. Tools → Edit (the forms, one tab per made
 // document), Email (each made document, from Sustera's own Gmail) and WhatsApp
 // (a ready message with the document's link; on phones the PDF itself via Share).
+// The quotations are listed in Quotations too (lib/customer-quotes, 13/12/2026):
+// its rows open their form here (?edit=<id>), and "New quotation" a new one (?new=1).
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { getBusiness, authHeaders } from "@/lib/auth";
 import { canWork } from "@/lib/epc-roles";
 import { fmtDateTime } from "@/lib/dates";
+import {
+  CUSTOMER_COLS, customerDocAt, customerDocBody, keepCustomerRecords, keptCustomerRecords,
+  type CustomerDoc, type CustomerFormOpen, type CustomerRecord,
+} from "@/lib/customer-quotes";
 import { INDIA_STATES } from "@/lib/india-states";
 import { MODULE_BRANDS, INVERTER_BRANDS, BRAND_FIELDS, SARVATRA, sarvatraTerms } from "@/lib/quotation-brands";
 import { EMAIL_RE } from "@/lib/validators";
@@ -37,9 +43,8 @@ type Fields = {
   finance_by: string; payment_method: string; payment_mode: string;
   maintenance_plan: string; maintenance_others: string; site_readiness: string; bill_correction: string[];
 };
-type Doc = "quotation" | "pcr" | "agreement";
-type Row = { id: string; data: Fields; created_at: string; pcr_at: string | null; agreement_at: string | null };
-const COLS = "id, data, created_at, pcr_at, agreement_at";
+type Doc = CustomerDoc;
+type Row = CustomerRecord<Fields>;
 
 const blank = (quote_no: string): Fields => ({
   title: SARVATRA.titles[0], customer_name: "", contact: "", email: "", city: "", state: "Rajasthan",
@@ -54,12 +59,12 @@ const blank = (quote_no: string): Fields => ({
   maintenance_plan: "", maintenance_others: "NA", site_readiness: SARVATRA.siteReadiness[0], bill_correction: [],
 });
 
-// The three documents: label + the date each is made on (its date on the PDF).
+// The three documents (each dated when first made — lib/customer-quotes customerDocAt).
 // `save` names it on the form's save button.
-const DOCS: { key: Doc; label: string; save: string; at: (r: Row) => string | null }[] = [
-  { key: "quotation", label: "Quotation", save: "quotation", at: (r) => r.created_at },
-  { key: "pcr", label: "PCR", save: "PCR", at: (r) => r.pcr_at },
-  { key: "agreement", label: "Customer agreement", save: "agreement", at: (r) => r.agreement_at },
+const DOCS: { key: Doc; label: string; save: string }[] = [
+  { key: "quotation", label: "Quotation", save: "quotation" },
+  { key: "pcr", label: "PCR", save: "PCR" },
+  { key: "agreement", label: "Customer agreement", save: "agreement" },
 ];
 const docOf = (doc: Doc) => DOCS.find((d) => d.key === doc)!;
 
@@ -147,21 +152,24 @@ const short = (k: Key) => LABEL[k].replace(/\s*(₹|\().*$/, "");
 const fullName = (d: Fields) => `${d.title} ${d.customer_name}`.trim();
 const TOOL = "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-line text-[12px] font-semibold text-text-mid hover:border-navy hover:text-navy";
 // A document's tab is open once that document is made (the quotation always is).
-const made = (r: Row, doc: Doc) => !!docOf(doc).at(r);
+const made = (r: Row, doc: Doc) => !!customerDocAt(r, doc);
 
-// Rows read once per page load and kept current from this page's own saves.
-let cache: { biz: string; rows: Row[] } | null = null;
-
+// Rows read once per page load and kept current from this page's own saves
+// (kept in lib/customer-quotes, so Quotations lists them without a read).
 // serialNext = the next suggested quote no.; onSerial moves it on (kept by the
 // dashboard, so leaving and coming back keeps it).
 // whatsapp = the EPC has the subscription (CC's On switch, 0122) — until then
 // the WhatsApp button stays closed; Email is always open.
-export default function CustomerApplications({ serialNext, onSerial, whatsapp }: { serialNext: number | null; onSerial: (n: number) => void; whatsapp: boolean }) {
-  const biz = getBusiness()?.id ?? "";
+// open = a form to open once the rows are in (the dashboard's ?new / ?edit);
+// onOpenClose = where closing that form without saving goes (Quotations, for its rows).
+export default function CustomerApplications({ serialNext, onSerial, whatsapp, open = null, onOpenClose }: {
+  serialNext: number | null; onSerial: (n: number) => void; whatsapp: boolean;
+  open?: CustomerFormOpen | null; onOpenClose?: () => void;
+}) {
   const work = canWork(getBusiness()); // a Viewer reads only (0139): no making or editing
-  const [rows, setRowsState] = useState<Row[] | null>(cache?.biz === biz ? cache.rows : null);
+  const [rows, setRowsState] = useState<Row[] | null>(() => keptCustomerRecords<Fields>());
   const setRows = (fn: (r: Row[]) => Row[]) =>
-    setRowsState((old) => { const next = fn(old ?? []); cache = { biz, rows: next }; return next; });
+    setRowsState((old) => { const next = fn(old ?? []); keepCustomerRecords(next); return next; });
   const [q, setQ] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(""); // row id + doc being downloaded
@@ -172,13 +180,31 @@ export default function CustomerApplications({ serialNext, onSerial, whatsapp }:
 
   useEffect(() => {
     if (rows) return;
-    void supabase().from("customer_quotations").select(COLS).order("created_at", { ascending: false })
+    void supabase().from("customer_quotations").select(CUSTOMER_COLS).order("created_at", { ascending: false })
       .then(({ data, error: e }) => { if (e) setError(e.message); else setRows(() => (data ?? []) as unknown as Row[]); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The form asked for from outside, once the rows are in; each ask opens once.
+  // A Viewer stays on the list.
+  const asked = useRef<CustomerFormOpen | null>(null);
+  const [linked, setLinked] = useState(false); // the open form is that one
+  useEffect(() => {
+    if (!open || !rows || asked.current === open) return;
+    asked.current = open;
+    const row = open.id ? rows.find((x) => x.id === open.id) : null;
+    if (!work || row === undefined) return;
+    setForm({ doc: "quotation", row });
+    setLinked(true);
+  }, [open, rows, work]);
+
+  function closeForm() {
+    setForm(null);
+    if (linked) { setLinked(false); onOpenClose?.(); }
+  }
+
   async function download(r: Row, doc: Doc) {
     setBusy(r.id + doc); setError(null);
-    try { await downloadQuotation({ ...r.data, doc, date: docOf(doc).at(r) }); }
+    try { await downloadQuotation(customerDocBody(r, doc)); }
     catch (e) { setError((e as Error)?.message || "Network error."); }
     finally { setBusy(""); }
   }
@@ -188,6 +214,7 @@ export default function CustomerApplications({ serialNext, onSerial, whatsapp }:
     const used = SARVATRA.serialNo(r.data.quote_no);
     if (!form?.row && used > 0) onSerial(used + 1); // the insert trigger moved it on
     setForm(null);
+    setLinked(false); // saved: stays here, by the customer's PCR / agreement / email / WhatsApp
     void download(r, doc);
   }
 
@@ -247,7 +274,7 @@ export default function CustomerApplications({ serialNext, onSerial, whatsapp }:
                   <td className="px-3 py-3.5 whitespace-nowrap text-text-mid">{fmtDateTime(r.created_at)}</td>
                   <td className="px-3 py-2.5">
                     {DOCS.map((d) => {
-                      const done = !!d.at(r);
+                      const done = made(r, d.key);
                       return (
                         <div key={d.key} className="flex items-center gap-2 py-0.5">
                           <button type="button" role="checkbox" aria-checked={done} aria-label={d.label} disabled={done || !work}
@@ -299,7 +326,7 @@ export default function CustomerApplications({ serialNext, onSerial, whatsapp }:
       )}
       {form && (
         <CustomerForm doc={form.doc} row={form.row} quoteNo={serialNext ? SARVATRA.serial(serialNext) : ""}
-          onClose={() => setForm(null)} onSaved={saved} />
+          onClose={closeForm} onSaved={saved} />
       )}
       {mail && <QuotationEmail row={mail} onClose={() => setMail(null)} />}
       {wa && <QuotationWhatsApp row={wa} onClose={() => setWa(null)} />}
@@ -356,8 +383,8 @@ function CustomerForm({ doc: start, row, quoteNo, onClose, onSaved }: {
           data: f,
           ...(doc === "pcr" && !row.pcr_at ? { pcr_at: now } : {}),
           ...(doc === "agreement" && !row.agreement_at ? { agreement_at: now } : {}),
-        }).eq("id", row.id).select(COLS).single()
-      : await table.insert({ data: f }).select(COLS).single();
+        }).eq("id", row.id).select(CUSTOMER_COLS).single()
+      : await table.insert({ data: f }).select(CUSTOMER_COLS).single();
     setBusy(false);
     if (e || !data) { setError(e?.message || "Couldn't save."); return; }
     onSaved(data as unknown as Row, doc);
@@ -524,7 +551,7 @@ function QuotationEmail({ row, onClose }: { row: Row; onClose: () => void }) {
       const res = await fetch("/api/epc/quotation/email", {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ ...row.data, doc, date: docOf(doc).at(row), to: m.to.trim(), cc: m.cc, bcc: m.bcc, subject: m.subject.trim(), message: m.message }),
+        body: JSON.stringify({ ...customerDocBody(row, doc), to: m.to.trim(), cc: m.cc, bcc: m.bcc, subject: m.subject.trim(), message: m.message }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j?.ok) { setError(j?.error || "Couldn't send the email."); return; }
@@ -620,7 +647,7 @@ function QuotationWhatsApp({ row, onClose }: { row: Row; onClose: () => void }) 
   const [share] = useState(canSharePdf);
   const titleId = useId();
   useEffect(() => { setMsg(waDraft(doc, row.data, lang)); setError(null); }, [doc, lang, row.data]);
-  const body = { ...row.data, doc, date: docOf(doc).at(row) };
+  const body = customerDocBody(row, doc);
 
   async function send() {
     const ten = waTel(to);

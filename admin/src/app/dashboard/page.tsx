@@ -25,6 +25,7 @@ import { notify } from "@/lib/notify";
 import { fetchQuoteTemplate, type QuoteTemplate } from "@/lib/quotation-template";
 import { SARVATRA } from "@/lib/quotation-brands";
 import CustomerApplications from "@/components/quotation/CustomerApplications";
+import type { CustomerFormOpen } from "@/lib/customer-quotes";
 import CustomTemplateBanner from "@/components/partner/CustomTemplateBanner";
 import { RMS, lastChangeTs, type AppRow, type FilterKey, type InsFilter, type InsRow } from "./_parts/rows";
 import HomeSection from "./_parts/HomeSection";
@@ -65,7 +66,8 @@ function DashboardInner() {
   const [openCase, setOpenCase] = useState<AppRow | null>(null);
   // Quotations: an EPC with its own builder (an epc_quotation_templates row, RLS
   // scoped) uses it; every other EPC gets the standard saved Quotations.
-  // gozerobils (Sustera Ventures) builds quotations in Customer applications.
+  // gozerobils (Sustera Ventures) builds quotations in Customer applications:
+  // "New quotation" opens a new one there (listed in Quotations too, 13/12/2026).
   const [quoteTpl, setQuoteTpl] = useState<QuoteTemplate | null>(null);
   const customers = quoteTpl?.storage_path === SARVATRA.key;
 
@@ -81,13 +83,29 @@ function DashboardInner() {
   // The filter a section opens with (a v2 dashboard tile); the menu opens it unfiltered.
   const [loanFilter, setLoanFilter] = useState<FilterKey>("all");
   const [insFilter, setInsFilter] = useState<InsFilter>("all");
+  // Customer applications with a form open (lib/customer-quotes customerFormHref, 13/12/2026):
+  // "New quotation" (?new=1) or a Quotations row (?edit=<id>, whose close returns there).
+  const [customerForm, setCustomerForm] = useState<CustomerFormOpen | null>(null);
   // The section is kept in the address (?s=<section>), so Back from a page opened here returns to it.
-  const show = (s: Section) => { setSection(s); window.history.replaceState(null, "", s === "home" ? "/dashboard" : `/dashboard?s=${s}`); };
+  const show = (s: Section, form: CustomerFormOpen | null = null) => {
+    setSection(s); setCustomerForm(form);
+    window.history.replaceState(null, "", s === "home" ? "/dashboard" : `/dashboard?s=${s}`);
+  };
   const open = (s: Section) => { setLoanFilter("all"); setInsFilter("all"); show(s); };
-  // Opened from another partner page's nav (/dashboard?s=loans).
+  // "New quotation": the company's builder — for Customer applications, a new one open.
+  const newQuotation = () => (customers ? show("customers", { id: null }) : router.push("/dashboard/quotes"));
+  // Closing a Quotations row's form returns to Quotations (the page it came from).
+  const backToQuotes = () => (window.history.length > 1 ? router.back() : router.replace("/dashboard/quotes"));
+  // Opened from another partner page's nav (/dashboard?s=loans). ?new / ?edit are
+  // used once: the address keeps only the section, so Back / refresh don't open the form again.
   useEffect(() => {
-    const s = new URLSearchParams(window.location.search).get("s") as Section | null;
+    const q = new URLSearchParams(window.location.search);
+    const s = q.get("s") as Section | null;
     if (s && PARTNER_SECTIONS.includes(s)) setSection(s);
+    if (s === "customers" && (q.has("edit") || q.has("new"))) {
+      setCustomerForm({ id: q.get("edit") });
+      window.history.replaceState(null, "", "/dashboard?s=customers");
+    }
   }, []);
   const [epcName, setEpcName] = useState(() => shortEpcName(me?.contact_name) || greetingName(me));
   useEffect(() => { void fetchEpcName().then(setEpcName); }, []);
@@ -142,8 +160,8 @@ function DashboardInner() {
       <main className="px-5 sm:px-8 pb-12 pt-3">
         {section === "home" && hasModule(me, "quotes") && <CustomTemplateBanner tpl={quoteTpl} />}
         {section === "home" && v2 && (
-          <DashboardV2 rms={RMS} customers={customers && hasModule(me, "quotes")}
-            onQuotation={() => (customers ? show("customers") : router.push("/dashboard/quotes"))}
+          <DashboardV2 rms={RMS} onCustomers={customers && hasModule(me, "quotes") ? () => show("customers") : undefined}
+            onQuotation={newQuotation}
             onLoans={(f) => { setLoanFilter(f); show("loans"); }}
             onInsurance={(due) => { setInsFilter(due ? "renewal" : "all"); show("insurance"); }}
             onRenew={() => void startInsurance()} renewing={insBusy}
@@ -155,7 +173,7 @@ function DashboardInner() {
             onApplyLoan={() => router.push("/dashboard/apply/chat")}
             onApplyInsurance={() => void startInsurance()} applyingInsurance={insBusy}
             onOpenCase={(r) => setOpenCase(r)} onEmi={() => show("emi")}
-            canQuote={hasModule(me, "quotes")} onQuotation={() => (customers ? show("customers") : router.push("/dashboard/quotes"))} onAttention={() => show("documents")} />
+            canQuote={hasModule(me, "quotes")} onQuotation={newQuotation} onAttention={() => show("documents")} />
         )}
         {section === "loans" && (
           <LoansSection loans={sortedLoans} loading={loading} canLoan={canLoan && work} loanLocked={lockedLoan && work} readOnly={!work} initial={loanFilter}
@@ -177,7 +195,8 @@ function DashboardInner() {
         {lockedTab && <PlanLockedPanel what={lockedTab.name} need={lockedTab.need} request={lockedTab.built} />}
         {!lockedTab && planOn(me) && INSIGHT_VIEWS.includes(section as InsightsView) && <InsightsSection view={section as InsightsView} />}
         {section === "customers" && customers && <CustomerApplications serialNext={quoteTpl.serial_next} whatsapp={!!quoteTpl.unlocked}
-          onSerial={(n) => setQuoteTpl((t) => t && { ...t, serial_next: Math.max(t.serial_next ?? 1, n) })} />}
+          onSerial={(n) => setQuoteTpl((t) => t && { ...t, serial_next: Math.max(t.serial_next ?? 1, n) })}
+          open={customerForm} onOpenClose={customerForm?.id ? backToQuotes : undefined} />}
         {section === "documents" && <DocumentsSection loans={rows} insRows={insRows} onOpenMessage={(kind, id) => router.push(`/dashboard/messages/${kind}/${id}`)} />}
       </main>
 
