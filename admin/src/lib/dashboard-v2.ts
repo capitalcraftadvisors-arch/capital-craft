@@ -25,7 +25,7 @@ export type FollowUpRow = { id: string; name: string; mobile: string | null; fol
 /** member_id null = the company's own leads (name = its contact). */
 export type LeadOwnerRow = { member_id: string | null; name: string; leads: number; won: number; due: number };
 /** received = the customer's own payments; balance = what the customer still owes (the lender's share left out, 0139). */
-export type PaymentDueRow = { id: string; customer: string; mobile: string | null; cost: number; received: number; balance: number; due_on: string | null };
+export type PaymentDueRow = { id: string; customer: string | null; mobile: string | null; cost: number; received: number; balance: number; due_on: string | null };
 export type InsuranceDueRow = { id: string; name: string; policy_to_date: string; days_left: number };
 
 export type Dashboard = {

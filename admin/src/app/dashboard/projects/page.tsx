@@ -26,7 +26,7 @@ import { askConfirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
 import {
   fetchProjects, fetchHistory, saveProject, saveNotes, setStage, deleteProject, fetchPhotos, addPhoto, removePhoto,
-  stagesFor, needsPhotos, daysInStage, phaseOf, PROJECT_STAGES, STAGE_LABEL, PAYMENT_MODES, PAYMENT_LABEL, PHOTOS_NEEDED,
+  stagesFor, needsPhotos, daysInStage, phaseOf, projectName, PROJECT_STAGES, STAGE_LABEL, PAYMENT_MODES, PAYMENT_LABEL, PHOTOS_NEEDED,
   type ProjectRow, type ProjectStage, type ProjectPhase, type PaymentMode, type Photo, type StageMove,
 } from "@/lib/projects";
 
@@ -131,7 +131,7 @@ export default function ProjectsPage() {
                 {shown.map((r) => (
                   <tr key={r.id} onClick={() => setOpen(r)} className={LIST_ROW}>
                     <td className="pl-5 pr-4 py-3.5">
-                      <div className="font-semibold text-text">{r.customer_name}</div>
+                      <div className="font-semibold text-text">{r.customer_name || "—"}</div>
                       {r.mobile && <div className="text-[12px] text-text-muted mt-0.5">+91 {r.mobile}</div>}
                     </td>
                     <td className="px-4 py-3.5 text-text-mid whitespace-nowrap tabular-nums">{r.k_number || "—"}</td>
@@ -204,10 +204,9 @@ function ProjectEditor({ project, crew, assign, site, canEdit, canDelete, onGo, 
 
   const save = () => run(async () => {
     if (site && p) { onSaved(await saveNotes(p.id, d.notes), false); notify.success("Notes saved"); return; }
-    if (!d.customer_name.trim()) throw new Error("Enter the customer's name.");
     if (d.mobile && !MOBILE_RE.test(d.mobile)) throw new Error("Enter a valid 10-digit mobile.");
     const saved = await saveProject(p?.id ?? null, {
-      customer_name: d.customer_name, mobile: d.mobile || null, k_number: d.k_number || null, city: d.city || null,
+      customer_name: d.customer_name || null, mobile: d.mobile || null, k_number: d.k_number || null, city: d.city || null,
       kw: d.kw ? Number(d.kw) : null, project_cost: d.project_cost ? Number(d.project_cost) : null,
       payment_mode: d.payment_mode, notes: d.notes || null,
       site_member_id: assign ? d.site_member_id || null : p?.site_member_id ?? null,
@@ -230,14 +229,14 @@ function ProjectEditor({ project, crew, assign, site, canEdit, canDelete, onGo, 
     void run(async () => setPhotos(await removePhoto(p.id, path)));
   };
   const remove = async () => {
-    if (!p || !(await askConfirm(`Delete the project ${p.customer_name}? This can't be undone.`, { danger: true }))) return;
+    if (!p || !(await askConfirm(`Delete the project ${projectName(p)}? This can't be undone.`, { danger: true }))) return;
     void run(async () => { await deleteProject(p.id); onDeleted(p.id); notify.success("Project deleted"); });
   };
 
   return (
     <Modal onClose={onClose} closeOnBackdrop="mousedown" busy={busy} overlayClassName={OVERLAY.soft} className="bg-white rounded-2xl shadow-xl w-full max-w-[760px] max-h-[92vh] overflow-y-auto p-6" aria-labelledby={titleId}>
       <div className="flex items-start justify-between gap-3 mb-4">
-        <div id={titleId} className="text-[17px] font-display font-bold text-cc-ink">{p ? p.customer_name : "New project"}</div>
+        <div id={titleId} className="text-[17px] font-display font-bold text-cc-ink">{p ? projectName(p) : "New project"}</div>
         {p?.application_id && !site && (
           <button type="button" onClick={() => onGo(`/dashboard/${p.application_id}`)} className="text-[13px] font-semibold text-navy hover:underline">Open loan</button>
         )}
@@ -305,7 +304,7 @@ function ProjectEditor({ project, crew, assign, site, canEdit, canDelete, onGo, 
       {/* Details */}
       <fieldset disabled={busy} className="grid sm:grid-cols-2 gap-3">
         <fieldset disabled={!canEdit} className="contents">
-          <Field l="Customer name" req><input className={input} value={d.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
+          <Field l="Customer name"><input className={input} value={d.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
           <Field l="Mobile"><input className={input} inputMode="numeric" value={d.mobile} onChange={(e) => set("mobile", digits(e.target.value).slice(0, 10))} placeholder="10-digit mobile" /></Field>
           <Field l="K No."><input className={input} value={d.k_number} maxLength={30} onChange={(e) => set("k_number", e.target.value)} /></Field>
           <Field l="City"><input className={input} value={d.city} onChange={(e) => set("city", e.target.value)} /></Field>

@@ -31,7 +31,7 @@ import {
   MODULE_BRANDS, INVERTER_BRANDS, ROOF_TYPES, MOUNTS_BY_ROOF,
   ACDB_DCDB_OPTIONS, CABLE_OPTIONS, BATTERY_OPTIONS, SYSTEM_TYPES, BRAND_FIELDS, BIJLEE, SARVATRA,
   SARVATRA_ENERGY, SARVATRA_ENERGY_BOQ, boqField, sarvatraEnergyBoq, sarvatraEnergyTotals, RVS, RVS_BOM, rvsBom, rvsFigures, rvsNoSubsidy,
-  POTALIYA, POTALIYA_BOM, potaliyaBom, potaliyaFigures, STANDARD,
+  POTALIYA, POTALIYA_BOM, potaliyaBom, potaliyaFigures, BANSHIGOVIND, BANSHIGOVIND_MATERIAL, banshigovindLine, STANDARD,
   type BoqRow, type Segment, type BoqCells, type BoqColumn,
 } from "@/lib/quotation-brands";
 
@@ -98,6 +98,7 @@ function Builder() {
   if (tpl.storage_path === SARVATRA_ENERGY.key) return <SarvatraEnergyForm serialNext={tpl.serial_next} saved={saved} />;
   if (tpl.storage_path === RVS.key) return <RvsForm saved={saved} />;
   if (tpl.storage_path === POTALIYA.key) return <PotaliyaForm serialNext={tpl.serial_next} saved={saved} />;
+  if (tpl.storage_path === BANSHIGOVIND.key) return <BanshigovindForm saved={saved} />;
   return <Inner saved={saved} />;
 }
 
@@ -133,7 +134,7 @@ function useQuotationDownload(saved: SavedCustom | null) {
     } catch (e) { setError(`Downloaded, but not saved — ${(e as Error)?.message || "please try again."}`); }
     finally { setBusy(false); }
   }
-  return { busy, error, setError, run };
+  return { busy, error, setError, run, segment };
 }
 
 function DownloadBar({ busy, error, onClick }: { busy: boolean; error: string | null; onClick: () => void }) {
@@ -648,6 +649,72 @@ function PotaliyaForm({ serialNext, saved }: { serialNext: number | null; saved:
           <Field l="Project cost (including GST) ₹" req><input className={input} inputMode="decimal" value={f.price} onChange={(e) => set("price", decimal(e.target.value))} placeholder="e.g. 480000" /></Field>
           <Field l="Central subsidy ₹"><input className={input} inputMode="decimal" value={f.central_subsidy} onChange={(e) => set("central_subsidy", decimal(e.target.value))} placeholder={inr(auto.central)} /></Field>
           <Field l="State subsidy ₹"><input className={input} inputMode="decimal" value={f.state_subsidy} onChange={(e) => set("state_subsidy", decimal(e.target.value))} placeholder={inr(auto.state)} /></Field>
+        </Section>
+
+        <DownloadBar busy={busy} error={error} onClick={() => void download()} />
+      </div>
+    </div>
+  );
+}
+
+// Banshigovind Energy & Infra — their quotation: the customer, the system type, the
+// size, the plant cost and the subsidy (blank = not applicable, as in their sample),
+// and the material lines prefilled with their sample's text (the size follows the kW).
+// The date is automatic; the segment is the Quotations tab it was started from.
+type BanshigovindFields = { customer_name: string; mobile: string; system_type: string; kw: string; price: string; subsidy: string };
+
+function BanshigovindForm({ saved }: { saved: SavedCustom | null }) {
+  const pre = useQuotePrefill();
+  const [f, setF] = useState<BanshigovindFields>(() => ({
+    customer_name: pre?.name ?? "", mobile: pre?.mobile ?? "", system_type: BANSHIGOVIND.systemTypes[0],
+    kw: kwText(pre?.kw), price: pre?.cost ? String(Math.round(pre.cost)) : "", subsidy: "",
+    ...(saved?.state.f as Partial<BanshigovindFields>),
+  }));
+  const [material, setMaterial] = useState<Record<string, string>>(saved?.state.cells ?? {}); // lines typed over
+  const { formRef, onFormKey } = useKeyNav();
+  const { busy, error, setError, run, segment } = useQuotationDownload(saved);
+  const set = (k: keyof BanshigovindFields, v: string) => setF((p) => ({ ...p, [k]: v }));
+  const kw = Number(f.kw) || 0;
+  const price = Number(f.price) || 0;
+  const subsidy = Number(f.subsidy) || 0;
+
+  async function download() {
+    if (!f.customer_name.trim()) { setError("Customer name is required."); return; }
+    if (!(kw > 0)) { setError("Enter the system size (kW)."); return; }
+    if (!(price > 0)) { setError("Enter the plant cost."); return; }
+    await run({ ...f, segment, kw, price, subsidy, material },
+      { state: { f, cells: material }, customer: { name: f.customer_name, mobile: f.mobile, address: "" }, kw, total: Math.max(0, price - subsidy) });
+  }
+
+  return (
+    <div className="min-h-screen bg-bg-soft">
+      <BackHeader />
+      <div className="max-w-[900px] mx-auto px-5 sm:px-7 py-8" ref={formRef} onKeyDown={onFormKey}>
+        <h1 className="font-display text-[24px] sm:text-[28px] font-bold text-text">Quotation builder</h1>
+
+        <Section title="Customer">
+          <Field l="Customer name" req><input className={input} value={f.customer_name} onChange={(e) => set("customer_name", e.target.value)} placeholder="Full name" /></Field>
+          <Field l="Mobile"><input className={input} inputMode="numeric" value={f.mobile} onChange={(e) => set("mobile", digits(e.target.value).slice(0, 10))} placeholder="10-digit mobile" /></Field>
+          <Field l="System type">
+            <select className={input} value={f.system_type} onChange={(e) => set("system_type", e.target.value)}>
+              {BANSHIGOVIND.systemTypes.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </Field>
+          <Field l="System size (kW)" req><input className={input} inputMode="decimal" value={f.kw} onChange={(e) => set("kw", decimal(e.target.value))} placeholder="e.g. 10" /></Field>
+        </Section>
+
+        <Section title="Price">
+          <Field l="Rooftop solar power plant cost ₹" req><input className={input} inputMode="decimal" value={f.price} onChange={(e) => set("price", decimal(e.target.value))} placeholder="e.g. 420000" /></Field>
+          <Field l="Subsidy under DBT scheme ₹"><input className={input} inputMode="decimal" value={f.subsidy} onChange={(e) => set("subsidy", decimal(e.target.value))} placeholder="Not applicable" /></Field>
+          <Field l="Effective solar project cost ₹"><input className={input + " bg-bg-soft font-semibold"} readOnly value={inr(Math.max(0, price - subsidy))} /></Field>
+        </Section>
+
+        <Section title="Material">
+          {BANSHIGOVIND_MATERIAL.map((r) => (
+            <Field key={r.key} l={r.label}>
+              <input className={input} value={banshigovindLine(r.key, kw, material)} onChange={(e) => setMaterial((p) => ({ ...p, [r.key]: e.target.value }))} />
+            </Field>
+          ))}
         </Section>
 
         <DownloadBar busy={busy} error={error} onClick={() => void download()} />

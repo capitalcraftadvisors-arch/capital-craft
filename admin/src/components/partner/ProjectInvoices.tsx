@@ -265,7 +265,7 @@ export default function ProjectInvoices({ project, canIssue }: { project: Projec
     setBusy(key); setError(null);
     try { await fn(); } catch (e) { setError((e as Error).message || "Something went wrong."); } finally { setBusy(null); }
   }
-  const create = () => setForm({ replaces: null, start: { customer_name: project.customer_name, customer_address: project.city ?? "", amount: project.project_cost ?? 0 } });
+  const create = () => setForm({ replaces: null, start: { customer_name: project.customer_name ?? "", customer_address: project.city ?? "", amount: project.project_cost ?? 0 } });
   const reissue = (r: InvoiceRow) => act(`re:${r.id}`, async () => setForm({ replaces: r, start: await fetchInvoiceStart(r.id) }));
 
   return (

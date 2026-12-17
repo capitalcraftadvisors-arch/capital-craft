@@ -49,6 +49,7 @@ const PRIVATE_TEMPLATES: Record<string, string> = {
   "bundled:sarvatra-energy": "sarvatra-energy.pdf",
   "bundled:rvs": "rvs-template.pdf",
   "bundled:potaliya": "potaliya-template.pdf",
+  "bundled:banshigovind": "banshigovind-template.pdf",
 };
 const loaded = new Map<string, Buffer>();
 

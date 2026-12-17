@@ -10,8 +10,8 @@
 // When no row exists yet it falls back to the bundled GHANPRIYA template.
 //
 // Bijlee Solar (bundled:bijlee), Sarvatra Energy (bundled:sarvatra-energy), RVS
-// Technologies (bundled:rvs), Potaliya Enterprises (bundled:potaliya) and gozerobils
-// (bundled:sarvatra) are their own PDFs filled directly — always a PDF. Bijlee's,
+// Technologies (bundled:rvs), Potaliya Enterprises (bundled:potaliya), Banshigovind
+// Energy (bundled:banshigovind) and gozerobils (bundled:sarvatra) are their own PDFs filled directly — always a PDF. Bijlee's,
 // Sarvatra Energy's and Potaliya's serial no. auto-advances here
 // (X-Next-Serial tells the form the next one). gozerobils is the Customer
 // applications flow: `doc` picks the quotation, PCR or agreement, `date` is when
@@ -31,8 +31,9 @@ import { buildSarvatraFile, safeFileName as safeName } from "@/lib/quotation-sar
 import { buildSarvatraEnergyQuotation, sarvatraEnergyInput } from "@/lib/quotation-sarvatra-energy";
 import { buildRvsQuotation, rvsInput } from "@/lib/quotation-rvs";
 import { buildPotaliyaQuotation, potaliyaInput } from "@/lib/quotation-potaliya";
+import { buildBanshigovindQuotation, banshigovindInput } from "@/lib/quotation-banshigovind";
 import { num } from "@/lib/pdf-template";
-import { BIJLEE, SARVATRA, SARVATRA_ENERGY, RVS, POTALIYA } from "@/lib/quotation-brands";
+import { BIJLEE, SARVATRA, SARVATRA_ENERGY, RVS, POTALIYA, BANSHIGOVIND } from "@/lib/quotation-brands";
 import { fmtDateIST } from "@/lib/dates";
 import { errText } from "@/lib/errors";
 
@@ -64,7 +65,7 @@ export async function POST(req: NextRequest) {
     // (0122). Sustera's customer builder never locks.
     if (claims.business_type !== "admin" && storagePath !== SARVATRA.key && customState(tpl) === "locked") return err(CUSTOM_LOCKED_MSG, 403);
 
-    if ([BIJLEE.key, SARVATRA.key, SARVATRA_ENERGY.key, RVS.key, POTALIYA.key].includes(storagePath)) {
+    if ([BIJLEE.key, SARVATRA.key, SARVATRA_ENERGY.key, RVS.key, POTALIYA.key, BANSHIGOVIND.key].includes(storagePath)) {
       const b = body as unknown as Record<string, unknown>;
       const s = (k: string) => String(b[k] ?? "").trim();
       const n = (k: string) => Number(b[k]) || 0;
@@ -100,6 +101,11 @@ export async function POST(req: NextRequest) {
         const input = potaliyaInput(b, today);
         const pdf = await buildPotaliyaQuotation(input, await readBundledTemplate(storagePath));
         file = { name: `Solar_Proposal_${name}_${safeName(`${num(input.kw)}kW`)}.pdf`, pdf };
+      } else if (storagePath === BANSHIGOVIND.key) {
+        if (n("price") <= 0) return err("Plant cost is required.", 400);
+        const input = banshigovindInput(b, today);
+        const pdf = await buildBanshigovindQuotation(input, await readBundledTemplate(storagePath));
+        file = { name: `Quotation_${name}_${safeName(`${num(input.kw)}kW`)}.pdf`, pdf };
       } else {
         if (n("price") <= 0) return err("System price is required.", 400);
         const built = await buildSarvatraFile(s("doc"), b, s("date") || new Date());

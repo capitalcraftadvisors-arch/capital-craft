@@ -304,9 +304,9 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
                 {d!.payments_due.map((r) => (
                   <li key={r.id} role="button" tabIndex={0} onClick={() => go(`/dashboard/projects?open=${r.id}`)}
                     onKeyDown={(e) => { if (e.key === "Enter") go(`/dashboard/projects?open=${r.id}`); }} className={ROW}>
-                    {initials(r.customer)}
+                    {initials(r.customer ?? "")}
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[13.5px] font-semibold text-navy-ink truncate">{r.customer}</span>
+                      <span className="block text-[13.5px] font-semibold text-navy-ink truncate">{r.customer || (r.mobile ? `+91 ${r.mobile}` : "—")}</span>
                       <span className="block text-[12px] text-text-muted truncate">
                         {r.mobile ? `+91 ${r.mobile} · ` : ""}
                         <span className={r.due_on && r.due_on < today ? "text-red-600 font-semibold" : ""}>Due {fmtDate(r.due_on)}</span>

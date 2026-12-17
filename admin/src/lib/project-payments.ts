@@ -146,14 +146,15 @@ async function fetchUpiId(): Promise<string | null> {
 export const upiChanged = () => invalidate(orgKey());
 
 /** Opens the EPC's own WhatsApp to the customer with a ready balance reminder (Hinglish, editable before sending). */
-export async function remindPayment(p: { customer: string; mobile: string | null; balance: number }): Promise<void> {
+export async function remindPayment(p: { customer: string | null; mobile: string | null; balance: number }): Promise<void> {
   // Open the tab now (while the click counts); it goes to WhatsApp once the message is ready.
   const win = window.open("", "_blank");
   if (win) win.opener = null;
   try {
     const [sub, upi, org] = await Promise.all([fetchSubscription(), fetchUpiId(), fetchEpcName()]);
     if (!hasFeature(sub, "whatsapp")) throw new Error(lockedMsg());
-    const lines = [`Namaste ${p.customer.trim()} ji,`, "",
+    const name = p.customer?.trim();
+    const lines = [name ? `Namaste ${name} ji,` : "Namaste,", "",
       `Aapke solar project ka ${fmtRupees(p.balance)} ka payment abhi baaki hai. Kripya jald se jald payment kar dein.`];
     if (upi) lines.push("", `UPI ID: ${upi}`);
     lines.push("", "Dhanyavaad,", org);

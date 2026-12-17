@@ -331,6 +331,31 @@ export function potaliyaFigures(kw: number, price: number, central: number | nul
   };
 }
 
+// Banshigovind Energy & Infra — their 2-page quotation (bundled:banshigovind, their
+// own Word PDF). The material lines' first values are their sample's own text;
+// {kw} = the plant size. The subsidy blank = "NOT APPLICABLE", as in the sample.
+export const BANSHIGOVIND = {
+  key: "bundled:banshigovind",
+  systemTypes: ["On-Grid", "Off-Grid", "Hybrid"],
+  sampleKw: 10, // the size in their sample: a line equal to its text there is left as printed
+};
+export const BANSHIGOVIND_MATERIAL: { key: string; label: string; text: string }[] = [
+  { key: "module", label: "Solar Module", text: "ADANI BIFACIAL TOPCON (625wp) – 30 Years Performance Warranty" },
+  { key: "inverter", label: "Solar Inverter", text: "POLYCAB ({kw}KW) – 8+2 Years warranty" },
+  { key: "meter", label: "Energy Meters", text: "L&T / HPL (5 Years warranty)" },
+  { key: "dc_cable", label: "DC Cables", text: "KEI 4 sqmm" },
+  { key: "ac_cable", label: "AC Cables", text: "JMP Armoud Cable 16 sq mm 4 cores" },
+  { key: "structure", label: "Structure", text: "Apollo Pre GI for {kw}kw (75*75*2 , 60*40*2 , 40*40*2 - Up to 8-10 feet)" },
+  { key: "bos", label: "Other BOS", text: "ACDB / DCDB / Drip Pipe / Saddle / Earthing / LA / Civil etc." },
+];
+/** A material line's text for a plant size; an edited line (in `picked`) is kept as typed. */
+export const banshigovindLine = (key: string, kw: number, picked: Record<string, unknown> = {}): string => {
+  const typed = picked[key];
+  if (typeof typed === "string") return typed;
+  const row = BANSHIGOVIND_MATERIAL.find((r) => r.key === key);
+  return row ? row.text.replace(/\{kw\}/g, kw > 0 ? kwText(kw) : "") : "";
+};
+
 // Standard quotation — Capital Craft's own proposal for every EPC without a
 // builder of its own (saved quotations, epc_quotes 0118), in two kinds, with
 // defaults taken from the EPCs' own quotations:

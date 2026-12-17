@@ -80,7 +80,7 @@ type Photo = { path: string; at?: string | null };
 type DocRow = { id: string; category: string; storage_path: string; file_name: string | null; mime_type: string | null; created_by_member: string | null; created_at: string };
 type LoanFile = { category: string; storage_path: string; file_name: string | null; mime_type: string | null };
 type Raw = {
-  customer_name: string; photos: Photo[] | null; docs: DocRow[] | null;
+  customer_name: string | null; photos: Photo[] | null; docs: DocRow[] | null;
   loan?: (Record<string, unknown> & { files?: LoanFile[] | null }) | Array<Record<string, unknown> & { files?: LoanFile[] | null }> | null;
 };
 
@@ -128,7 +128,7 @@ export async function vaultEntries(db: SupabaseClient, projectId: string, who: V
     count.set(k, n);
     if (n > 1) e.name = `${e.name} (${n})`;
   }
-  return { customer: p.customer_name, entries: out };
+  return { customer: p.customer_name ?? "", entries: out };
 }
 
 // ── Portal ─────────────────────────────────────────────────────────────────
@@ -191,7 +191,7 @@ export async function whatsAppPhotoUpdate(p: Pick<ProjectRow, "id" | "customer_n
   if (win) win.opener = null;
   try {
     const j = await json(await fetch(`/api/epc/project-docs?project=${p.id}&share=photos`, { method: "POST", headers: authHeaders() }), "Couldn't share the photos.");
-    const text = `नमस्ते ${p.customer_name} जी,\n\nआपके सोलर इंस्टॉलेशन की ताज़ा तस्वीरें:\n${(j.links as string[]).join("\n")}\n\n${org}`;
+    const text = `${p.customer_name?.trim() ? `नमस्ते ${p.customer_name.trim()} जी,` : "नमस्ते,"}\n\nआपके सोलर इंस्टॉलेशन की ताज़ा तस्वीरें:\n${(j.links as string[]).join("\n")}\n\n${org}`;
     openWhatsApp(win, p.mobile, text);
   } catch (e) {
     win?.close();

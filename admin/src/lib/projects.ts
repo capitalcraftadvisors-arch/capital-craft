@@ -25,6 +25,9 @@ export const PAYMENT_LABEL: Record<PaymentMode, string> = { cash: "Cash", loan: 
  *  user, 13/12/2026: two tabs on Projects). */
 export type ProjectPhase = "live" | "completed";
 export const phaseOf = (s: ProjectStage): ProjectPhase => (s === "commissioned" || s === "closed" ? "completed" : "live");
+/** What a project is called on screen: the customer's name, else their mobile or K No. (all optional, 18/12/2026). */
+export const projectName = (p: { customer_name: string | null; mobile?: string | null; k_number?: string | null }) =>
+  p.customer_name || (p.mobile ? `+91 ${p.mobile}` : p.k_number ? `K No. ${p.k_number}` : "Project");
 /** Installation done and every stage after it need this many site photos. */
 export const PHOTOS_NEEDED = 2;
 
@@ -36,7 +39,7 @@ export const daysInStage = (stageAt: string) => Math.max(0, Math.floor((Date.now
 
 export type ProjectRow = {
   id: string; lead_id: string | null; application_id: string | null; insurance_application_id: string | null;
-  customer_name: string; mobile: string | null; k_number: string | null; city: string | null; kw: number | null;
+  customer_name: string | null; mobile: string | null; k_number: string | null; city: string | null; kw: number | null;
   payment_mode: PaymentMode; stage: ProjectStage; stage_at: string; notes: string | null;
   site_member_id: string | null; site: { name: string } | null; created_at: string;
   // The money (epc_project_finance, 0128) â€” null for Site staff, who never read it.
@@ -92,7 +95,7 @@ export async function fetchHistory(id: string): Promise<StageMove[]> {
 /** Saves the project, then its money (a second write, only when it changed). */
 export async function saveProject(id: string | null, v: ProjectInput & { lead_id?: string | null; application_id?: string | null }, before?: ProjectRow | null): Promise<ProjectRow> {
   const { project_cost, payment_due_on, ...rest } = v;
-  const cols = { ...rest, customer_name: v.customer_name.trim(), mobile: v.mobile || null, k_number: v.k_number?.trim() || null, city: v.city?.trim() || null, notes: v.notes?.trim() || null };
+  const cols = { ...rest, customer_name: v.customer_name?.trim() || null, mobile: v.mobile || null, k_number: v.k_number?.trim() || null, city: v.city?.trim() || null, notes: v.notes?.trim() || null };
   const q = id
     ? supabase().from("epc_projects").update(cols).eq("id", id).select(COLS).single()
     : supabase().from("epc_projects").insert({ ...cols, business_id: getBusiness()?.id }).select(COLS).single();
