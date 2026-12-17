@@ -683,7 +683,7 @@ function BanshigovindForm({ saved }: { saved: SavedCustom | null }) {
     if (!(kw > 0)) { setError("Enter the system size (kW)."); return; }
     if (!(price > 0)) { setError("Enter the plant cost."); return; }
     await run({ ...f, segment, kw, price, subsidy, material },
-      { state: { f, cells: material }, customer: { name: f.customer_name, mobile: f.mobile, address: "" }, kw, total: Math.max(0, price - subsidy) });
+      { state: { f, cells: material }, customer: { name: f.customer_name, mobile: f.mobile, address: "" }, kw, total: price });
   }
 
   return (
