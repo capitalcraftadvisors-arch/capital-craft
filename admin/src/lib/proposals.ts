@@ -65,17 +65,18 @@ export async function createProposal(quoteId: string, doc?: QuoteDoc): Promise<s
 /** WhatsApp to the customer with the proposal link (Hinglish, editable before
  *  sending). `saved` gives the saved quotation (saving first when there are
  *  changes); the WhatsApp tab opens at once, while the tap still counts. */
-export async function whatsAppProposal(saved: () => Promise<{ id: string; doc: QuoteDoc } | null>) {
+export async function whatsAppProposal(saved: () => Promise<{ id: string; doc: QuoteDoc } | null>): Promise<boolean> {
   const win = window.open("", "_blank");
   if (win) win.opener = null;
   try {
     const q = await saved();
-    if (!q) { win?.close(); return; }
+    if (!q) { win?.close(); return false; }
     const { url, org } = await make(q.id, q.doc);
     const size = q.doc.kw ? `${+Number(q.doc.kw).toFixed(2)} kW ` : "";
     const text = `Namaste ${q.doc.customer.name.trim()} ji,\n\nAapke ${size}rooftop solar system ka proposal yeh raha. ` +
       `Link kholkar poori details dekhiye aur wahin se accept kar dijiye:\n${url}${org ? `\n\n${org}` : ""}`;
     openWhatsApp(win, q.doc.customer.mobile, text);
+    return true;
   } catch (e) {
     win?.close();
     throw e;

@@ -28,7 +28,7 @@ import { useRouter } from "next/navigation";
 import AuthGuard from "@/components/AuthGuard";
 import { supabase } from "@/lib/supabase";
 import { authHeaders, getBusiness } from "@/lib/auth";
-import { computeCentralSubsidy, computeEmi, DEFAULT_INDICATIVE_ROI, TENURES } from "@/lib/emi";
+import { computeCentralSubsidy, computeEmi, DEFAULT_INDICATIVE_ROI, TENURES, kWOf } from "@/lib/emi";
 import { amountInWords } from "@/lib/numberToWords";
 import { PINCODE_RE } from "@/lib/validators";
 import { invalidateLoanBoards } from "@/lib/ops-board";
@@ -47,10 +47,10 @@ import { ConfirmCard, FetchedCard } from "@/components/chat/ReadCards";
 import { DocDock, useDocDockFiles } from "@/components/chat/DocDock";
 // The chat's own parts (./_parts): the script, form rules, document slots + table, info sheet, edit picker, docks.
 import { SCRIPT, LEAD_SCRIPT, STEP_PAYLOAD, AMOUNT_FIELDS, choicesOf, fieldLabel, isTurnFilled, isEditableTurn, pendingOf, isProfileComplete } from "./_parts/script";
-import { hasCoapp, coappDecision, employmentReset, kwOf } from "./_parts/form-rules";
+import { hasCoapp, coappDecision, employmentReset } from "./_parts/form-rules";
 import { DOC_TABLE_ROWS, billOptional, type DocUnit } from "./_parts/doc-slots";
 import { mapExtract, prefillFromApp } from "./_parts/form-map";
-import { cleanSheetEdit, parseInfoSheet, SHEET_ROWS, SheetConfirmCard } from "./_parts/info-sheet";
+import { cleanSheetEdit, parseInfoSheet, sheetContactError, SHEET_ROWS, SheetConfirmCard } from "./_parts/info-sheet";
 import { editTableGroups, EditPickList } from "./_parts/EditPicker";
 import EpcPicker from "./_parts/EpcPicker";
 import DocTable from "./_parts/DocTable";
@@ -63,6 +63,12 @@ export default function IntakePage() {
       <Inner />
     </AuthGuard>
   );
+}
+
+// What persistForm saves: the chat's form, with its co-applicant answer as the flag.
+function saveBody(f: Form): Record<string, unknown> {
+  const coapp = hasCoapp(f) ? { bill_on_applicant_name: false } : f.coapp_needed === "no" ? { bill_on_applicant_name: true } : {};
+  return { ...f, ...coapp };
 }
 
 // The highest number among a saved chat's message ids ("m12" → 12). New ids
@@ -124,6 +130,11 @@ function Inner() {
 
   const inputRef = useRef<HTMLInputElement>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Each detail as the profile holds it, as far as this chat knows: the loaded
+  // profile (edit), the saved chat (resume), then every successful save.
+  // persistForm sends only what differs from it.
+  const savedRef = useRef<Record<string, unknown>>({});
+  const saveErrRef = useRef<string | null>(null); // the error a refused save is showing
 
   // The turn whose controls the dock is showing: the edit target if editing,
   // else the current script turn.
@@ -184,6 +195,7 @@ function Inner() {
           const app = await loadApp(appParam);
           if (!app) { router.replace(`/admin/app/${appParam}/step-1`); return; }
           const pf = prefillFromApp(app);
+          savedRef.current = saveBody(pf);
           setForm(pf);
           setAppId(appParam);
           setEditMode(true);
@@ -208,6 +220,7 @@ function Inner() {
         if (savedMsgs.length) {
           idRef.current = maxMsgId(savedMsgs);
           setAppId(appParam);
+          savedRef.current = saveBody((chat.form_state as Form) || {});
           setForm((chat.form_state as Form) || {});
           setMsgs(savedMsgs);
           setMode(chat.mode === "edit" ? "edit" : "create");
@@ -288,7 +301,7 @@ function Inner() {
     if (turn.kind === "loanconfig") {
       // Prefer the subsidy/tenure the info sheet already carried; else the tier default.
       const sheetSub = Number(form.central_subsidy);
-      setCentralSub(Number.isFinite(sheetSub) && form.central_subsidy ? String(sheetSub) : String(form.plant_use_type === "commercial" ? 0 : computeCentralSubsidy(kwOf(form))));
+      setCentralSub(Number.isFinite(sheetSub) && form.central_subsidy ? String(sheetSub) : String(form.plant_use_type === "commercial" ? 0 : computeCentralSubsidy(kWOf(form.project_size, form.project_size_unit))));
       if (form.selected_tenure_years && tenure == null) { const t = Number(form.selected_tenure_years); if (TENURES.includes(t as (typeof TENURES)[number])) setTenure(t); }
       if (form._subsidy_case === "subsidy" || form._subsidy_case === "non_subsidy") setSubsidyCase(form._subsidy_case);
       else if (form.central_subsidy === "0" && !(Number(form.state_subsidy) > 0)) setSubsidyCase("non_subsidy"); // a saved "no subsidy"
@@ -374,7 +387,7 @@ function Inner() {
       setEditUnits((s) => { const n = new Set(s); n.add("coapp_aadhaar"); n.add("coapp_pan"); return n; });
     }
     if (editMode && editStage === "selected" && turn.id === "profession" && value === "Other") setEditTargets((s) => new Set(s).add("profession_other"));
-    const nextForm = { ...form, ...(turn.field ? { [turn.field]: value } : {}), ...coappDecision(turn.id, value), ...employmentReset(turn.id, value, form), ...(opts.extra ?? {}) };
+    const nextForm = { ...form, ...(turn.field ? { [turn.field]: value } : {}), ...coappDecision(turn.id, value, form), ...employmentReset(turn.id, value, form), ...(opts.extra ?? {}) };
     setForm(nextForm);
     void persistForm(nextForm); // silent background save so nothing is lost
     advance();
@@ -468,7 +481,7 @@ function Inner() {
     const field = t?.field;
     // Changing the EPC partner re-points this application (epc_business_id) —
     // it never creates a new one.
-    const nextForm: Form = { ...form, ...(field ? { [field]: value } : {}), ...coappDecision(turnId, value), ...employmentReset(turnId, value, form), ...(t?.kind === "epc" ? { epc_business_id: value } : {}), ...(extra ?? {}) };
+    const nextForm: Form = { ...form, ...(field ? { [field]: value } : {}), ...coappDecision(turnId, value, form), ...employmentReset(turnId, value, form), ...(t?.kind === "epc" ? { epc_business_id: value } : {}), ...(extra ?? {}) };
     setForm(nextForm);
     setMsgs((m) => m.map((x, i) => (i === index ? { ...x, text: label, edited: true } : x)));
     setEditing(null); setInput("");
@@ -593,13 +606,20 @@ function Inner() {
     const c = cleanSheetEdit(field, value);
     if ("error" in c) { setError(c.error); return; }
     setError(null);
-    setSheetReview((r) => r ? { ...r, parsed: { ...r.parsed, [field]: c.value } } : r);
+    setSheetReview((r) => r ? { ...r, parsed: { ...r.parsed, [field]: c.value, ...(c.also ?? {}) } } : r);
   }
   function confirmSheet() {
     if (!sheetReview) return;
+    // A pasted mobile / email the profile wouldn't take is fixed on the card first.
+    const bad = sheetContactError(sheetReview.parsed);
+    if (bad) { setError(bad); return; }
     pushUndo();
     const patch: Form = {};
     for (const r of SHEET_ROWS) { const v = sheetReview.parsed[r.field]; if (v != null && String(v).trim() !== "") patch[r.field] = String(v).trim(); }
+    if (patch.project_size && sheetReview.parsed.project_size_unit) patch.project_size_unit = sheetReview.parsed.project_size_unit;
+    // A "place" that is just the city / district the pincode gave adds nothing to the address.
+    const place = (patch.install_address || "").toLowerCase();
+    if (place && [form.install_city, form.install_district].some((c) => (c || "").trim().toLowerCase() === place)) delete patch.install_address;
     if (patch.coapp_name && patch.coapp_name.trim()) patch._has_coapp = "1";
     // "Subsidy: no" is kept on the profile as ₹0 subsidies (the case itself isn't a column).
     if (patch._subsidy_case === "non_subsidy") { patch.central_subsidy = "0"; patch.state_subsidy = "0"; }
@@ -631,15 +651,34 @@ function Inner() {
   }
 
   // ── Persistence ──
-  // Silent background write of the accumulated form (any order — no step advance,
-  // no status change) so a close/refresh keeps everything gathered so far. The
-  // update-fields route filters to its column allow-list.
+  // Background write of the form (any order — no step advance, no status change)
+  // so a close/refresh keeps everything gathered so far. Only the details that
+  // changed since the last save are sent (15/12/2026 — the whole form went every
+  // time, putting back values the EPC or a teammate had changed since). The
+  // update-fields route filters to its column allow-list and checks each value;
+  // one it refuses stays unsaved (sent again with the next save) and its error
+  // shows here instead of being swallowed.
   async function persistForm(f: Form) {
     if (!appId) return;
+    const saved = savedRef.current;
+    // "_" keys are the chat's own working values, never columns.
+    const changed = Object.fromEntries(Object.entries(saveBody(f))
+      .filter(([k, v]) => !k.startsWith("_") && String(v ?? "") !== String(saved[k] ?? "")));
+    if (!Object.keys(changed).length) return;
     try {
-      const coapp = hasCoapp(f) ? { bill_on_applicant_name: false } : f.coapp_needed === "no" ? { bill_on_applicant_name: true } : {};
-      await fetch(`/api/admin/loan-app/${appId}/update-fields`, { method: "PATCH", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ ...f, ...coapp }) });
-    } catch { /* best-effort */ }
+      const r = await sendLoanJson(appId, "update-fields", changed, "Couldn't save the change.", "PATCH");
+      const refused: string[] = r.ok ? [] : Array.isArray(r.data?.rejected) ? r.data.rejected : Object.keys(changed);
+      savedRef.current = { ...savedRef.current, ...Object.fromEntries(Object.entries(changed).filter(([k]) => !refused.includes(k))) };
+      showSaveError(r.ok ? null : r.error);
+    } catch { showSaveError("Couldn't save the change."); }
+  }
+  // A refused save's error shows until a later save goes through (every unsaved
+  // detail is re-sent each time, so a clean save means none is left).
+  function showSaveError(msg: string | null) {
+    const prev = saveErrRef.current;
+    saveErrRef.current = msg;
+    if (msg) setError(msg);
+    else if (prev) setError((e) => (e === prev ? null : e));
   }
 
   // Direct column write used by edit mode. Returns false on error (keeps the RM
@@ -650,6 +689,7 @@ function Inner() {
     try {
       const r = await sendLoanJson(appId, "update-fields", obj, "Couldn't save the change.", "PATCH");
       if (!r.ok) { setError(r.error); return false; }
+      savedRef.current = { ...savedRef.current, ...obj }; // saved — persistForm won't send it again
       return true;
     } finally { setBusy(false); }
   }

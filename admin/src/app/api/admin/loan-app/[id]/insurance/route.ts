@@ -86,7 +86,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     if (missing("aadhaar_back_path")) { const c = await copy(l.aadhaar_back_path, "aadhaar_back"); if (c) patch.aadhaar_back_path = c.path; }
 
     // Plant
-    const installAddr = l.install_address || [l.install_city, l.install_district, l.install_state, l.install_pincode].filter(Boolean).join(", ");
+    // install_address is the street only (the team's chat files the info sheet's
+    // place there since 15/12/2026), so the city / state / PIN follow it.
+    const installAddr = [l.install_address, l.install_city, l.install_district, l.install_state, l.install_pincode].filter(Boolean).join(", ");
     set("plant_address", l.ebill_address_line || installAddr);
     if (missing("ebill_path")) { const c = await copy(l.ebill_path, "ebill"); if (c) patch.ebill_path = c.path; }
     if (missing("plant_photo_path")) {

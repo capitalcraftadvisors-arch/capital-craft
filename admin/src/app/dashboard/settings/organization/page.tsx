@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from "react";
 import { Card, Row, Value, SaveBar } from "@/components/partner/SettingsKit";
+import { notify } from "@/lib/notify";
 import { input } from "@/components/quotation/form-kit";
 import { fetchKyc, fetchOrgSettings, saveOrgSettings, fetchOrgV2, saveOrgV2, type Kyc, type OrgV2 } from "@/lib/org-settings";
 import { type OrgProfile } from "@/lib/org-profile";
@@ -83,6 +84,7 @@ export default function OrganizationSettings() {
         setV2Saved(nv);
       }
       setSaved(true);
+      notify.success("Business profile saved");
     } catch (e) { setError((e as Error)?.message || "Couldn't save."); }
     finally { setBusy(false); }
   }

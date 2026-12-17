@@ -1,21 +1,37 @@
 // Intake chat — how a saved application and the extract routes' replies become the chat's form fields.
 
 import type { Fetched, Form } from "@/components/chat/types";
+import { hasCoapp as loanHasCoapp } from "@/lib/loan-doc-checklist";
+import { normalizeAadhaar } from "@/lib/aadhaar-mask";
 import type { Turn } from "./script";
 
 // Map an existing application row → the chat's form field map (all strings;
 // the boolean e-bill flag becomes "yes"/"no").
 const PREFILL_KEYS = [
-  "borrower_name", "borrower_mobile", "borrower_email", "borrower_pan", "borrower_father_name", "customer_photo_path", "lead_owner_name", "install_pincode", "install_state", "install_district", "install_city", "system_type", "plant_use_type",
-  "aadhaar_name", "aadhaar_dob", "aadhaar_gender", "aadhaar_number", "aadhaar_care_of", "aadhaar_address", "aadhaar_front_path", "aadhaar_back_path", "aadhaar_face_path",
+  "borrower_name", "borrower_mobile", "borrower_email", "borrower_pan", "borrower_father_name", "customer_photo_path", "lead_owner_name", "install_pincode", "install_state", "install_district", "install_city", "install_address", "system_type", "plant_use_type",
+  "aadhaar_name", "aadhaar_dob", "aadhaar_gender", "aadhaar_care_of", "aadhaar_address", "aadhaar_front_path", "aadhaar_back_path", "aadhaar_face_path",
   "project_size", "project_size_unit", "total_project_cost", "loan_amount_required", "monthly_bill_amount", "discom_name", "ca_number", "ebill_address_line", "ebill_name", "ebill_path", "ebill_uploaded_at", "proforma_invoice_path", "proforma_uploaded_at", "rooftop_photo_path", "rooftop_photo_uploaded_at",
-  "coapp_name", "coapp_mobile", "coapp_email", "coapp_father_name", "coapp_dob", "coapp_pan", "coapp_pan_path", "coapp_relation", "coapp_aadhaar_name", "coapp_aadhaar_dob", "coapp_aadhaar_gender", "coapp_aadhaar_number", "coapp_aadhaar_care_of", "coapp_aadhaar_address", "coapp_aadhaar_front_path", "coapp_aadhaar_back_path", "coapp_aadhaar_face_path",
+  "coapp_name", "coapp_mobile", "coapp_email", "coapp_father_name", "coapp_dob", "coapp_pan", "coapp_pan_path", "coapp_relation", "coapp_aadhaar_name", "coapp_aadhaar_dob", "coapp_aadhaar_gender", "coapp_aadhaar_care_of", "coapp_aadhaar_address", "coapp_aadhaar_front_path", "coapp_aadhaar_back_path", "coapp_aadhaar_face_path",
   "employment_type", "profession", "profession_other", "organization_name", "annual_income", "bank_statement_method", "bank_statement_path", "bank_statement_uploaded_at", "bank_account_holder", "bank_name", "bank_account_no", "bank_ifsc", "bank_account_type", "bank_mobile", "bank_email",
   "central_subsidy", "state_subsidy", "roi_percent", "selected_tenure_years", "selected_monthly_emi", "selected_subsidy_emi",
 ];
+// The Aadhaar number as the save routes take it (15/12/2026): the full 12 digits,
+// else the masked copy — never an old masked / 4-digit value from the full
+// column, which every save now refuses.
+function aadhaarOnFile(full: unknown, masked: unknown): string {
+  for (const v of [full, masked]) {
+    const n = normalizeAadhaar(v == null ? "" : String(v));
+    if (!("error" in n) && n.masked) return n.number ?? n.masked;
+  }
+  return "";
+}
 export function prefillFromApp(a: Record<string, any>): Form {
   const f: Form = {};
   for (const k of PREFILL_KEYS) if (a[k] != null && a[k] !== "") f[k] = String(a[k]);
+  const aadhaar = aadhaarOnFile(a.aadhaar_number, a.aadhaar_number_masked);
+  if (aadhaar) f.aadhaar_number = aadhaar;
+  const coappAadhaar = aadhaarOnFile(a.coapp_aadhaar_number, a.coapp_aadhaar_number_masked);
+  if (coappAadhaar) f.coapp_aadhaar_number = coappAadhaar;
   // Documents uploaded as rows (the partner chat, the multi-file uploaders) count
   // as on file too — else the chat asks for a document the profile already shows.
   const ROW_PATH: Record<string, string> = {
@@ -26,8 +42,10 @@ export function prefillFromApp(a: Record<string, any>): Form {
     const k = ROW_PATH[d.category];
     if (k && !f[k] && d.storage_path) f[k] = d.storage_path;
   }
-  if (a.bill_on_applicant_name === true) { f.bill_on_applicant_name = "yes"; f.coapp_needed = "no"; }
-  else if (a.bill_on_applicant_name === false || a.coapp_name) { f.bill_on_applicant_name = "no"; f._has_coapp = "1"; f.coapp_needed = "yes"; }
+  // The profile's own co-applicant rule (15/12/2026 — a co-applicant name left
+  // on the row brought back a co-applicant answered "No").
+  if (loanHasCoapp(a)) { f.bill_on_applicant_name = "no"; f._has_coapp = "1"; f.coapp_needed = "yes"; }
+  else if (a.bill_on_applicant_name === true) { f.bill_on_applicant_name = "yes"; f.coapp_needed = "no"; }
   if (a.consent_at) f.consent = "yes";
   return f;
 }
@@ -42,17 +60,17 @@ export function mapExtract(turn: Turn, j: Record<string, any>): { patch: Form; f
   if (turn.extractRoute === "extract-aadhaar") {
     const f = j.fields ?? {}, p = j.storage_paths ?? {};
     if (coapp) return { patch: {
-      // Store the FULL 12-digit number when OCR read it (epc_applications is
-      // admin-only via RLS); fall back to the masked form only if OCR couldn't.
-      coapp_aadhaar_name: f.name ?? "", coapp_aadhaar_dob: f.dob ?? "", coapp_aadhaar_gender: f.gender ?? "", coapp_aadhaar_number: f.aadhaar_number ?? f.aadhaar_masked ?? "",
+      // The FULL 12-digit number (the reader gives a masked copy only with it);
+      // the save writes the masked copy alongside.
+      coapp_aadhaar_name: f.name ?? "", coapp_aadhaar_dob: f.dob ?? "", coapp_aadhaar_gender: f.gender ?? "", coapp_aadhaar_number: f.aadhaar_number ?? "",
       coapp_aadhaar_care_of: f.care_of ?? "", coapp_aadhaar_address: f.address ?? "",
       coapp_aadhaar_front_path: p.front ?? "", coapp_aadhaar_back_path: p.back ?? "", coapp_aadhaar_face_path: p.face ?? "",
       coapp_name: f.name ?? "", coapp_dob: f.dob ?? "",
     }, fields: [row("Name", f.name, "coapp_aadhaar_name"), row("DOB", f.dob, "coapp_aadhaar_dob"), row("Aadhaar", f.aadhaar_number ?? f.aadhaar_masked)] };
     return { patch: {
-      // Store the FULL 12-digit number when OCR read it (epc_applications is
-      // admin-only via RLS); fall back to the masked form only if OCR couldn't.
-      aadhaar_name: f.name ?? "", aadhaar_dob: f.dob ?? "", aadhaar_gender: f.gender ?? "", aadhaar_number: f.aadhaar_number ?? f.aadhaar_masked ?? "",
+      // The FULL 12-digit number (the reader gives a masked copy only with it);
+      // the save writes the masked copy alongside.
+      aadhaar_name: f.name ?? "", aadhaar_dob: f.dob ?? "", aadhaar_gender: f.gender ?? "", aadhaar_number: f.aadhaar_number ?? "",
       aadhaar_care_of: f.care_of ?? "", aadhaar_address: f.address ?? "",
       aadhaar_front_path: p.front ?? "", aadhaar_back_path: p.back ?? "", aadhaar_face_path: p.face ?? "",
       // Auto-fill the applicant identity so the RM doesn't type it (only when read).

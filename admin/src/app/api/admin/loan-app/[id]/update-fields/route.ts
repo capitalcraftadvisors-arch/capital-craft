@@ -1,39 +1,59 @@
 // PATCH /api/admin/loan-app/[id]/update-fields
 //
-// Admin-only. A surgical field writer used by the AI concierge in EDIT mode.
+// Admin-only. The field writer the Capital Craft team's chat saves through.
 // Unlike the complete-step-N routes (which advance current_step and log
 // step-completions), this updates ONLY the allow-listed columns you send and
 // leaves current_step, status, and the wizard cursor untouched — so editing a
-// finished profile never rewinds it or pollutes the activity trail.
+// finished profile never rewinds it.
+//
+// The chat sends only the details that changed since its last save (15/12/2026 —
+// it sent its whole ~70-column form on every answer, putting back values the EPC
+// or a teammate had changed since).
 //
 // Body: a partial map of column → value. Unknown keys are ignored. Empty
-// strings become NULL; numeric / date / boolean columns are coerced.
+// strings become NULL; numeric / date / boolean columns are coerced. Since
+// 15/12/2026 every value is also checked the way complete-step-1..4 and the
+// Partner Portal check it (lib/validators). A value that fails is NOT written;
+// the rest of the save still lands (a read document's path must never be lost)
+// and the reply is a 400 naming it, which the chat shows.
+//   • aadhaar_number / coapp_aadhaar_number → normalizeAadhaar; the masked copy
+//     the profile shows is written with it.
+//   • aadhaar_dob / coapp_dob / coapp_aadhaar_dob are TEXT on purpose (0023:
+//     Aadhaar can print a year only) → toDobText. borrower_dob is a DATE.
+//   • bill_on_applicant_name = true ("No co-applicant") clears every
+//     co-applicant column in the same write; the co-applicant's files are filed
+//     as "other" rows first, so they stay on the loan.
 //
-// Returns: { ok, updated: string[] } | { ok:false, error }
+// Returns: { ok, updated: string[] } | { ok:false, error, updated?, rejected? }
 
 import { NextRequest, NextResponse } from "next/server";
-import { err, dbAs, requireLogin } from "@/lib/api";
-import { UUID_RE } from "@/lib/validators";
+import { err, dbAs, requireLogin, numOrNull } from "@/lib/api";
+import { UUID_RE, PAN_RE, MOBILE_RE, EMAIL_RE, PINCODE_RE, IFSC_RE, ACCOUNT_RE } from "@/lib/validators";
 import { logLoanActivityServer } from "@/lib/loan-activity-server";
-import { toIsoDate } from "@/lib/dates";
+import { toDobText, toIsoDate } from "@/lib/dates";
+import { numberInput } from "@/lib/money";
+import { normalizeAadhaar, AADHAAR_INVALID } from "@/lib/aadhaar-mask";
+import { fileAsOtherRows } from "@/lib/loan-docs-refile";
+import { isOwnLoanPath } from "@/lib/loan-docs-server";
+import { LOAN_PATH_COLUMNS } from "@/lib/loan-doc-checklist";
 import { errText } from "@/lib/errors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// Columns the concierge is allowed to write, grouped by coercion type.
+// Columns the chat is allowed to write, grouped by coercion type.
 const TEXT_COLS = new Set([
   "borrower_name", "borrower_mobile", "borrower_email", "lead_owner_name",
   "epc_business_id", // chat "change EPC partner" re-points the application in place
   "borrower_pan", "borrower_father_name", "customer_photo_path",
-  "install_pincode", "install_state", "install_district", "install_city",
+  "install_pincode", "install_state", "install_district", "install_city", "install_address",
   "system_type", "plant_use_type",
-  "aadhaar_name", "aadhaar_gender", "aadhaar_number", "aadhaar_care_of", "aadhaar_address",
+  "aadhaar_name", "aadhaar_gender", "aadhaar_care_of", "aadhaar_address",
   "aadhaar_front_path", "aadhaar_back_path", "aadhaar_face_path",
   "project_size_unit", "discom_name", "ca_number", "ebill_address_line", "ebill_name",
   "ebill_path", "proforma_invoice_path", "rooftop_photo_path",
   "coapp_name", "coapp_mobile", "coapp_email", "coapp_father_name", "coapp_pan", "coapp_pan_path", "coapp_relation",
-  "coapp_aadhaar_name", "coapp_aadhaar_gender", "coapp_aadhaar_number", "coapp_aadhaar_care_of", "coapp_aadhaar_address",
+  "coapp_aadhaar_name", "coapp_aadhaar_gender", "coapp_aadhaar_care_of", "coapp_aadhaar_address",
   "coapp_aadhaar_front_path", "coapp_aadhaar_back_path", "coapp_aadhaar_face_path",
   "employment_type", "profession", "profession_other", "organization_name",
   "bank_statement_method", "bank_statement_path",
@@ -43,29 +63,66 @@ const NUM_COLS = new Set([
   "project_size", "total_project_cost", "loan_amount_required", "monthly_bill_amount", "annual_income",
   "roi_percent", "central_subsidy", "state_subsidy", "selected_tenure_years", "selected_monthly_emi", "selected_subsidy_emi",
 ]);
+// Real DATE / timestamp columns. The Aadhaar DOBs are text — DOB_TEXT_COLS.
 const DATE_COLS = new Set([
-  "borrower_dob", "aadhaar_dob", "coapp_dob",
+  "borrower_dob",
   "ebill_uploaded_at", "proforma_uploaded_at", "rooftop_photo_uploaded_at", "bank_statement_uploaded_at",
 ]);
+// 15/12/2026: aadhaar_dob / coapp_dob were DATE_COLS here (ISO, and a year-only
+// DOB became NULL) and coapp_aadhaar_dob wasn't allowed at all (an edit was dropped).
+const DOB_TEXT_COLS = new Set(["aadhaar_dob", "coapp_dob", "coapp_aadhaar_dob"]);
 const BOOL_COLS = new Set(["bill_on_applicant_name"]);
-const ARRAY_COLS = new Set(["consent_policies"]);
+// consent_policies is no longer written here (15/12/2026): consent goes through
+// complete-step-1, which stamps it once with the full list.
+
+// Aadhaar number column → its masked copy.
+const AADHAAR_COLS = new Map([
+  ["aadhaar_number", "aadhaar_number_masked"],
+  ["coapp_aadhaar_number", "coapp_aadhaar_number_masked"],
+]);
+const COAPP_AADHAAR_INVALID = "Co-applicant Aadhaar number must be exactly 12 digits.";
+
+// Format checks — the lib/validators rules complete-step-1..4 and loan-apply use.
+const digits = (s: string) => s.replace(/\D/g, "");
+const compact = (s: string) => s.replace(/\s/g, "").toUpperCase();
+const CHECKS: Record<string, { clean?: (s: string) => string; re: RegExp; error: string }> = {
+  borrower_pan:    { clean: compact, re: PAN_RE,     error: "Applicant PAN is invalid." },
+  coapp_pan:       { clean: compact, re: PAN_RE,     error: "Co-applicant PAN is invalid." },
+  borrower_mobile: { clean: digits,  re: MOBILE_RE,  error: "Applicant mobile is invalid." },
+  coapp_mobile:    { clean: digits,  re: MOBILE_RE,  error: "Co-applicant mobile is invalid." },
+  bank_mobile:     { clean: digits,  re: MOBILE_RE,  error: "Bank-registered mobile is invalid." },
+  borrower_email:  {                 re: EMAIL_RE,   error: "Applicant email is invalid." },
+  coapp_email:     {                 re: EMAIL_RE,   error: "Co-applicant email is invalid." },
+  bank_email:      {                 re: EMAIL_RE,   error: "Bank-registered email is invalid." },
+  install_pincode: {                 re: PINCODE_RE, error: "Installation pincode must be a valid 6-digit PIN." },
+  bank_ifsc:       { clean: compact, re: IFSC_RE,    error: "IFSC code is invalid." },
+  bank_account_no: { clean: (s) => s.replace(/[\s-]/g, ""), re: ACCOUNT_RE, error: "Enter a valid account number (9–18 digits)." },
+};
+
+// "No co-applicant" clears all of these, as complete-step-3 does. The documents
+// among them (not the Aadhaar face crop) are filed as "other" rows first.
+const COAPP_FILE_COLS = ["coapp_pan_path", "coapp_aadhaar_front_path", "coapp_aadhaar_back_path"];
+const COAPP_CLEAR = [
+  "coapp_name", "coapp_mobile", "coapp_email", "coapp_father_name", "coapp_dob", "coapp_pan", "coapp_relation",
+  ...COAPP_FILE_COLS, "coapp_aadhaar_face_path",
+  ...["name", "dob", "gender", "number", "number_masked", "care_of", "address"].map((f) => `coapp_aadhaar_${f}`),
+  "coapp_earning", "coapp_monthly_income", "coapp_role_reason", // 0091
+];
+
+const PATH_COLS = new Set<string>(LOAN_PATH_COLUMNS);
+
+const allowed = (k: string) =>
+  TEXT_COLS.has(k) || NUM_COLS.has(k) || DATE_COLS.has(k) || DOB_TEXT_COLS.has(k) || BOOL_COLS.has(k);
 
 function coerce(key: string, raw: unknown): unknown {
-  if (NUM_COLS.has(key)) {
-    if (raw === "" || raw == null) return null;
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : null;
-  }
-  // Normalize a date/timestamp value to something Postgres always accepts, or
-  // null. Critically, OCR returns DOBs "exactly as printed" — i.e. Indian
-  // DD/MM/YYYY — which a bare .update() would reject, failing the WHOLE patch and
-  // silently dropping the *_path columns alongside it. So the shared parser
-  // converts the common forms and nulls anything unparseable (incl. year-only)
-  // rather than let one bad date poison the save. ISO timestamps (the
-  // *_uploaded_at columns) pass through untouched.
+  // "6,00,000" → 600000 (15/12/2026 — Number() made it NaN, saved as nothing).
+  if (NUM_COLS.has(key)) return numOrNull(numberInput(String(raw ?? "")));
+  if (DOB_TEXT_COLS.has(key)) return toDobText(String(raw ?? ""));
+  // borrower_dob → YYYY-MM-DD (a year-only DOB can't be a DATE → null; the
+  // Aadhaar DOB text keeps it). The *_uploaded_at ISO timestamps pass as is.
   if (DATE_COLS.has(key)) {
     const s = String(raw ?? "").trim();
-    return /^\d{4}-\d{2}-\d{2}T/.test(s) ? s : toIsoDate(s);
+    return /^\d{4}-\d{2}-\d{2}T/.test(s) && Number.isFinite(Date.parse(s)) ? s : toIsoDate(s);
   }
   if (BOOL_COLS.has(key)) {
     if (typeof raw === "boolean") return raw;
@@ -73,9 +130,6 @@ function coerce(key: string, raw: unknown): unknown {
     if (raw === "no") return false;
     if (raw === "" || raw == null) return null;
     return Boolean(raw);
-  }
-  if (ARRAY_COLS.has(key)) {
-    return Array.isArray(raw) ? raw : null;
   }
   const s = String(raw ?? "").trim();
   return s ? s : null;
@@ -90,52 +144,89 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const appId = params.id;
     if (!UUID_RE.test(appId)) return err("Invalid application id.", 400);
 
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const raw = await req.json().catch(() => ({}));
+    const body = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
 
     const patch: Record<string, unknown> = {};
+    const rejected: { key: string; error: string }[] = [];
     for (const [k, v] of Object.entries(body)) {
-      if (TEXT_COLS.has(k) || NUM_COLS.has(k) || DATE_COLS.has(k) || BOOL_COLS.has(k) || ARRAY_COLS.has(k)) {
-        patch[k] = coerce(k, v);
+      if (!allowed(k)) continue;
+      let val = coerce(k, v);
+      const chk = CHECKS[k];
+      if (chk && typeof val === "string") {
+        val = chk.clean ? chk.clean(val) : val;
+        if (!chk.re.test(val as string)) { rejected.push({ key: k, error: chk.error }); continue; }
       }
+      // A document path must be this loan's own file (15/12/2026 — any stored
+      // object could be attached; lib/loan-docs-server isOwnLoanPath).
+      if (PATH_COLS.has(k) && typeof val === "string" && !isOwnLoanPath(appId, val)) {
+        rejected.push({ key: k, error: "Invalid file." }); continue;
+      }
+      patch[k] = val;
     }
-    if (Object.keys(patch).length === 0) {
-      return NextResponse.json({ ok: true, updated: [] });
+
+    // Aadhaar number + its masked copy, always together (15/12/2026 — the masked
+    // copy went stale, and a masked or 4-digit value landed in the full column).
+    const needStored: string[] = [];
+    for (const [col, maskedCol] of Array.from(AADHAAR_COLS)) {
+      if (!(col in body)) continue;
+      const n = normalizeAadhaar(String(body[col] ?? ""));
+      if ("error" in n) { rejected.push({ key: col, error: col === "aadhaar_number" ? AADHAAR_INVALID : COAPP_AADHAAR_INVALID }); continue; }
+      if (n.masked && !n.number) needStored.push(col); // masked: the stored full number stays if its last 4 match
+      patch[col] = n.number;
+      patch[maskedCol] = n.masked;
     }
-    patch.last_updated_by_user_id = claims.business_id;
 
     const supabase = dbAs(token);
-
-    let { error: updErr } = await supabase
-      .from("epc_applications")
-      .update(patch)
-      .eq("id", appId);
-    // lead_owner_name lands with migration 0074. Until the column exists in
-    // prod (42703 = undefined column), persist everything else rather than
-    // silently losing the chat's whole save — self-heals once the migration runs.
-    if (updErr?.code === "42703" && /lead_owner_name/.test(updErr.message ?? "")) {
-      const { lead_owner_name: _dropped, ...rest } = patch; void _dropped;
-      ({ error: updErr } = await supabase.from("epc_applications").update(rest).eq("id", appId));
-    }
-    // Last-resort self-heal: if the write still fails (e.g. a value that slipped
-    // coercion), retry once WITHOUT the date columns rather than lose the whole
-    // save — the document `_path` columns must land even if one date is bad.
-    if (updErr) {
-      const safe = { ...patch };
-      let droppedAny = false;
-      for (const k of Object.keys(safe)) if (DATE_COLS.has(k)) { delete safe[k]; droppedAny = true; }
-      if (droppedAny && Object.keys(safe).length > 0) {
-        ({ error: updErr } = await supabase.from("epc_applications").update(safe).eq("id", appId));
+    const clearCoapp = patch.bill_on_applicant_name === true;
+    if (needStored.length || clearCoapp) {
+      const cols = [...needStored, ...(clearCoapp ? COAPP_FILE_COLS : [])];
+      const { data, error: readErr } = await supabase.from("epc_applications")
+        .select(cols.join(", ")).eq("id", appId).maybeSingle();
+      if (readErr) return err(readErr.message, 500);
+      if (!data) return err("Loan application not found.", 404);
+      const row = data as unknown as Record<string, string | null>;
+      for (const col of needStored) {
+        const n = normalizeAadhaar(String(body[col] ?? ""), row[col]);
+        if (!("error" in n)) patch[col] = n.number;
+      }
+      if (clearCoapp) {
+        const filed = await fileAsOtherRows(supabase, appId, COAPP_FILE_COLS.map((c) => row[c]));
+        if (!filed.ok) return err(`Save failed: ${filed.error}`, 500);
+        for (const c of COAPP_CLEAR) patch[c] = null;
       }
     }
-    if (updErr) return err(`Save failed: ${updErr.message}`, 500);
 
-    // Best-effort edit trail. Keep it concise — one readable line, not a dump of
-    // every column the chatbot happened to write in this save.
-    const edited = Object.keys(patch).filter((k) => k !== "last_updated_by_user_id");
-    const detail = `Updated ${edited.length} detail${edited.length === 1 ? "" : "s"} via chatbot`;
-    await logLoanActivityServer(supabase, appId, "field_edit", claims.business_id ?? null, { detail });
+    let saved = Object.keys(patch);
+    if (saved.length) {
+      patch.last_updated_by_user_id = claims.business_id;
+      let { error: updErr } = await supabase.from("epc_applications").update(patch).eq("id", appId);
+      // lead_owner_name lands with migration 0074. Until the column exists in
+      // prod (42703 = undefined column), persist everything else rather than
+      // losing the chat's whole save — self-heals once the migration runs.
+      if (updErr?.code === "42703" && /lead_owner_name/.test(updErr.message ?? "")) {
+        delete patch.lead_owner_name;
+        saved = saved.filter((k) => k !== "lead_owner_name");
+        ({ error: updErr } = await supabase.from("epc_applications").update(patch).eq("id", appId));
+      }
+      // No retry without the date columns any more (15/12/2026 — it dropped DOBs
+      // and still answered ok): a failed save fails loudly.
+      if (updErr) return err(`Save failed: ${updErr.message}`, 500);
 
-    return NextResponse.json({ ok: true, updated: Object.keys(patch).filter((k) => k !== "last_updated_by_user_id") });
+      // Best-effort edit trail naming what changed (15/12/2026 — one "Updated N
+      // details" line per answer said nothing). A "No co-applicant" shows as the flag.
+      const shown = saved.filter((k) => !k.endsWith("_masked") && !(clearCoapp && COAPP_CLEAR.includes(k)));
+      const detail = `Updated ${shown.length} detail${shown.length === 1 ? "" : "s"} via chatbot: ${shown.join(", ")}`;
+      await logLoanActivityServer(supabase, appId, "field_edit", claims.business_id ?? null, { detail });
+    }
+
+    if (rejected.length) {
+      return NextResponse.json(
+        { ok: false, error: rejected[0].error, rejected: rejected.map((r) => r.key), updated: saved },
+        { status: 400 },
+      );
+    }
+    return NextResponse.json({ ok: true, updated: saved });
   } catch (e) {
     const msg = errText(e);
     console.error("[update-fields] error:", msg);

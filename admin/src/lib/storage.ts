@@ -18,10 +18,11 @@ type UploadMeta = {
   // Generic metadata bag — server merges into row.metadata. Used by GST R3B
   // to pass { period_type: "present" | "previous" }.
   extraMetadata?: Record<string, unknown>;
-  // Admin-only. When true, server deletes the existing same-category row
-  // (and its GCS object) for this business/stakeholder/application before
-  // inserting the new one. Lets admin replace docs that hit per-category
-  // unique indexes (pan_business, gstin, cancelled_cheque, stakeholder_pan).
+  // When true, the existing same-category row (and its GCS object) is
+  // replaced. EPC business / team documents (admin-only): deleted before the
+  // insert, for the per-category unique indexes (pan_business, gstin,
+  // cancelled_cheque, stakeholder_pan). A loan document (an EPC may replace its
+  // own): the old rows go only AFTER the new row is in (15/12/2026, replaceDocRow).
   replace?: boolean;
 };
 

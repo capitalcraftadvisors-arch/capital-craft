@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CENTRAL_SUBSIDY_CAP, DEFAULT_INDICATIVE_ROI, TENURES,
-  STATE_SUBSIDY, centralSubsidyFor, computeCentralSubsidy, computeEmi, computeFlatEmi, stateSubsidyFor,
+  PROJECT_SIZE_UNITS, STATE_SUBSIDY, centralSubsidyFor, computeCentralSubsidy, computeEmi, computeFlatEmi, kWOf, stateSubsidyFor,
 } from "../emi";
 
 describe("computeEmi (reducing balance)", () => {
@@ -91,5 +91,41 @@ describe("stateSubsidyFor (quotation builder)", () => {
     expect(stateSubsidyFor(0)).toBe(0);
     expect(stateSubsidyFor(-2)).toBe(0);
     expect(stateSubsidyFor(NaN)).toBe(0);
+  });
+});
+
+describe("kWOf (system size in kW)", () => {
+  it("keeps a kW size, and a size with no unit, as it is", () => {
+    expect(kWOf(3, "kw")).toBe(3);
+    expect(kWOf("3.5", "kw")).toBe(3.5);
+    expect(kWOf(5, null)).toBe(5);
+    expect(kWOf(5, undefined)).toBe(5);
+  });
+
+  it("turns MW into kW (x1000), any case, without float noise", () => {
+    expect(kWOf(1.2, "mw")).toBe(1200);
+    expect(kWOf("1", "MW")).toBe(1000);
+    expect(kWOf(1.005, "mw")).toBe(1005);
+  });
+
+  it("is null when there is no usable size", () => {
+    expect(kWOf(0, "kw")).toBeNull();
+    expect(kWOf(-2, "mw")).toBeNull();
+    expect(kWOf("", "kw")).toBeNull();
+    expect(kWOf(null, "kw")).toBeNull();
+    expect(kWOf(undefined, null)).toBeNull();
+    expect(kWOf("abc", "kw")).toBeNull();
+  });
+
+  it("feeds the central subsidy: 1.2 MW is a capped plant, not 1 kW", () => {
+    expect(computeCentralSubsidy(kWOf(1.2, "mw"))).toBe(CENTRAL_SUBSIDY_CAP);
+    expect(computeCentralSubsidy(kWOf(1.2, "kw"))).toBe(30000);
+  });
+});
+
+describe("PROJECT_SIZE_UNITS", () => {
+  it("is exactly the kw | mw the DB allows", () => {
+    expect([...PROJECT_SIZE_UNITS].sort()).toEqual(["kw", "mw"]);
+    expect(PROJECT_SIZE_UNITS.has("kwh")).toBe(false);
   });
 });

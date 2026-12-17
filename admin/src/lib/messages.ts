@@ -59,6 +59,57 @@ const EDIT_KEY_LABELS: Record<string, string> = {
   borrower_email: "Email", system_type: "System type", plant_use_type: "Property use", connection_category: "Category", loan_config: "Loan configuration",
 };
 
+// The epc_applications columns a Partner Portal edit re-submit may write for
+// each key the Capital Craft team can grant (edit_allow, 0085): on an edit the
+// submit route writes ONLY the granted keys' columns (15/12/2026 — a re-submit
+// rewrote the whole form). [] = kept as user_application_docs rows (/api/upload),
+// no column. In no grant: consent, ROI, state subsidy, the applicant's name /
+// mobile. Aadhaar front + back are read as a pair, so either side opens both.
+// "pan" also files the borrower_pan doc row (no column).
+// Copied in migration 0157 guard_epc_loan_columns() grant_map — change both.
+const AADHAAR_COLS = [
+  "aadhaar_name", "aadhaar_dob", "aadhaar_gender", "aadhaar_number", "aadhaar_number_masked",
+  "aadhaar_care_of", "aadhaar_address", "aadhaar_front_path", "aadhaar_back_path", "aadhaar_face_path", "kyc_extracted_at",
+];
+// A co-applicant's documents can add the co-applicant, so they carry its name + the flag.
+const COAPP_AADHAAR_COLS = [
+  "coapp_aadhaar_name", "coapp_aadhaar_dob", "coapp_aadhaar_gender", "coapp_aadhaar_number", "coapp_aadhaar_number_masked",
+  "coapp_aadhaar_care_of", "coapp_aadhaar_address", "coapp_aadhaar_front_path", "coapp_aadhaar_back_path", "coapp_aadhaar_face_path",
+  "coapp_name", "bill_on_applicant_name",
+];
+export const EDIT_GRANT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  aadhaar: AADHAAR_COLS, aadhaar_front: AADHAAR_COLS, aadhaar_back: AADHAAR_COLS,
+  pan: ["borrower_pan", "borrower_father_name", "borrower_dob"],
+  ebill: ["ebill_path", "ebill_uploaded_at", "monthly_bill_amount", "discom_name", "ca_number", "ebill_address_line", "ebill_name"],
+  rooftop: ["rooftop_photo_path", "rooftop_photo_uploaded_at", "rooftop_photo_gps"],
+  selfie: [],
+  bank: [
+    "bank_statement_path", "bank_statement_method", "bank_statement_uploaded_at", "bank_account_holder", "bank_name",
+    "bank_account_no", "bank_account_type", "bank_ifsc", "bank_mobile", "bank_email",
+  ],
+  other_docs: [], extra_bills: [], extra_rooftops: [],
+  coapp_aadhaar: COAPP_AADHAAR_COLS, coapp_aadhaar_front: COAPP_AADHAAR_COLS, coapp_aadhaar_back: COAPP_AADHAAR_COLS,
+  coapp_pan: ["coapp_pan", "coapp_pan_path", "coapp_father_name", "coapp_dob", "coapp_name", "bill_on_applicant_name"],
+  coapp_mobile: ["coapp_mobile"],
+  coapp_email: ["coapp_email"],
+  borrower_email: ["borrower_email"],
+  install_pincode: ["install_pincode", "install_state", "install_district", "install_city"],
+  system_type: ["system_type"],
+  // Commercial has no central subsidy, so the subsidy (and its EMI) follow the use.
+  plant_use_type: ["plant_use_type", "central_subsidy", "selected_subsidy_emi"],
+  connection_category: ["connection_category"],
+  quotation: ["proforma_invoice_path", "proforma_uploaded_at", "project_size", "project_size_unit", "total_project_cost"],
+  loan_amount: ["loan_amount_required", "selected_monthly_emi", "selected_subsidy_emi"],
+  loan_config: ["selected_tenure_years", "selected_monthly_emi", "selected_subsidy_emi", "central_subsidy"],
+  lead_owner_name: ["lead_owner_name"],
+  lead_owner_phone: ["lead_owner_phone"],
+};
+
+/** Every column a grant opens (unknown keys open nothing). */
+export function editGrantColumns(grant: readonly string[]): Set<string> {
+  return new Set(grant.flatMap((k) => (Object.prototype.hasOwnProperty.call(EDIT_GRANT_COLUMNS, k) ? EDIT_GRANT_COLUMNS[k] : [])));
+}
+
 export function docTagLabel(v: string | null | undefined): string | null {
   if (!v) return null;
   return DOC_TAGS.find((d) => d.value === v)?.label ?? EDIT_KEY_LABELS[v] ?? completionLabel(v);

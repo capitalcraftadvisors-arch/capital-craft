@@ -7,8 +7,16 @@
 // Client-side under RLS (admin = all, EPC = own rows).
 
 import { supabase } from "@/lib/supabase";
+import { normalizeAadhaar } from "@/lib/aadhaar-mask";
 
 export type LoanForm = Record<string, string>;
+
+// A stored Aadhaar number only when it is the full 12 digits — a masked or short
+// value stays blank, so an edit never sends back "1234" (15/12/2026).
+function fullAadhaar(v: unknown): string {
+  const n = normalizeAadhaar(v == null ? null : String(v));
+  return "number" in n ? n.number ?? "" : "";
+}
 
 /** The admin chatbot on a saved application — it loads the profile and asks only
  *  for what's still missing (the profile's "Continue in chat", a converted lead). */
@@ -34,32 +42,41 @@ export type HydratedLoan = {
   row: Record<string, any>;   // the raw application row (edit_allow, status, …)
 };
 
+// Throws when either read fails or the application isn't there — a failed load
+// must never pass for an empty application (an edit submitted from it blanked
+// every field, 15/12/2026). Callers show the error.
 export async function hydrateLoanForm(id: string): Promise<HydratedLoan> {
-  const [{ data: la }, { data: docs }] = await Promise.all([
+  const [{ data: la, error: appErr }, { data: docs, error: docsErr }] = await Promise.all([
     supabase().from("epc_applications").select("*").eq("id", id).maybeSingle(),
     supabase().from("user_application_docs").select("id, category, storage_path, file_name").eq("application_id", id),
   ]);
-  const a = (la ?? {}) as Record<string, any>;
+  const loadErr = appErr ?? docsErr;
+  if (loadErr) throw new Error(loadErr.message);
+  if (!la) throw new Error("Loan application not found");
+  const a = la as Record<string, any>;
   const p: LoanForm = {};
   const S = (k: string, v: unknown) => { if (v != null && String(v).trim() !== "") p[k] = String(v); };
   S("borrower_mobile", a.borrower_mobile); S("borrower_name", a.borrower_name); S("borrower_email", a.borrower_email);
   S("borrower_pan", a.borrower_pan); S("borrower_father_name", a.borrower_father_name);
   S("aadhaar_name", a.aadhaar_name); S("aadhaar_dob", a.aadhaar_dob); S("aadhaar_gender", a.aadhaar_gender);
-  S("aadhaar_number", String(a.aadhaar_number ?? "").replace(/\D/g, "")); S("aadhaar_care_of", a.aadhaar_care_of); S("aadhaar_address", a.aadhaar_address);
+  S("aadhaar_number", fullAadhaar(a.aadhaar_number)); S("aadhaar_care_of", a.aadhaar_care_of); S("aadhaar_address", a.aadhaar_address);
   S("aadhaar_front_path", a.aadhaar_front_path); S("aadhaar_back_path", a.aadhaar_back_path); S("aadhaar_face_path", a.aadhaar_face_path);
   S("ebill_path", a.ebill_path); S("monthly_bill_amount", a.monthly_bill_amount); S("discom_name", a.discom_name);
   S("ca_number", a.ca_number); S("ebill_address_line", a.ebill_address_line); S("ebill_name", a.ebill_name);
   S("proforma_invoice_path", a.proforma_invoice_path); S("rooftop_photo_path", a.rooftop_photo_path);
   S("install_pincode", a.install_pincode); S("install_state", a.install_state); S("install_district", a.install_district); S("install_city", a.install_city);
   S("system_type", a.system_type); S("plant_use_type", a.plant_use_type);
+  // Category + lead owner too, so an edit (and the edit table) shows what's on file (15/12/2026).
+  S("connection_category", a.connection_category); S("lead_owner_name", a.lead_owner_name); S("lead_owner_phone", a.lead_owner_phone);
   S("project_size", a.project_size); S("project_size_unit", a.project_size_unit); S("total_project_cost", a.total_project_cost); S("loan_amount_required", a.loan_amount_required);
-  S("central_subsidy", a.central_subsidy); S("state_subsidy", a.state_subsidy); S("selected_tenure_years", a.selected_tenure_years);
+  // roi_percent: an EPC edit computes the EMIs with the loan's own rate (never shown).
+  S("central_subsidy", a.central_subsidy); S("state_subsidy", a.state_subsidy); S("roi_percent", a.roi_percent); S("selected_tenure_years", a.selected_tenure_years);
   S("loan_display_id", a.loan_display_id);
   // Co-applicant
   S("coapp_mobile", a.coapp_mobile); S("coapp_email", a.coapp_email); S("coapp_pan", a.coapp_pan); S("coapp_pan_path", a.coapp_pan_path);
   S("coapp_name", a.coapp_name); S("coapp_dob", a.coapp_dob);
   S("coapp_aadhaar_name", a.coapp_aadhaar_name); S("coapp_aadhaar_dob", a.coapp_aadhaar_dob); S("coapp_aadhaar_gender", a.coapp_aadhaar_gender);
-  S("coapp_aadhaar_number", String(a.coapp_aadhaar_number ?? "").replace(/\D/g, "")); S("coapp_aadhaar_care_of", a.coapp_aadhaar_care_of); S("coapp_aadhaar_address", a.coapp_aadhaar_address);
+  S("coapp_aadhaar_number", fullAadhaar(a.coapp_aadhaar_number)); S("coapp_aadhaar_care_of", a.coapp_aadhaar_care_of); S("coapp_aadhaar_address", a.coapp_aadhaar_address);
   S("coapp_aadhaar_front_path", a.coapp_aadhaar_front_path); S("coapp_aadhaar_back_path", a.coapp_aadhaar_back_path); S("coapp_aadhaar_face_path", a.coapp_aadhaar_face_path);
   S("coapp_father_name", a.coapp_father_name); S("coapp_relation", a.coapp_relation);
   // Roles + earning. Booleans hydrate as "true"/"false". The 0091 columns are simply

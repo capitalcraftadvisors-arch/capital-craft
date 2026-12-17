@@ -7,6 +7,7 @@ import { LOAN_INTAKE_THEME as THEME } from "@/components/chat/theme";
 import type { Form } from "@/components/chat/types";
 import { EditableRows, ReadCardFrame } from "@/components/chat/ReadCards";
 import { PLANT_USE_LABEL, SYSTEM_LABEL } from "@/lib/loan-labels";
+import { EMAIL_RE, MOBILE_RE } from "@/lib/validators";
 
 // ── Info-sheet paste parser (local, deterministic — no AI) ───────────────────
 // The RM pastes a labeled sheet; we split each line on the FIRST ":", normalize
@@ -40,12 +41,18 @@ function normSystemType(raw: string): string {
   return "";
 }
 
-// A value that IS a use word: "house" → residential, "shop" → commercial. An
-// address ("Shop no 3, near Power House") is "" — it stays the place.
+// A value made only of use words: "house" / "Own house" / "Residential house" →
+// residential, "shop" → commercial (15/12/2026 — only one exact word matched, so
+// "Own house" became a place). An address ("Shop no 3, near Power House",
+// "Guest House") is "" — it stays the place.
+const RESIDENTIAL_WORD = /^(house|home|ghar|residential|residence|flat|apartment|bungalow|villa|society)$/;
+const COMMERCIAL_WORD = /^(shop|office|factory|commercial|industrial|industry|showroom|godown|warehouse)$/;
+const FILLER_WORD = /^(own|my|self|private|personal|the|a|an|for|use)$/;
 function normUseType(raw: string): string {
-  const s = cleanText(raw).toLowerCase().replace(/[^a-z]/g, "");
-  if (/^(house|home|ghar|residential|residence|flat|apartment|bungalow|villa|society)$/.test(s)) return "residential";
-  if (/^(shop|office|factory|commercial|industrial|industry|showroom|godown|warehouse)$/.test(s)) return "commercial";
+  const words = cleanText(raw).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !FILLER_WORD.test(w));
+  if (!words.length) return "";
+  if (words.every((w) => RESIDENTIAL_WORD.test(w))) return "residential";
+  if (words.every((w) => COMMERCIAL_WORD.test(w))) return "commercial";
   return "";
 }
 // The subsidy case from "yes" / "no" (or "subsidy" / "non subsidy"); "" otherwise.
@@ -98,13 +105,15 @@ export function parseInfoSheet(text: string): Partial<Form> {
       if (sc !== "non_subsidy" && /\d/.test(d)) out.central_subsidy = d;
       continue;
     }
-    // System / capacity / place
-    if (nl.includes("capacity")) { const n = leadingNumber(rawVal); if (n) { out.project_size = n; out.project_size_unit = "kw"; } continue; }
+    // System / capacity / place. "Capacity: 1 MW" keeps its unit (15/12/2026 — it was filed as 1 kW).
+    if (nl.includes("capacity")) { const n = leadingNumber(rawVal); if (n) { out.project_size = n; out.project_size_unit = /mw/i.test(rawVal) ? "mw" : "kw"; } continue; }
     if (nl.includes("grid")) { const st = normSystemType(rawVal); if (st) out.system_type = st; continue; }
-    // Place of installation: "house" / "shop" is the property use; anything else is the place.
+    // Place of installation: "house" / "shop" is the property use; anything else
+    // is the installation address — never the city, which the pincode lookup
+    // filled (15/12/2026 — an address or "Own house" overwrote it).
     if ((nl.includes("place") && nl.includes("install")) || nl.includes("installation") || nl.includes("location")) {
       const use = normUseType(rawVal);
-      if (use) out.plant_use_type = use; else if (val) out.install_city = val;
+      if (use) out.plant_use_type = use; else if (val) out.install_address = val;
       continue;
     }
   }
@@ -112,7 +121,7 @@ export function parseInfoSheet(text: string): Partial<Form> {
 }
 
 // The order + labels the parsed info sheet is shown in on the confirm card.
-export const SHEET_ROWS: { field: string; label: string; render?: (v: string) => string }[] = [
+export const SHEET_ROWS: { field: string; label: string; render?: (v: string, f: Form) => string }[] = [
   { field: "borrower_name", label: "Applicant name" },
   { field: "borrower_mobile", label: "Applicant mobile" },
   { field: "borrower_email", label: "Applicant email" },
@@ -126,9 +135,9 @@ export const SHEET_ROWS: { field: string; label: string; render?: (v: string) =>
   { field: "central_subsidy", label: "Subsidy", render: (v) => `₹${Number(v).toLocaleString("en-IN")}` },
   { field: "_subsidy_case", label: "Subsidy", render: (v) => (v === "subsidy" ? "Yes" : v === "non_subsidy" ? "No" : v) },
   { field: "selected_tenure_years", label: "Loan tenure", render: (v) => `${v} year${v === "1" ? "" : "s"}` },
-  { field: "project_size", label: "Capacity", render: (v) => `${v} kW` },
+  { field: "project_size", label: "Capacity", render: (v, f) => `${v} ${f.project_size_unit === "mw" ? "MW" : "kW"}` },
   { field: "system_type", label: "System", render: (v) => SYSTEM_LABEL[v] || v },
-  { field: "install_city", label: "Place of installation" },
+  { field: "install_address", label: "Installation address" },
   { field: "plant_use_type", label: "Property use", render: (v) => PLANT_USE_LABEL[v] || v },
 ];
 // The sheet's amount rows — a hand edit is cleaned the same way the parser cleans them.
@@ -143,8 +152,36 @@ const SHEET_CHOICE_EDITS: Record<string, { clean: (v: string) => string; error: 
   plant_use_type: { clean: normUseType, error: "Enter Residential or Commercial." },
   system_type: { clean: normSystemType, error: "Enter On-Grid, Off-Grid or Hybrid." },
 };
-export function cleanSheetEdit(field: string, value: string): { value: string } | { error: string } {
+// The contact rows take a value the profile accepts — the chat's own questions'
+// checks — or nothing (15/12/2026: a pasted short number was saved as is).
+const SHEET_CONTACT_EDITS: Record<string, { clean: (v: string) => string; re: RegExp; error: string }> = {
+  borrower_mobile: { clean: last10, re: MOBILE_RE, error: "Enter a valid 10-digit mobile." },
+  coapp_mobile: { clean: last10, re: MOBILE_RE, error: "Enter a valid 10-digit mobile." },
+  borrower_email: { clean: cleanText, re: EMAIL_RE, error: "Enter a valid email." },
+  coapp_email: { clean: cleanText, re: EMAIL_RE, error: "Enter a valid email." },
+};
+/** The first contact row the profile wouldn't accept, as "<row>: <what to do>" —
+ *  checked before the sheet is saved; null when they're all fine. */
+export function sheetContactError(parsed: Form): string | null {
+  for (const r of SHEET_ROWS) {
+    const rule = SHEET_CONTACT_EDITS[r.field];
+    const v = String(parsed[r.field] ?? "").trim();
+    if (rule && v && !rule.re.test(v)) return `${r.label}: ${rule.error}`;
+  }
+  return null;
+}
+export function cleanSheetEdit(field: string, value: string): { value: string; also?: Form } | { error: string } {
   if (SHEET_AMOUNT_FIELDS.has(field)) return { value: amountText(value) }; // "1,80,000" → "180000"
+  const contact = SHEET_CONTACT_EDITS[field];
+  if (contact) { const v = contact.clean(value); return !v || contact.re.test(v) ? { value: v } : { error: contact.error }; }
+  // Capacity: the number; a unit typed with it ("1.2 MW") is kept, else the read one stays.
+  if (field === "project_size") {
+    if (!value.trim()) return { value: "" };
+    const n = leadingNumber(value);
+    if (!n) return { error: "Enter the capacity, e.g. 3 kW." };
+    const unit = /mw/i.test(value) ? "mw" : /kw/i.test(value) ? "kw" : "";
+    return unit ? { value: n, also: { project_size_unit: unit } } : { value: n };
+  }
   const rule = SHEET_CHOICE_EDITS[field];
   if (!rule) return { value };
   const v = rule.clean(value);
@@ -160,7 +197,7 @@ export function SheetConfirmCard({ parsed, onEdit, onConfirm, onSkip }: {
   // Every row shown has a value (empty ones are left out), so none is "not found".
   const rows = SHEET_ROWS.filter((r) => parsed[r.field] != null && String(parsed[r.field]).trim() !== "").map((r) => {
     const raw = String(parsed[r.field]);
-    return { label: r.label, value: raw, ok: true, field: r.field, display: r.render ? r.render(raw) : raw };
+    return { label: r.label, value: raw, ok: true, field: r.field, display: r.render ? r.render(raw, parsed) : raw };
   });
   return (
     <ReadCardFrame theme={THEME} icon="📝" title="Read from the info sheet — check before continuing" width="max-w-[92%]">

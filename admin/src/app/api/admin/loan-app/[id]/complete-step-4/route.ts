@@ -12,10 +12,13 @@
 //   - retrieved bank info: bank_account_holder, bank_name, bank_account_no,
 //     bank_ifsc required (mobile / email optional).
 //   - bank_ifsc format validated (4 letters + 0 + 6 alphanum).
+//   - bank_account_no 9–18 digits (ACCOUNT_RE) and annual_income read like an
+//     amount ("6,00,000") — 15/12/2026, the same checks as update-fields.
 
 import { NextRequest, NextResponse } from "next/server";
 import { err, dbAs, requireLogin, loadLoanRow, strOrNull, numOrNull } from "@/lib/api";
-import { UUID_RE, MOBILE_RE, EMAIL_RE, IFSC_RE } from "@/lib/validators";
+import { UUID_RE, MOBILE_RE, EMAIL_RE, IFSC_RE, ACCOUNT_RE } from "@/lib/validators";
+import { numberInput } from "@/lib/money";
 import { logLoanActivityServer } from "@/lib/loan-activity-server";
 import { errText } from "@/lib/errors";
 
@@ -42,7 +45,7 @@ export async function POST(
     const profession        = strOrNull(b.profession);
     const profession_other  = strOrNull(b.profession_other);
     const organization_name = strOrNull(b.organization_name);
-    const annual_income     = numOrNull(b.annual_income);
+    const annual_income     = numOrNull(numberInput(String(b.annual_income ?? "")));
 
     // Admin-only route — no required-field blocking. employment_type arrives
     // as null or a valid enum from the UI (so the DB CHECK holds); only a
@@ -61,15 +64,16 @@ export async function POST(
     // ── Retrieved bank info ─────────────────────────────────
     const bank_account_holder = strOrNull(b.bank_account_holder);
     const bank_name           = strOrNull(b.bank_name);
-    const bank_account_no     = strOrNull(b.bank_account_no);
-    const bank_ifsc           = strOrNull(b.bank_ifsc)?.toUpperCase() ?? null;
+    const bank_account_no     = strOrNull(b.bank_account_no)?.replace(/[\s-]/g, "") ?? null;
+    const bank_ifsc           = strOrNull(b.bank_ifsc)?.replace(/\s/g, "").toUpperCase() ?? null;
     const bank_account_type   = strOrNull(b.bank_account_type);
-    const bank_mobile         = strOrNull(b.bank_mobile);
+    const bank_mobile         = strOrNull(b.bank_mobile)?.replace(/\D/g, "") ?? null;
     const bank_email          = strOrNull(b.bank_email);
 
     // Bank fields optional for admin — validate only when present.
     if (bank_ifsc && !IFSC_RE.test(bank_ifsc)) return err("IFSC code is invalid.", 400);
-    if (bank_mobile && !MOBILE_RE.test(bank_mobile)) return err("Bank-registered mobile is invalid.", 400);
+    if (bank_account_no !== null && !ACCOUNT_RE.test(bank_account_no)) return err("Enter a valid account number (9–18 digits).", 400);
+    if (bank_mobile !== null && !MOBILE_RE.test(bank_mobile)) return err("Bank-registered mobile is invalid.", 400);
     if (bank_email  && !EMAIL_RE.test(bank_email))   return err("Bank-registered email is invalid.", 400);
 
     // ── Persist + advance ──────────────────────────────────

@@ -1,5 +1,6 @@
 // POST  /api/admin/loan-app/[id]/bundle-docs   — bulk document upload + auto-split
-// PATCH /api/admin/loan-app/[id]/bundle-docs   — reclassify one already-split doc
+// (The PATCH "reclassify" handler had no caller and took any storage_path from
+// the body, so another loan's file could be read and filed here — removed 15/12/2026.)
 //
 // The loan intake chatbot lets the RM drop ONE combined PDF (PAN, Aadhaar
 // front/back, e-bill, bank statement, rooftop photo — and optionally the
@@ -26,6 +27,17 @@
 //
 // ROBUSTNESS: any per-file failure is skipped (reported in `skipped`), never a
 // 500 for the whole request — the chat falls back to the one-by-one turns.
+//
+// Since 15/12/2026:
+//   - the same type twice in one file: the first (page order) is filed as above;
+//     a further e-bill / bank statement becomes one more electricity_bill /
+//     bank_statement row; a further copy of a one-only document isn't stored and
+//     is reported in `skipped` (before, the last copy's path won and the others
+//     were linked to nothing);
+//   - a doc row is replaced through replaceDocRow (new row first, then the old);
+//   - a file a new one replaced in a *_path column is deleted when nothing else
+//     on the loan still holds it;
+//   - a stored name carries the stored type's extension (.jpg for an image).
 
 import { NextRequest, NextResponse } from "next/server";
 import sharp from "sharp";
@@ -34,12 +46,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { err, dbAs, requireLogin } from "@/lib/api";
 import { UUID_RE, EMAIL_RE } from "@/lib/validators";
 import { ACCEPTED, safeName } from "@/lib/upload-rules";
-import { uploadBuffer, getSignedReadUrl, downloadBuffer } from "@/lib/gcs";
+import { uploadBuffer, getSignedReadUrl, deleteObject } from "@/lib/gcs";
 import { geminiExtract } from "@/lib/gemini-extract";
-import { geminiExtractPan, geminiExtractBankStatement, geminiExtractEbill } from "@/lib/doc-extractors";
-import { geminiExtractAadhaar, cropAndUploadFace } from "@/lib/aadhaar";
+import { cropAndUploadFace } from "@/lib/aadhaar";
+import { maskAadhaar } from "@/lib/aadhaar-mask";
 import { isValidPan, isValidIfsc, isValidAadhaar } from "@/lib/doc-validation";
 import { errText } from "@/lib/errors";
+import { DOC_CATEGORY, LOAN_PATH_COLUMNS } from "@/lib/loan-doc-checklist";
+import { deleteUnusedLoanFiles, nameForMime, replaceDocRow } from "@/lib/loan-docs-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -59,7 +73,7 @@ type Filing = {
   pathCol?: string;           // epc_applications `_path` column to point at the file
   uploadedAtCol?: string;     // matching `_uploaded_at` column, set to now()
   docRowCategory?: string;    // user_application_docs category to register (openDoc viewer)
-  replaceDocRow?: boolean;    // delete existing rows of that category first (PAN parity)
+  replaceDocRow?: boolean;    // the new row replaces that category's existing rows (PAN parity)
 };
 
 const FILING: Record<Exclude<DocType, "other">, Filing> = {
@@ -130,22 +144,7 @@ function normGender(g: string | null): string | null {
   return null;
 }
 
-// The epc_applications columns a type writes (so reclassify can clear the old
-// type's data). *_uploaded_at / *_path are added by the caller from FILING.
-const TYPE_FIELD_COLS: Record<Exclude<DocType, "other">, string[]> = {
-  applicant_pan: ["borrower_pan", "borrower_father_name"],
-  applicant_aadhaar_front: ["aadhaar_number", "aadhaar_name", "aadhaar_gender", "aadhaar_dob", "aadhaar_face_path"],
-  applicant_aadhaar_back: ["aadhaar_care_of", "aadhaar_address"],
-  ebill: ["monthly_bill_amount", "discom_name", "ca_number", "ebill_address_line", "ebill_name"],
-  bank_statement: ["bank_statement_method", "bank_account_holder", "bank_name", "bank_account_no", "bank_ifsc", "bank_account_type", "bank_mobile", "bank_email"],
-  rooftop_photo: [],
-  applicant_photo: [],
-  coapp_pan: ["coapp_pan", "coapp_name", "coapp_father_name", "coapp_dob"],
-  coapp_aadhaar_front: ["coapp_aadhaar_number", "coapp_aadhaar_name", "coapp_aadhaar_gender", "coapp_aadhaar_dob", "coapp_aadhaar_face_path"],
-  coapp_aadhaar_back: ["coapp_aadhaar_care_of", "coapp_aadhaar_address"],
-};
-
-// Write one detected/reclassified document into the epc_applications patch
+// Write one detected document into the epc_applications patch
 // (db, real types + only non-empty) and the chat form patch (all strings, the
 // same keys mapExtract in intake/page.tsx produces). `facePath` is passed in
 // for aadhaar fronts (cropped separately). Returns a one-line summary.
@@ -170,7 +169,8 @@ function applyDoc(
     }
     case "applicant_aadhaar_front": {
       const numOut = f.aadhaar_number;
-      if (numOut) { setDb("aadhaar_number", numOut); form.aadhaar_number = numOut; }
+      // With its masked copy — the profile shows that one (15/12/2026: it kept the old card's).
+      if (numOut) { setDb("aadhaar_number", numOut); setDb("aadhaar_number_masked", maskAadhaar(numOut)); form.aadhaar_number = numOut; }
       if (f.name) { setDb("aadhaar_name", f.name); form.aadhaar_name = f.name; form.borrower_name = f.name; setDb("borrower_name", f.name); }
       if (f.gender) { setDb("aadhaar_gender", f.gender); form.aadhaar_gender = f.gender; }
       if (f.dob) { form.aadhaar_dob = f.dob; form.borrower_dob = f.dob; }
@@ -215,7 +215,7 @@ function applyDoc(
     }
     case "coapp_aadhaar_front": {
       const numOut = f.aadhaar_number;
-      if (numOut) { setDb("coapp_aadhaar_number", numOut); form.coapp_aadhaar_number = numOut; }
+      if (numOut) { setDb("coapp_aadhaar_number", numOut); setDb("coapp_aadhaar_number_masked", maskAadhaar(numOut)); form.coapp_aadhaar_number = numOut; }
       if (f.name) { setDb("coapp_aadhaar_name", f.name); form.coapp_aadhaar_name = f.name; setDb("coapp_name", f.name); form.coapp_name = f.name; }
       if (f.gender) { setDb("coapp_aadhaar_gender", f.gender); form.coapp_aadhaar_gender = f.gender; }
       if (f.dob) { form.coapp_aadhaar_dob = f.dob; form.coapp_dob = f.dob; }
@@ -235,23 +235,31 @@ function applyDoc(
 
 // Register (or replace) a user_application_docs row for the doc-row-backed
 // categories (borrower_pan / customer_photo / borrower_photo), exactly as the
-// per-doc routes do. Best-effort — a row failure never fails the upload.
+// per-doc routes do — a replace goes through replaceDocRow: the new row first,
+// then the old ones (15/12/2026: the old rows were deleted first, so a failed
+// insert left the applicant with no PAN). Answers false when the row couldn't
+// be filed; the caller decides (a type with a *_path column is still linked).
 async function registerDocRow(
   supabase: SupabaseClient, appId: string, filing: Filing,
   storagePath: string, fileName: string, mime: string,
-) {
-  if (!filing.docRowCategory) return;
+): Promise<boolean> {
+  if (!filing.docRowCategory) return true;
+  const row = {
+    application_id: appId, category: filing.docRowCategory, storage_path: storagePath,
+    file_name: fileName, mime_type: mime, uploaded_by: "admin",
+  };
   try {
     if (filing.replaceDocRow) {
-      await supabase.from("user_application_docs").delete().eq("application_id", appId).eq("category", filing.docRowCategory);
+      const r = await replaceDocRow(supabase, row);
+      if (!r.ok) console.warn("[bundle-docs] doc row insert:", filing.docRowCategory, r.error);
+      return r.ok;
     }
-    const { error } = await supabase.from("user_application_docs").insert({
-      application_id: appId, category: filing.docRowCategory, storage_path: storagePath,
-      file_name: fileName, mime_type: mime, uploaded_by: "admin",
-    });
+    const { error } = await supabase.from("user_application_docs").insert(row);
     if (error) console.warn("[bundle-docs] doc row insert:", filing.docRowCategory, error.message);
+    return !error;
   } catch (e) {
     console.warn("[bundle-docs] doc row error:", (e as Error)?.message);
+    return false;
   }
 }
 
@@ -389,8 +397,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const coName = normPersonName(typeof rawCoName === "string" ? rawCoName : "");
 
     const supabase = dbAs(token);
+    // The *_path columns too: the files a new one replaces are cleaned up after.
     const { data: app, error: loadErr } = await supabase
-      .from("epc_applications").select("id, current_step, epc_business_id").eq("id", appId).maybeSingle();
+      .from("epc_applications").select(["id", "current_step", "epc_business_id", ...LOAN_PATH_COLUMNS].join(", "))
+      .eq("id", appId).maybeSingle<Record<string, unknown>>();
     if (loadErr) return err(loadErr.message, 500);
     if (!app) return err("Loan application not found.", 404);
     if (claims.business_type !== "admin" && app.epc_business_id !== claims.business_id) return err("forbidden", 403);
@@ -479,12 +489,33 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       }
     }
 
+    // ── Same type twice (15/12/2026) ── the first, in page order, is filed as
+    // usual; a further e-bill / bank statement is kept as one more row of its
+    // category (no column, no fields — the first one's stay); a further copy of
+    // a one-only document is not stored. One task per category, so two copies
+    // never race on the same doc row.
+    const EXTRA_ROW: Partial<Record<DocType, string>> = { ebill: DOC_CATEGORY.ebill, bank_statement: DOC_CATEGORY.bank };
+    const filedTypes = new Set<DocType>();
+    const extraRowOf = new Map<Pending, string>();
+    const toFile: Pending[] = [];
+    for (const p of pendings) {
+      const extra = filedTypes.has(p.type) ? EXTRA_ROW[p.type] : undefined;
+      if (filedTypes.has(p.type) && !extra) {
+        skipped.push({ file_name: p.file.name || p.type, reason: "Same document again — only the first copy is filed." });
+        continue;
+      }
+      filedTypes.add(p.type);
+      if (extra) extraRowOf.set(p, extra);
+      toFile.push(p);
+    }
+
     // ── Phase 3: split, store, register, extract-apply each pending doc —
     // CONCURRENTLY (capped). Each task builds its own field-patch delta; deltas
     // merge after (no shared-mutation races), and `documents` keeps input order.
-    const phase3 = await mapLimit(pendings, 6, async (p, seq) => {
+    const phase3 = await mapLimit(toFile, 6, async (p, seq) => {
       const type = p.type;
       const filing = FILING[type];
+      const extraRow = extraRowOf.get(p) ?? null;
       try {
         let outBuffer: Buffer;
         let outMime: string;
@@ -503,9 +534,21 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           outBuffer = p.scanBuffer; outMime = p.scanMime; pStart = 1; pEnd = 1;
         }
 
-        const path = `applications/${appId}/${filing.folder}/${Date.now()}_${seq}_${safeName(p.file.name, type)}`;
+        // Named by what is stored (an image is now JPEG → .jpg).
+        const path = `applications/${appId}/${filing.folder}/${Date.now()}_${seq}_${nameForMime(safeName(p.file.name, type), outMime)}`;
+        const fileName = nameForMime(p.file.name || type, outMime);
         await uploadBuffer(path, outBuffer, outMime);
-        await registerDocRow(supabase, appId, filing, path, p.file.name || type, outMime);
+        if (extraRow) {
+          const { error: rowErr } = await supabase.from("user_application_docs").insert({
+            application_id: appId, category: extraRow, storage_path: path,
+            file_name: fileName, mime_type: outMime, uploaded_by: "admin",
+          });
+          if (rowErr) { await deleteObject(path); throw new Error(`extra row: ${rowErr.message}`); }
+        } else if (!(await registerDocRow(supabase, appId, filing, path, fileName, outMime)) && !filing.pathCol) {
+          // The PAN has no *_path column — without its row the file is linked to nothing.
+          await deleteObject(path);
+          throw new Error("doc row not filed");
+        }
 
         // Aadhaar face crop (image only, non-fatal) — mirrors extract-aadhaar.
         let facePath: string | null = null;
@@ -525,10 +568,11 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           skipped: null as { file_name: string; reason: string } | null,
           document: {
             type, category: filing.folder, storage_path: path, mime_type: outMime,
-            file_name: p.file.name || type, page_start: pStart, page_end: pEnd, summary, signed_url: signed,
+            file_name: fileName, page_start: pStart, page_end: pEnd, summary, signed_url: signed,
             name: p.fields.name || null, name_confidence: nameConfidence(type, p.fields.name ?? null, appName, coName),
           } as Record<string, unknown> | null,
-          dDb, dForm,
+          // An extra row sets no column and no fields (the first copy's stay).
+          dDb: extraRow ? {} : dDb, dForm: extraRow ? {} : dForm,
         };
       } catch (e) {
         console.error("[bundle-docs] doc failed:", (e as Error)?.message);
@@ -557,113 +601,20 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         ({ error: upErr } = await supabase.from("epc_applications").update(safe).eq("id", appId));
         if (upErr) console.error("[bundle-docs] epc_applications update failed:", upErr.message);
       }
+      // The files the new ones replaced in a *_path column — deleted when no
+      // row or column of the loan still holds them (15/12/2026: they stayed in
+      // GCS for good). The columns as they now are come from the read above.
+      if (!upErr) {
+        const now: Record<string, unknown> = { ...app, ...dbPatch };
+        const replaced = LOAN_PATH_COLUMNS.filter((c) => c in dbPatch && app[c] && app[c] !== dbPatch[c]).map((c) => app[c] as string);
+        if (replaced.length) await deleteUnusedLoanFiles(supabase, appId, replaced, { colPaths: LOAN_PATH_COLUMNS.map((c) => now[c]) });
+      }
     }
 
     return NextResponse.json({ ok: true, documents, skipped, form: formPatch });
   } catch (e) {
     const msg = errText(e);
     console.error("[bundle-docs] error:", msg);
-    return err(msg, 500);
-  }
-}
-
-// ── PATCH — reclassify one already-split doc to a corrected type ──────────────
-// Body: { storage_path, mime_type, file_name, from_type, to_type }
-// Keeps the split file where it is (no GCS move) and re-points the correct
-// `_path` column / doc row at it, clears the old type's columns, and re-OCRs
-// the file for the new type's fields. Returns a `form` patch (new keys set,
-// old keys cleared to "") for the chat to merge.
-export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
-  try {
-    const auth = await requireLogin(req);
-    if (auth instanceof Response) return auth;
-    const { token, claims } = auth;
-
-    const appId = params.id;
-    if (!UUID_RE.test(appId)) return err("Invalid application id.", 400);
-
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-    const storagePath = String(body.storage_path || "");
-    const mime = String(body.mime_type || "");
-    const fileName = String(body.file_name || "document");
-    const fromType = String(body.from_type || "") as DocType;
-    const toType = String(body.to_type || "") as DocType;
-    if (!storagePath) return err("storage_path is required.", 400);
-    if (!ALLOWED_TYPES.has(toType)) return err("Invalid target type.", 400);
-
-    const supabase = dbAs(token);
-    const { data: app, error: loadErr } = await supabase
-      .from("epc_applications").select("id, epc_business_id").eq("id", appId).maybeSingle();
-    if (loadErr) return err(loadErr.message, 500);
-    if (!app) return err("Loan application not found.", 404);
-    if (claims.business_type !== "admin" && app.epc_business_id !== claims.business_id) return err("forbidden", 403);
-
-    const dbPatch: Record<string, unknown> = {};
-    const formPatch: Record<string, string> = {};
-
-    // 1) Clear the OLD type's columns (path + fields) — both DB (→null) and form (→"").
-    if (fromType && fromType !== "other" && FILING[fromType]) {
-      const oldFiling = FILING[fromType];
-      const clearCols = [...TYPE_FIELD_COLS[fromType]];
-      if (oldFiling.pathCol) clearCols.push(oldFiling.pathCol);
-      if (oldFiling.uploadedAtCol) clearCols.push(oldFiling.uploadedAtCol);
-      for (const c of clearCols) { dbPatch[c] = null; formPatch[c] = ""; }
-      // Remove the old doc row if this file was registered under a category.
-      if (oldFiling.docRowCategory) {
-        try { await supabase.from("user_application_docs").delete().eq("application_id", appId).eq("category", oldFiling.docRowCategory).eq("storage_path", storagePath); }
-        catch { /* best-effort */ }
-      }
-    }
-
-    // 2) Re-OCR the file for the NEW type, then file it there (reusing the same
-    //    stored object — no re-upload/move).
-    let summary = "Reclassified";
-    if (toType !== "other") {
-      const filing = FILING[toType];
-      await registerDocRow(supabase, appId, filing, storagePath, fileName, mime || "application/octet-stream");
-
-      let fields: Normalized = {};
-      let facePath: string | null = null;
-      try {
-        const buf = await downloadBuffer(storagePath);
-        const gImg = [{ buffer: buf, mime: mime || (storagePath.endsWith(".pdf") ? "application/pdf" : "image/jpeg") }];
-        if (toType === "applicant_pan" || toType === "coapp_pan") {
-          const g = await geminiExtractPan(gImg);
-          if (g) fields = { pan: g.pan, name: g.name, father_name: g.father_name, dob: g.dob };
-        } else if (toType.includes("aadhaar")) {
-          const g = await geminiExtractAadhaar(gImg);
-          if (g) fields = { aadhaar_number: g.aadhaar_number ?? g.aadhaar_masked, name: g.name, dob: g.dob, gender: g.gender, care_of: g.care_of, address: g.address };
-          if ((toType === "applicant_aadhaar_front" || toType === "coapp_aadhaar_front") && (mime || "").startsWith("image/")) {
-            try { facePath = (await cropAndUploadFace(buf, mime, appId)).storage_path; } catch { /* non-fatal */ }
-          }
-        } else if (toType === "bank_statement") {
-          const g = await geminiExtractBankStatement(gImg);
-          if (g) fields = { account_holder: g.account_holder, bank_name: g.bank_name, account_no: g.account_no, ifsc: g.ifsc, account_type: g.account_type, mobile: g.mobile, email: g.email };
-        } else if (toType === "ebill") {
-          const g = await geminiExtractEbill(gImg);
-          if (g) fields = { monthly_bill_amount: g.monthly_bill_amount, discom_name: g.discom_name, ca_number: g.ca_number, ebill_address_line: g.ebill_address_line, ebill_name: g.ebill_name };
-        }
-      } catch (e) {
-        console.warn("[bundle-docs] reclassify re-OCR:", (e as Error)?.message);
-      }
-      summary = applyDoc(toType, storagePath, fields, dbPatch, formPatch, facePath);
-    }
-
-    if (Object.keys(dbPatch).length) {
-      dbPatch.last_updated_by_user_id = claims.business_id;
-      let { error: upErr } = await supabase.from("epc_applications").update(dbPatch).eq("id", appId);
-      if (upErr) {
-        const safe = { ...dbPatch };
-        for (const k of Object.keys(safe)) if (/_uploaded_at$|_dob$/.test(k)) delete safe[k];
-        ({ error: upErr } = await supabase.from("epc_applications").update(safe).eq("id", appId));
-        if (upErr) console.error("[bundle-docs] reclassify update failed:", upErr.message);
-      }
-    }
-
-    return NextResponse.json({ ok: true, type: toType, summary, form: formPatch });
-  } catch (e) {
-    const msg = errText(e);
-    console.error("[bundle-docs] reclassify error:", msg);
     return err(msg, 500);
   }
 }

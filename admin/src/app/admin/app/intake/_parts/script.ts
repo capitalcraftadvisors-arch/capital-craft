@@ -4,6 +4,7 @@ import type { Choice, Form } from "@/components/chat/types";
 import type { UploadSlot } from "@/components/chat/DocDock";
 import { MOBILE_RE, EMAIL_RE } from "@/lib/validators";
 import { professionsFor } from "@/lib/loan-form";
+import { CONSENT_POLICIES } from "@/lib/loan-labels";
 import { hasCoapp } from "./form-rules";
 import { docTableComplete } from "./doc-slots";
 
@@ -120,7 +121,9 @@ export const SCRIPT: Turn[] = [
   { id: "profession_other", bot: "Please specify the profession.", kind: "text", field: "profession_other", placeholder: "e.g. Engineer", optional: true, when: (f) => f.profession === "Other" },
   // Employer / business name may already be filled from the sheet — skip when so.
   { id: "organization_name", bot: "Organization / business name? (optional)", kind: "text", field: "organization_name", placeholder: "Organization", optional: true, when: (f) => !(f.organization_name && f.organization_name.trim()) },
-  { id: "annual_income", bot: "Annual income (₹)? (optional)", kind: "text", field: "annual_income", placeholder: "e.g. 600000", optional: true },
+  // Digits only, like the loan amount (15/12/2026 — "6,00,000" was saved as nothing).
+  { id: "annual_income", bot: "Annual income (₹)? (optional)", kind: "text", field: "annual_income", placeholder: "e.g. 600000", optional: true,
+    validate: (v) => (!v.trim() || /^\d+(\.\d{1,2})?$/.test(v.trim()) ? null : "Enter the amount in digits, e.g. 600000 or 600000.50.") },
 
   // Additional documents (optional)
   { id: "additional_docs", bot: "Any other documents to add? (optional — skip if none)", kind: "docs", docLabel: "Additional documents", optional: true,
@@ -152,8 +155,10 @@ export const STEP_PAYLOAD: Record<number, (f: Form) => Record<string, unknown>> 
     borrower_pan: f.borrower_pan || "", borrower_father_name: f.borrower_father_name || "",
     install_pincode: f.install_pincode || "", install_state: f.install_state || "", install_district: f.install_district || "", install_city: f.install_city || "",
     system_type: f.system_type || "", plant_use_type: f.plant_use_type || "",
-    // Consent is recorded only when the customer gave it (a skipped consent stays pending).
-    consent_policies: f.consent === "yes" ? ["terms_conditions", "privacy_policy", "cookie_policy"] : [],
+    // Consent is recorded only when the customer gave it (a skipped consent stays
+    // pending) — the one full policy list (15/12/2026 — this sent only 3, without
+    // the credit-information access the question asks about). Step 1 stamps it once.
+    consent_policies: f.consent === "yes" ? [...CONSENT_POLICIES] : [],
   }),
   2: (f) => ({
     aadhaar_name: f.aadhaar_name || "", aadhaar_dob: f.aadhaar_dob || "", aadhaar_gender: f.aadhaar_gender || "",

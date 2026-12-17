@@ -22,6 +22,7 @@ import FileUpload from "@/components/FileUpload";
 import StepShell, { STEP_CARD, nextStep } from "../_parts/StepShell";
 import { getBusiness, setBusiness, isImpersonating } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
+import { deleteDocument } from "@/lib/storage";
 import { MOBILE_RE, EMAIL_RE } from "@/lib/validators";
 import { toIsoDate } from "@/lib/dates";
 import { normalizeStakeholder, ocrPatch, type Stakeholder, type StakeholderDocKind } from "@/lib/epc-stakeholders";
@@ -69,6 +70,18 @@ function blankPerson(designation: string): Stakeholder {
 
 function persist(businessId: string, rows: Stakeholder[]) {
   return supabase().from("epc_business").update({ stakeholders: rows }).eq("id", businessId);
+}
+
+// A removed person's documents: each row and its file go through /api/document
+// (15/12/2026: the files were "removed" from the unused Supabase epc-docs
+// bucket, so their PAN / Aadhaar stayed in GCS, where /api/upload put them).
+async function deletePersonDocs(businessId: string, stakeholderId: string) {
+  const { data: docs } = await supabase()
+    .from("epc_documents")
+    .select("id")
+    .eq("business_id", businessId)
+    .eq("stakeholder_id", stakeholderId);
+  await Promise.all(((docs ?? []) as { id: string }[]).map((d) => deleteDocument(d.id)));
 }
 
 export default function Step3Page() {
@@ -172,16 +185,7 @@ export default function Step3Page() {
     if (!businessId) return;
     const who = stakeholders.find((s) => s.id === id)?.name.trim() || "this person";
     if (!(await askConfirm(`Delete ${who} and their documents? This can't be undone.`, { danger: true }))) return;
-    const { data: docs } = await supabase()
-      .from("epc_documents")
-      .select("storage_path")
-      .eq("business_id", businessId)
-      .eq("stakeholder_id", id);
-    if (docs && docs.length) {
-      const paths = (docs as { storage_path: string }[]).map((d) => d.storage_path);
-      await supabase().storage.from("epc-docs").remove(paths);
-      await supabase().from("epc_documents").delete().eq("business_id", businessId).eq("stakeholder_id", id);
-    }
+    await deletePersonDocs(businessId, id);
     change((arr) => arr.filter((s) => s.id !== id));
     setTab((t) => Math.max(0, t - 1));
   }
@@ -265,18 +269,7 @@ export default function Step3Page() {
 
     setSaving(true);
 
-    for (const t of trimmed) {
-      const { data: docs } = await supabase()
-        .from("epc_documents")
-        .select("storage_path")
-        .eq("business_id", businessId)
-        .eq("stakeholder_id", t.id);
-      if (docs && docs.length) {
-        const paths = (docs as { storage_path: string }[]).map((d) => d.storage_path);
-        await supabase().storage.from("epc-docs").remove(paths);
-        await supabase().from("epc_documents").delete().eq("business_id", businessId).eq("stakeholder_id", t.id);
-      }
-    }
+    for (const t of trimmed) await deletePersonDocs(businessId, t.id);
 
     const cleaned = displayed.map((s) => ({
       ...s,

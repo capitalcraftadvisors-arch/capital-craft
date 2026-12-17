@@ -35,6 +35,7 @@ import { fmtDate, localIsoDate } from "@/lib/dates";
 import { fmtRupees } from "@/lib/money";
 import { MOBILE_RE } from "@/lib/validators";
 import { askConfirm } from "@/lib/confirm";
+import { notify } from "@/lib/notify";
 import {
   fetchLeads, saveLead, deleteLead, leadsChanged, filedElsewhere, isDue,
   LEAD_STATUSES, LEAD_STATUS_LABEL, LEAD_STATUS_PILL, LEAD_SOURCES, LEAD_SOURCE_LABEL, type LeadRow, type LeadStatus, type LeadSource,
@@ -258,6 +259,7 @@ function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, 
         owner_member_id: assign ? d.owner_member_id || null : lead?.owner_member_id ?? null,
         source: d.source ?? lead?.source ?? null, referred_by: d.source ? d.referred_by : lead?.referred_by ?? null,
       }));
+      notify.success(lead ? "Lead saved" : "Lead added");
     } catch (e) { setError((e as Error).message || "Couldn't save the lead."); }
     finally { setBusy(false); }
   }
@@ -276,7 +278,7 @@ function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, 
   async function remove() {
     if (!lead || !(await askConfirm(`Delete the lead ${lead.name}? This can't be undone.`, { danger: true }))) return;
     setBusy(true); setError(null);
-    try { await deleteLead(lead.id); onDeleted(lead.id); }
+    try { await deleteLead(lead.id); onDeleted(lead.id); notify.success("Lead deleted"); }
     catch (e) { setError((e as Error).message || "Couldn't delete the lead."); setBusy(false); }
   }
 

@@ -36,6 +36,9 @@ type Props = {
   // Fired after a successful upload. The File is the ORIGINAL (uncompressed)
   // file — exactly what Step 4 needs to feed to extract-cheque.
   onUploaded?: (info: { docId: string; storagePath: string; file: File }) => void;
+  // Fired after a file is deleted, so a page holding its path (to save into a
+  // *_path column) drops it instead of saving a deleted file back (15/12/2026).
+  onRemoved?: (info: { docId: string; storagePath: string }) => void;
   captureGps?: boolean;
   // Pre-captured metadata to attach to the upload (e.g. a GPS fix taken
   // ONCE by the caller, then reused across multiple uploads in the same
@@ -90,7 +93,7 @@ export default function FileUpload(props: Props) {
   const {
     businessId, stakeholderId, applicationId,
     category, table, maxFiles = 1, uploadedBy,
-    onUploaded, captureGps = false, extraMetadata, label, hint, uploadHint,
+    onUploaded, onRemoved, captureGps = false, extraMetadata, label, hint, uploadHint,
     dedupe = false, onCountChange, hideIds, compact = false, slot = false, readOnly = false,
   } = props;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -238,6 +241,7 @@ export default function FileUpload(props: Props) {
     if (h) hashesRef.current.delete(h);
     setDocs((arr) => arr.filter((x) => x.id !== d.id));
     setThumbs((t) => { const c = { ...t }; delete c[d.id]; return c; });
+    onRemoved?.({ docId: d.id, storagePath: d.storage_path });
   }
 
   const canUploadMore = !readOnly && docs.length < maxFiles;

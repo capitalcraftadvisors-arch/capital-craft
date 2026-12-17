@@ -9,6 +9,14 @@ export const PLANT_USE_LABEL: Record<string, string> = { residential: "Residenti
 /** Employment type → label. */
 export const EMPLOYMENT_LABEL: Record<string, string> = { salaried: "Salaried", self_employed: "Self-employed" };
 
+/** The policies a customer's consent records — the SAME full list on every entry
+ *  path (classic Step 1, the team's chat, the Partner Portal), since the consent
+ *  question covers credit-information access and the application itself (15/12/2026;
+ *  the team's chat recorded only the first 3). */
+export const CONSENT_POLICIES = [
+  "terms_conditions", "privacy_policy", "cookie_policy", "credit_information", "loan_application",
+] as const;
+
 /** The customer-facing application id: the stored loan_display_id
  *  (LA-<last5 mobile>-<seq>, set by the 0030 trigger once Step 1 saves the
  *  mobile), else a reference made from the row's uuid (rows created before it). */

@@ -13,18 +13,25 @@
 //   - bill_on_applicant_name must be an explicit boolean.
 //   - If bill_on_applicant_name === false, ALL coapp_* fields required
 //     (name, pan, dob, relation, mobile, email, pan_path).
+//
+// Since 15/12/2026: the co-applicant Aadhaar number goes through
+// normalizeAadhaar (a masked value is never stored in the full column) and the
+// DOBs through toDobText. With no co-applicant (bill_on_applicant_name not
+// false) every co-applicant column is cleared — the co-applicant's files are
+// filed as "other" rows first, so they stay on the loan.
 
 import { NextRequest, NextResponse } from "next/server";
 import { err, dbAs, requireLogin, loadLoanRow, strOrNull, numOrNull } from "@/lib/api";
-import { UUID_RE, MOBILE_RE, EMAIL_RE, PAN_RE, PINCODE_RE, AADHAAR_RE } from "@/lib/validators";
-import { maskAadhaar } from "@/lib/aadhaar-mask";
+import { UUID_RE, MOBILE_RE, EMAIL_RE, PAN_RE, PINCODE_RE } from "@/lib/validators";
+import { normalizeAadhaar } from "@/lib/aadhaar-mask";
+import { PROJECT_SIZE_UNITS as UNITS } from "@/lib/emi";
+import { toDobText } from "@/lib/dates";
+import { fileAsOtherRows } from "@/lib/loan-docs-refile";
 import { logLoanActivityServer } from "@/lib/loan-activity-server";
 import { errText } from "@/lib/errors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const UNITS      = new Set(["kw", "mw"]);
 
 export async function POST(
   req: NextRequest,
@@ -112,17 +119,16 @@ export async function POST(
       coapp_pan         = strOrNull(b.coapp_pan)?.toUpperCase() ?? null;
       coapp_name        = strOrNull(b.coapp_name);
       coapp_father_name = strOrNull(b.coapp_father_name);
-      coapp_dob         = strOrNull(b.coapp_dob);
+      coapp_dob         = toDobText(strOrNull(b.coapp_dob));
       coapp_relation    = strOrNull(b.coapp_relation);
       coapp_mobile      = strOrNull(b.coapp_mobile);
       coapp_email       = strOrNull(b.coapp_email);
       coapp_pan_path    = strOrNull(b.coapp_pan_path);
 
       coapp_aadhaar_name          = strOrNull(b.coapp_aadhaar_name);
-      coapp_aadhaar_dob           = strOrNull(b.coapp_aadhaar_dob);
+      coapp_aadhaar_dob           = toDobText(strOrNull(b.coapp_aadhaar_dob));
       coapp_aadhaar_gender        = strOrNull(b.coapp_aadhaar_gender);
-      // Raw as sent; masked/validated below. The chatbot sends the MASKED form
-      // ("xxxxxxxx####"); the classic/EPC flows send full 12 digits.
+      // Raw as sent; normalised below, once the stored number is read.
       coapp_aadhaar_number        = strOrNull(b.coapp_aadhaar_number);
       coapp_aadhaar_care_of       = strOrNull(b.coapp_aadhaar_care_of);
       coapp_aadhaar_address       = strOrNull(b.coapp_aadhaar_address);
@@ -135,21 +141,6 @@ export async function POST(
       if (coapp_pan && !PAN_RE.test(coapp_pan)) return err("Co-applicant PAN is invalid.", 400);
       if (coapp_mobile && !MOBILE_RE.test(coapp_mobile)) return err("Co-applicant mobile is invalid.", 400);
       if (coapp_email && !EMAIL_RE.test(coapp_email)) return err("Co-applicant email is invalid.", 400);
-
-      if (coapp_aadhaar_number) {
-        if (/^x{8}\d{4}$/i.test(coapp_aadhaar_number)) {
-          // Already masked by the client (chatbot) — keep it.
-          coapp_aadhaar_number = coapp_aadhaar_number.toLowerCase();
-          coapp_aadhaar_number_masked = coapp_aadhaar_number;
-        } else {
-          const digits = coapp_aadhaar_number.replace(/\D/g, "");
-          if (!AADHAAR_RE.test(digits)) {
-            return err("Co-applicant Aadhaar number must be exactly 12 digits.", 400);
-          }
-          coapp_aadhaar_number = digits;
-          coapp_aadhaar_number_masked = maskAadhaar(digits);
-        }
-      }
     }
 
     // Cross-check: co-applicant contact must NOT match applicant contact.
@@ -163,9 +154,20 @@ export async function POST(
     // ── Persist + advance ─────────────────────────────────
     const supabase = dbAs(token);
 
-    const app = await loadLoanRow(supabase, appId, "id, current_step, borrower_mobile, borrower_email");
+    // With a co-applicant: the stored Aadhaar number (a masked one keeps it).
+    // Without: the co-applicant files about to be cleared.
+    const app = await loadLoanRow(supabase, appId, "id, current_step, borrower_mobile, borrower_email, " + (
+      bill_on_applicant_name === false ? "coapp_aadhaar_number" : "coapp_pan_path, coapp_aadhaar_front_path, coapp_aadhaar_back_path"));
     if (app instanceof Response) return app;
     if ((app.current_step ?? 1) < 3) return err("Complete Step 2 before Step 3.", 409);
+
+    // 15/12/2026: a masked value was kept IN coapp_aadhaar_number (the full column).
+    if (bill_on_applicant_name === false) {
+      const n = normalizeAadhaar(coapp_aadhaar_number, app.coapp_aadhaar_number);
+      if ("error" in n) return err("Co-applicant Aadhaar number must be exactly 12 digits.", 400);
+      coapp_aadhaar_number = n.number;
+      coapp_aadhaar_number_masked = n.masked;
+    }
 
     // Applicant vs co-applicant collision check (spec).
     if (bill_on_applicant_name === false) {
@@ -179,6 +181,13 @@ export async function POST(
     }
 
     const nextStep = Math.max(app.current_step ?? 3, 4);
+
+    // No co-applicant: their documents stay on the loan as "other" rows before
+    // the columns are cleared (15/12/2026 — the files were left with nothing
+    // pointing at them). The Aadhaar face is a crop of the front — not filed.
+    const filed = bill_on_applicant_name === false ? { ok: true as const, ids: [] as string[] }
+      : await fileAsOtherRows(supabase, appId, [app.coapp_pan_path, app.coapp_aadhaar_front_path, app.coapp_aadhaar_back_path]);
+    if (!filed.ok) return err(`Save failed: ${filed.error}`, 500);
 
     const { error: updErr } = await supabase
       .from("epc_applications")
@@ -218,6 +227,8 @@ export async function POST(
         coapp_aadhaar_front_path,
         coapp_aadhaar_back_path,
         coapp_aadhaar_face_path,
+        // The 0091 co-applicant details go with the co-applicant.
+        ...(bill_on_applicant_name === false ? {} : { coapp_earning: null, coapp_monthly_income: null, coapp_role_reason: null }),
         rooftop_photo_path,
         rooftop_photo_uploaded_at,
         // GPS is written when the caller sends it, or when there's no rooftop
@@ -227,7 +238,10 @@ export async function POST(
         current_step: nextStep,
       })
       .eq("id", appId);
-    if (updErr) return err(`Save failed: ${updErr.message}`, 500);
+    if (updErr) {
+      if (filed.ids.length) await supabase.from("user_application_docs").delete().in("id", filed.ids);
+      return err(`Save failed: ${updErr.message}`, 500);
+    }
 
     // Append-only activity trail (migration 0042). Best-effort.
     await logLoanActivityServer(supabase, appId, "step_completed", claims.business_id ?? null, { step: 3 });

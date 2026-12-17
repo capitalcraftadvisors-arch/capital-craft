@@ -32,11 +32,11 @@ export type PartnerSection = "home" | "loans" | "insurance" | "emi" | "documents
   // The plan's grouped sidebar: its in-place tabs on /dashboard …
   | "tracking" | "plan" | "support"
   // … and its Business Insights pages (locked panels until built; "team" is the Users page).
-  | "lead_insights" | "quote_insights" | "project_insights" | "finance_insights" | "reports" | "team";
+  | "lead_insights" | "quote_insights" | "project_insights" | "finance_insights" | "team";
 export const PARTNER_SECTIONS: PartnerSection[] = [
   "home", "loans", "insurance", "emi", "documents", "customers",
   "tracking", "plan", "support",
-  "lead_insights", "quote_insights", "project_insights", "finance_insights", "reports",
+  "lead_insights", "quote_insights", "project_insights", "finance_insights",
 ];
 
 export const ICON: Partial<Record<PartnerSection, ReactNode>> = {
@@ -90,7 +90,6 @@ function planGroups(me: Business | null, o: { quotes: boolean; manage: boolean }
       locked("quote_insights", "Quotation", "insights", "Quotation insights"),
       locked("project_insights", "Project", "insights", "Project insights"),
       locked("finance_insights", "Financing Analytics", "insights"),
-      locked("reports", "Business Reports", "reports"),
     ] },
     { key: "business", label: "My Business", icon: GROUP_ICON.business, tabs: [
       { key: "leads", label: "Leads", show: true, href: "/dashboard/leads" },
@@ -311,7 +310,7 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
 
         <header className="px-5 sm:px-8 pt-6 pb-2 flex items-start justify-between gap-3">
           <div className="min-w-0">{title}</div>
-          <OrgMenu name={name} logo={logo} person={me?.member ? `${personName(me)} · ${roleLabel(epcRole(me), me)}` : null}
+          <OrgMenu name={name} logo={logo} person={me ? [personName(me), roleLabel(epcRole(me), me)].filter(Boolean).join(" · ") : null}
             onSettings={manage ? () => router.push(SETTINGS_HREF) : null} onLogout={() => { logout(); router.replace("/login"); }} />
         </header>
 

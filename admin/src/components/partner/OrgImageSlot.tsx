@@ -9,6 +9,10 @@ import { orgImageUrl, type OrgImageKind } from "@/lib/org-profile";
 import { setOrgImage } from "@/lib/org-settings";
 import { askConfirm } from "@/lib/confirm";
 import { NAVY } from "@/components/partner/PartnerShell";
+import SuccessTick from "@/components/ui/SuccessTick";
+import { notify } from "@/lib/notify";
+
+const NAME: Record<OrgImageKind, string> = { logo: "Logo", signature: "Signature", stamp: "Stamp" };
 
 export default function OrgImageSlot({ kind, path, empty, onChange }: {
   kind: OrgImageKind;
@@ -19,6 +23,7 @@ export default function OrgImageSlot({ kind, path, empty, onChange }: {
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false); // uploaded on this visit: a tick beside the buttons
 
   async function call(method: "POST" | "DELETE", body?: FormData): Promise<{ ok?: boolean; path?: string; error?: string }> {
     const res = await fetch(`/api/epc/org-image${method === "DELETE" ? `?kind=${kind}` : ""}`,
@@ -29,23 +34,23 @@ export default function OrgImageSlot({ kind, path, empty, onChange }: {
 
   async function upload(file: File | undefined) {
     if (!file) return;
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setSaved(false);
     const fd = new FormData();
     fd.append("file", file);
     fd.append("kind", kind);
     const r = await call("POST", fd);
     setBusy(false);
     if (inputRef.current) inputRef.current.value = "";
-    if (r.ok && r.path) await done(r.path);
+    if (r.ok && r.path) { await done(r.path); setSaved(true); notify.success(`${NAME[kind]} saved`); }
     else setError(r.error || "Couldn't upload the image.");
   }
 
   async function remove() {
     if (!(await askConfirm("Remove this image?", { danger: true }))) return;
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setSaved(false);
     const r = await call("DELETE");
     setBusy(false);
-    if (r.ok) await done(null);
+    if (r.ok) { await done(null); notify.success(`${NAME[kind]} removed`); }
     else setError(r.error || "Couldn't remove the image.");
   }
 
@@ -69,6 +74,7 @@ export default function OrgImageSlot({ kind, path, empty, onChange }: {
             </button>
           )}
         </div>
+        {saved && !error && <p role="status" className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-cc-green"><SuccessTick size={18} />{NAME[kind]} saved</p>}
         {error && <p className="text-[12.5px] text-red-600">{error}</p>}
       </div>
     </div>

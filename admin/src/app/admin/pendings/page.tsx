@@ -42,8 +42,7 @@ import { saveCustomTemplate, type Tpl } from "@/components/CustomTemplateCard";
 import { customState, READY_CONFIRM, UNLOCK_CONFIRM } from "@/lib/custom-template";
 import { askConfirm } from "@/lib/confirm";
 import { decidePlanRequest } from "@/lib/plan-requests";
-import { PLAN_NAME, PLAN_PRICE, type PlanKey } from "@/lib/subscription";
-import { inrPlain } from "@/lib/money";
+import { PLAN_NAME, planPriceText as planPrice, type PlanKey } from "@/lib/subscription";
 import { resolveSupportRequest, supportPhotoUrl } from "@/lib/support";
 import { highlightRowStyle, useReturnHighlight } from "../_console/kit";
 
@@ -76,7 +75,6 @@ const matches = (q: string | undefined, ...vals: unknown[]) => {
 // Which section a remembered row key belongs to (see rememberRow's callers).
 const sectionOf = (rowKey: string): SectionKey =>
   rowKey.startsWith("epc") ? "epc" : rowKey.startsWith("req") ? "req" : rowKey.startsWith("plan") ? "plan" : rowKey.startsWith("help") ? "help" : rowKey.endsWith("approval") ? "approval" : "disb";
-const planPrice = (p: PlanKey) => (PLAN_PRICE[p].now ? `₹${inrPlain(PLAN_PRICE[p].now)} / month` : "Free");
 const newest = (ts: Row[] | undefined): Tpl | null =>
   ([...(ts ?? [])].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0] as Tpl | undefined) ?? null;
 

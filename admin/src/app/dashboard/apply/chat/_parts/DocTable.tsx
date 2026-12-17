@@ -13,7 +13,7 @@ import type { Form } from "@/components/chat/types";
 import { AddFileButton, ContinueRow, DocSlotTable, FieldRows, ReadingLine, SlotFileChip } from "@/components/chat/DocSlotTable";
 import { UNIT_DONE_KEY, UNIT_FIELDS, geoTagged, type Row, type Slot, type Unit } from "./doc-rows";
 import ExtraDocs, { type ExtraKey } from "./ExtraDocs";
-import { readQuotation } from "./QuotationDock";
+import { readQuotation, SizeUnitToggle } from "./QuotationDock";
 
 type SlotFile = { file: File; thumb: string | null };
 
@@ -204,7 +204,8 @@ export default function DocTable({ appId, form, rows, docRows = [], review = fal
         ? <button onClick={() => void openLoanDoc(appId, tgt)} className="text-navy text-[11px] font-semibold hover:underline">View current file</button>
         : null;
       return build
-        ? <div className="flex flex-col gap-1.5">{viewLink}<FieldRows theme={THEME} fields={build(form).map((x) => { const value = form[x.field] || ""; return { ...x, value, ok: !!value }; })} onEdit={(field, value) => onPatch({ [field]: value })} /></div>
+        ? <div className="flex flex-col gap-1.5">{viewLink}<FieldRows theme={THEME} fields={build(form).map((x) => { const value = form[x.field] || ""; return { ...x, value, ok: !!value }; })} onEdit={(field, value) => onPatch({ [field]: value })} />
+            {unit === "quotation" && <SizeUnitToggle form={form} onPatch={onPatch} />}</div>
         : <span className="flex items-center gap-2 text-[11.5px] text-navy font-medium">Uploaded ✓{viewLink && <>· {viewLink}</>}</span>;
     }
     return null;

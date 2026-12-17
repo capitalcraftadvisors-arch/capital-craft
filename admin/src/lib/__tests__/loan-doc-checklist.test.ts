@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DOC_CATEGORY, LOAN_PATH_COLUMNS, loanDocChecklist, type LoanDocCols } from "../loan-doc-checklist";
+import { DOC_CATEGORY, LOAN_PATH_COLUMNS, hasCoapp, loanDocChecklist, type LoanDocCols } from "../loan-doc-checklist";
 import { APPLICANT_PHOTO_AADHAAR_CUTOVER_MS, aadhaarFaceCountsAsPhoto } from "../applicant-photo";
 
 // THE document rule (Doc Sent gate, "x/y docs" badge, Message-to-EPC table).
@@ -37,6 +37,14 @@ describe("loanDocChecklist — which documents are needed", () => {
     expect(keys({ bill_on_applicant_name: true })).toEqual(BASE);
     expect(keys({ bill_on_applicant_name: null })).toEqual(BASE);
     expect(keys({})).toEqual(BASE);
+  });
+
+  it("adds the co-applicant documents on an unanswered draft that already has a co-applicant document", () => {
+    expect(keys({ bill_on_applicant_name: null, coapp_pan_path: "c/pan.jpg" })).toEqual([...BASE, ...COAPP]);
+  });
+
+  it("drops them after a No, even with old co-applicant files still on the row", () => {
+    expect(keys({ bill_on_applicant_name: true, coapp_pan_path: "c/pan.jpg", coapp_aadhaar_front_path: "c/f.jpg" })).toEqual(BASE);
   });
 
   it("off-grid with a co-applicant: no bill, plus the co-applicant documents", () => {
@@ -128,6 +136,32 @@ describe("loanDocChecklist — when a document counts", () => {
     const list = loanDocChecklist(l, ["borrower_pan"]);
     expect(list).toHaveLength(11);
     expect(list.every((d) => d.ok)).toBe(true);
+  });
+});
+
+describe("hasCoapp — the one co-applicant rule", () => {
+  it("an answered flag decides: false = co-applicant, true = none", () => {
+    expect(hasCoapp({ bill_on_applicant_name: false })).toBe(true);
+    expect(hasCoapp({ bill_on_applicant_name: true })).toBe(false);
+  });
+
+  it("a No wins over co-applicant files left on the row", () => {
+    expect(hasCoapp({
+      bill_on_applicant_name: true,
+      coapp_pan_path: "c/pan.jpg", coapp_aadhaar_front_path: "c/f.jpg", coapp_aadhaar_back_path: "c/b.jpg",
+    })).toBe(false);
+  });
+
+  it("not answered yet: any co-applicant document counts", () => {
+    expect(hasCoapp({ bill_on_applicant_name: null, coapp_pan_path: "c/pan.jpg" })).toBe(true);
+    expect(hasCoapp({ coapp_aadhaar_front_path: "c/f.jpg" })).toBe(true);
+    expect(hasCoapp({ coapp_aadhaar_back_path: "c/b.jpg" })).toBe(true);
+  });
+
+  it("not answered and no co-applicant document: none", () => {
+    expect(hasCoapp({})).toBe(false);
+    expect(hasCoapp({ bill_on_applicant_name: null })).toBe(false);
+    expect(hasCoapp({ bill_on_applicant_name: null, coapp_pan_path: "" })).toBe(false);
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanSheetEdit, parseInfoSheet } from "./info-sheet";
+import { cleanSheetEdit, parseInfoSheet, sheetContactError } from "./info-sheet";
 import { SCRIPT, isTurnFilled } from "./script";
 
 // The RM's info sheet, in the team's usual format (made-up person).
@@ -36,11 +36,18 @@ describe("parseInfoSheet", () => {
     });
   });
 
-  it("place of installation: a house / shop is the property use, an address stays the place", () => {
+  it("place of installation: a house / shop is the property use, anything else is the installation address (never the city)", () => {
     expect(parseInfoSheet("Place of Installation: Shop").plant_use_type).toBe("commercial");
-    expect(parseInfoSheet("Place of Installation: Jaipur")).toEqual({ install_city: "Jaipur" });
-    expect(parseInfoSheet("Place of Installation: Shop no 3, near Power House")).toEqual({ install_city: "Shop no 3, near Power House" });
-    expect(parseInfoSheet("Location: Guest House")).toEqual({ install_city: "Guest House" });
+    expect(parseInfoSheet("Place of Installation: Own house")).toEqual({ plant_use_type: "residential" });
+    expect(parseInfoSheet("Place of Installation: Residential house")).toEqual({ plant_use_type: "residential" });
+    expect(parseInfoSheet("Place of Installation: Jaipur")).toEqual({ install_address: "Jaipur" });
+    expect(parseInfoSheet("Place of Installation: Shop no 3, near Power House")).toEqual({ install_address: "Shop no 3, near Power House" });
+    expect(parseInfoSheet("Location: Guest House")).toEqual({ install_address: "Guest House" });
+  });
+
+  it("capacity keeps its unit", () => {
+    expect(parseInfoSheet("Capacity : 1.2 MW")).toEqual({ project_size: "1.2", project_size_unit: "mw" });
+    expect(parseInfoSheet("Capacity : 5kw")).toEqual({ project_size: "5", project_size_unit: "kw" });
   });
 
   it("subsidy: yes / no is the subsidy case, an amount is the central subsidy", () => {
@@ -66,12 +73,24 @@ describe("cleanSheetEdit (a hand edit on the confirm card)", () => {
     expect(cleanSheetEdit("selected_tenure_years", "4")).toEqual({ value: "4" });
     expect(cleanSheetEdit("total_project_cost", "1,80,000")).toEqual({ value: "180000" });
     expect(cleanSheetEdit("coapp_name", "Sita Devi")).toEqual({ value: "Sita Devi" });
+    expect(cleanSheetEdit("borrower_mobile", "+91 98765 43210")).toEqual({ value: "9876543210" });
+    expect(cleanSheetEdit("coapp_email", "")).toEqual({ value: "" });
+    expect(cleanSheetEdit("project_size", "1.5 MW")).toEqual({ value: "1.5", also: { project_size_unit: "mw" } });
+    expect(cleanSheetEdit("project_size", "4")).toEqual({ value: "4" });
   });
 
   it("refuses a value it can't store", () => {
     expect(cleanSheetEdit("_subsidy_case", "maybe")).toHaveProperty("error");
     expect(cleanSheetEdit("plant_use_type", "big building")).toHaveProperty("error");
     expect(cleanSheetEdit("selected_tenure_years", "7")).toHaveProperty("error");
+    expect(cleanSheetEdit("borrower_mobile", "98765")).toHaveProperty("error");
+    expect(cleanSheetEdit("borrower_email", "ravi@")).toHaveProperty("error");
+    expect(cleanSheetEdit("project_size", "big")).toHaveProperty("error");
+  });
+
+  it("a short pasted mobile is caught before the sheet is saved", () => {
+    expect(sheetContactError(parseInfoSheet(SHEET) as Record<string, string>)).toBeNull();
+    expect(sheetContactError({ borrower_mobile: "987654321" })).toBe("Applicant mobile: Enter a valid 10-digit mobile.");
   });
 });
 

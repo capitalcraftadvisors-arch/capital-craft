@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from "react";
 import { Card, Row, SaveBar } from "@/components/partner/SettingsKit";
+import { notify } from "@/lib/notify";
 import { PaymentRows, PairRows, paymentTotal } from "@/components/partner/RowEditors";
 import { input, Toggle } from "@/components/quotation/form-kit";
 import { fetchOrgSettings, saveOrgSettings } from "@/lib/org-settings";
@@ -70,6 +71,7 @@ export default function QuotePreferences() {
         },
       });
       setSaved(true);
+      notify.success("Quotation preferences saved");
     } catch (e) { setError((e as Error)?.message || "Couldn't save."); }
     finally { setBusy(false); }
   }

@@ -62,6 +62,8 @@ type Loan = {
   epc_business_id: string;
   status: string;
   current_step: number;
+  created_at?: string | null;
+  aadhaar_face_path?: string | null;
 };
 
 export default function LoanAppStep1Page() {
@@ -466,6 +468,12 @@ function Inner() {
             table="user_application_docs"
             uploadedBy="admin"
             onUploaded={(info) => { setPhotoUploaded(true); setPhotoPath(info.storagePath); }}
+            // A deleted photo's path is never saved back (15/12/2026).
+            onRemoved={(info) => {
+              if (info.storagePath !== photoPath) return;
+              setPhotoPath(null);
+              setPhotoUploaded(aadhaarFaceCountsAsPhoto(loan));
+            }}
             hint="Clear, front-facing photo — JPG or PNG."
           />
         </FormSection>

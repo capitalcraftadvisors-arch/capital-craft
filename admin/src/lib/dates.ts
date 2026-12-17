@@ -161,6 +161,16 @@ export function fmtDob(raw: string | null | undefined): string {
   return String(raw ?? "").trim() || "—";
 }
 
+/** The stored form of a DOB TEXT column (aadhaar_dob, coapp_dob, coapp_aadhaar_dob —
+ *  text on purpose, 0023): DD/MM/YYYY when a full date is read; a year-only or
+ *  unreadable value is kept as printed, never nulled; null when empty. Every writer
+ *  of those columns goes through it (15/12/2026 — they stored 3 formats). A DATE
+ *  column (borrower_dob) keeps toIsoDate. */
+export function toDobText(raw: string | null | undefined): string | null {
+  const s = String(raw ?? "").trim();
+  return s ? fmtDob(s) : null;
+}
+
 /** Age in completed years. Exact DOB → min === max; year-only → { min: Y-y-1, max: Y-y }; null when unparseable. */
 export function ageRange(raw: string | null | undefined, today: Date = new Date()): { min: number; max: number } | null {
   const p = parseDobAt(raw, today);

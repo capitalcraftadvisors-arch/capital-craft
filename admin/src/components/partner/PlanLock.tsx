@@ -13,9 +13,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import Modal from "@/components/ui/Modal";
 import { CC_ADMIN } from "@/app/dashboard/_parts/rows";
 import { waTel, waUrl } from "@/lib/wa-link";
-import { inrPlain } from "@/lib/money";
 import { fmtDate } from "@/lib/dates";
-import { PLAN_LOCKED_MSG, PLAN_NAME, PLAN_PRICE, planOf, planOn, planRank, type PlanKey } from "@/lib/subscription";
+import { PLAN_LOCKED_MSG, PLAN_NAME, planOf, planPriceText, planOn, planRank, type PlanKey } from "@/lib/subscription";
 import { fetchPlanRequest, onPlanRequest, requestPlan, type PlanRequest } from "@/lib/plan-requests";
 import { canManageOrg } from "@/lib/epc-roles";
 import { getBusiness, LOAN_LOCKED_MSG, LOAN_REVIEW_TITLE } from "@/lib/auth";
@@ -62,7 +61,6 @@ export const requestCovers = (req: PlanRequest | null | undefined, plan: PlanKey
 
 /** "Max and Ultra" / "Ultra". */
 const plansFrom = (need: PlanKey) => (need === "max" ? "the Max and Ultra plans" : "the Ultra plan");
-const priceOf = (p: PlanKey) => (PLAN_PRICE[p].now ? `₹${inrPlain(PLAN_PRICE[p].now)} / month` : "Free");
 
 const ICONS = {
   lock: <><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>,
@@ -179,8 +177,8 @@ export function PlanLockHost() {
       className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6 text-center">
       {shown.kind === "plan" ? lockBody(shown.what, shown.need, "plan-lock-title", true) : (
         <Body icon={ICONS.up} title={`Upgrade to ${PLAN_NAME[shown.plan]}`} titleId="plan-lock-title" request={ask} exact
-          lines={[priceOf(shown.plan), ...(ask ? [] : [PLAN_LOCKED_MSG])]}
-          waText={`Hi, I'd like to upgrade my Capital Craft partner portal to the ${PLAN_NAME[shown.plan]} plan (${priceOf(shown.plan)}).`} />
+          lines={[planPriceText(shown.plan), ...(ask ? [] : [PLAN_LOCKED_MSG])]}
+          waText={`Hi, I'd like to upgrade my Capital Craft partner portal to the ${PLAN_NAME[shown.plan]} plan (${planPriceText(shown.plan)}).`} />
       )}
       <button type="button" onClick={close} className="mt-5 h-10 px-5 rounded-xl border border-line text-[13.5px] font-semibold text-text-mid hover:bg-bg-soft">
         Close

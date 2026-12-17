@@ -10,6 +10,24 @@ import { errText } from "@/lib/errors";
 import { PARTNER_THEME as THEME } from "@/components/chat/theme";
 import type { Form } from "@/components/chat/types";
 import { ContinueRow, FieldRows } from "@/components/chat/DocSlotTable";
+import { sizeUnitLabel } from "./doc-rows";
+
+// kW / MW beside the project size: the unit read from the quotation, which the
+// EPC can switch, so a typed size is saved in the right unit (15/12/2026).
+export function SizeUnitToggle({ form, onPatch }: { form: Form; onPatch: (p: Form) => void }) {
+  const unit = sizeUnitLabel(form);
+  return (
+    <div className="flex items-center justify-between gap-3 text-[12.5px] min-h-[22px]">
+      <span className="text-text-muted shrink-0">Unit</span>
+      <span className="flex gap-1">
+        {(["kW", "MW"] as const).map((u) => (
+          <button key={u} type="button" aria-pressed={unit === u} onClick={() => onPatch({ project_size_unit: u.toLowerCase() })}
+            className={["px-2.5 py-0.5 rounded-md text-[11.5px] font-semibold border", unit === u ? "bg-navy text-white border-navy" : "bg-white border-line text-text-mid hover:border-navy"].join(" ")}>{u}</button>
+        ))}
+      </span>
+    </div>
+  );
+}
 
 // Reads a quotation / proforma (extract-loan-docs, proforma side): its stored
 // path + the project size and total cost.
@@ -54,15 +72,16 @@ export default function QuotationDock({ appId, form, onPatch, onDone }: { appId:
         <input type="file" accept="image/*,application/pdf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void read(f); e.currentTarget.value = ""; }} />
       </label>
       {err && <div className="text-[11.5px] text-red-600">{err}</div>}
-      <div className="rounded-xl border border-line bg-white p-3">
+      <div className="rounded-xl border border-line bg-white p-3 flex flex-col gap-1.5">
         <FieldRows
           theme={THEME}
           fields={[
-            { label: "Project size (kW)", field: "project_size", value: form.project_size || "", ok: !!form.project_size },
+            { label: `Project size (${sizeUnitLabel(form)})`, field: "project_size", value: form.project_size || "", ok: !!form.project_size },
             { label: "Total project cost (₹)", field: "total_project_cost", value: form.total_project_cost || "", ok: !!form.total_project_cost },
           ]}
           onEdit={(field, value) => onPatch({ [field]: amountInput(value) })}
         />
+        <SizeUnitToggle form={form} onPatch={onPatch} />
       </div>
       <ContinueRow theme={THEME} label="Continue →" onClick={onDone} disabled={!canContinue} hint="Add the project size and cost to continue." />
     </div>

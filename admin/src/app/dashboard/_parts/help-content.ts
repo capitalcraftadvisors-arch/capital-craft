@@ -26,7 +26,7 @@ export const HELP_FEATURES: HelpFeature[] = [
   { icon: "emi", title: "EMI calculator", where: "Dashboard → EMI calculator",
     text: "Show a customer the monthly EMI and subsidy for their system before they decide." },
   { icon: "group.insights", title: "Business Insights", where: "Business Insights",
-    text: "Lead, quotation, project and loan figures with monthly charts, plus Excel reports you can download." },
+    text: "Lead, quotation, project and loan figures with monthly charts." },
   { icon: "documents", title: "Document pending", where: "Loan → Document pending",
     text: "Messages and document requests from the Capital Craft team. The red count shows what is waiting for you." },
   { icon: "group.account", title: "Team members", where: "My Account → Team Members",

@@ -630,6 +630,12 @@ function Inner() {
               uploadedBy="admin"
               captureGps
               hint="Photo, scan, or PDF. Location is captured with the upload."
+              // A deleted photo's path is never saved back (15/12/2026).
+              onRemoved={(info) => {
+                if (info.storagePath !== rooftopDoc?.storage_path) return;
+                setRooftopDoc(null);
+                setRooftopGps(null);
+              }}
               onUploaded={(info) => {
                 setRooftopDoc({
                   id: info.docId,

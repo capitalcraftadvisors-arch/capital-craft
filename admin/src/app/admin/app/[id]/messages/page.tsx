@@ -18,6 +18,7 @@ import { hydrateLoanForm, type LoanForm, type LoanDocRow } from "@/lib/loan-form
 import { invalidate } from "@/lib/list-cache";
 import { epcUpdatesKey } from "@/lib/use-epc-updates";
 import { noteMessaged } from "@/lib/track-day";
+import { errText } from "@/lib/errors";
 import { backLabel, clearReturn, returnFor } from "@/components/view/hooks";
 
 export default function AdminLoanMessagesPage() {
@@ -34,6 +35,7 @@ function Inner() {
   const id = params.id;
   const [ctx, setCtx] = useState<{ name: string; ref: string } | null>(null);
   const [form, setForm] = useState<LoanForm | null>(null);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [docRows, setDocRows] = useState<LoanDocRow[]>([]);
   const [sel, setSel] = useState<string[]>([]);
   // 1st disbursement in, 2nd not yet → the 2nd-tranche documents can be reopened too.
@@ -52,10 +54,16 @@ function Inner() {
     // per-admin unseen counts when they return.
     invalidate(epcUpdatesKey());
     void (async () => {
-      const { form: f, docRows: rows, row } = await hydrateLoanForm(id);
-      setForm(f); setDocRows(rows);
-      setTranche2(row.first_disbursement_amount != null && row.second_disbursement_amount == null);
-      setCtx({ name: row.borrower_name || row.aadhaar_name || "(unnamed)", ref: row.loan_display_id || id.slice(0, 8).toUpperCase() });
+      // hydrateLoanForm throws on a failed load (15/12/2026) — show it instead of
+      // "Loading application…" for good.
+      try {
+        const { form: f, docRows: rows, row } = await hydrateLoanForm(id);
+        setForm(f); setDocRows(rows);
+        setTranche2(row.first_disbursement_amount != null && row.second_disbursement_amount == null);
+        setCtx({ name: row.borrower_name || row.aadhaar_name || "(unnamed)", ref: row.loan_display_id || id.slice(0, 8).toUpperCase() });
+      } catch (e) {
+        setLoadErr(errText(e));
+      }
     })();
   }, [id]);
 
@@ -98,7 +106,9 @@ function Inner() {
               {form ? (
                 <EditTable appId={id} form={form} docRows={docRows} value={sel} onChange={setSel} tranche2={tranche2} />
               ) : (
-                <p className="text-[13px] text-text-muted text-center py-10">Loading application…</p>
+                <p className="text-[13px] text-text-muted text-center py-10">
+                  {loadErr ? `Couldn't load this application (${loadErr}).` : "Loading application…"}
+                </p>
               )}
             </div>
           </aside>

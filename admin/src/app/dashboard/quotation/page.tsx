@@ -128,8 +128,8 @@ function useQuotationDownload(saved: SavedCustom | null) {
       if (!id.current) {
         id.current = row.id;
         window.history.replaceState(null, "", `/dashboard/quotation?id=${row.id}`);
-        notify.success(`Saved in Quotations as ${row.quote_no}.`);
       }
+      notify.success(`Quotation ${row.quote_no} saved`);
     } catch (e) { setError(`Downloaded, but not saved — ${(e as Error)?.message || "please try again."}`); }
     finally { setBusy(false); }
   }

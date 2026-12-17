@@ -3,11 +3,17 @@
 // access). Same compression as before: images resized to 2000px longest side,
 // JPEG quality 75; PDFs pass through unchanged.
 //
+// The stored name (path + file_name) takes the extension of what is stored —
+// .jpg for a re-encoded image (15/12/2026: a PNG kept ".png" on JPEG bytes).
+//
 // Admin-only features:
 //   - replace=true  → before insert, delete the existing same-category row
-//     (and its GCS object) for this business/stakeholder/application.
+//     (and its GCS object) for this business/stakeholder.
 //     Lets admin overwrite a doc that hits a per-category unique index
 //     (pan_business, gstin, cancelled_cheque, stakeholder_pan).
+//     A loan document (user_application_docs — the EPC may replace too) has no
+//     such index, so it is replaced AFTER the new file and row are in
+//     (replaceDocRow, 15/12/2026: a failed upload used to leave the slot empty).
 //   - business_id form field → admin acts on behalf of a different EPC.
 //
 // Audit: every successful epc_documents change writes one admin_edit_log
@@ -29,17 +35,12 @@ import { UUID_RE } from "@/lib/validators";
 import { compressUpload } from "@/lib/image-compress";
 import { isProjectDocCategory } from "@/lib/project-docs";
 import { errText } from "@/lib/errors";
+import { ACCEPTED, safeName } from "@/lib/upload-rules";
+import { nameForMime, replaceDocRow, type NewDocRow } from "@/lib/loan-docs-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-
-const ACCEPTED = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "application/pdf",
-]);
 
 type AllowedTable = "epc_documents" | "user_application_docs" | "stakeholder_docs" | "epc_project_documents";
 
@@ -123,17 +124,16 @@ export async function POST(req: NextRequest) {
       return err("admin_only_replace", 403);
     }
 
-    if (replaceFlag) {
+    // A loan document is replaced after its insert, below (replaceDocRow).
+    if (replaceFlag && (allowedTable === "epc_documents" || allowedTable === "stakeholder_docs")) {
       let q = supabase.from(allowedTable).select("id, storage_path").eq("category", category);
       if (allowedTable === "epc_documents") {
         q = q.eq("business_id", targetBusinessId);
         q = stakeholderId
           ? q.eq("stakeholder_id", stakeholderId)
           : q.is("stakeholder_id", null);
-      } else if (allowedTable === "stakeholder_docs") {
-        q = teamId ? q.eq("team_id", teamId) : q.eq("partner_id", partnerId);
       } else {
-        q = q.eq("application_id", applicationId);
+        q = teamId ? q.eq("team_id", teamId) : q.eq("partner_id", partnerId);
       }
       const { data: existing } = await q;
       if (existing && existing.length > 0) {
@@ -145,11 +145,18 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // ── read + compress ────────────────────────────────────────────────
+    const ab = await file.arrayBuffer();
+    const input = Buffer.from(ab);
+    const originalSize = input.length;
+
+    const { output, mime: outMime } = await compressUpload(input, file.type);
+
     // ── path ───────────────────────────────────────────────────────────
+    // Named by what is stored (a re-encoded image → .jpg), not the upload's name.
     const docUuid = crypto.randomUUID();
-    const safeFileName = (file.name || "doc")
-      .replace(/[^\w.\-]+/g, "_")
-      .slice(0, 80);
+    const safeFileName = nameForMime(safeName(file.name, "doc"), outMime);
+    const storedName = nameForMime(file.name, outMime);
 
     let finalPath: string;
     if (allowedTable === "epc_documents") {
@@ -164,13 +171,6 @@ export async function POST(req: NextRequest) {
       finalPath = `applications/${applicationId}/${category}/${docUuid}_${safeFileName}`;
     }
 
-    // ── read + compress ────────────────────────────────────────────────
-    const ab = await file.arrayBuffer();
-    const input = Buffer.from(ab);
-    const originalSize = input.length;
-
-    const { output, mime: outMime } = await compressUpload(input, file.type);
-
     // ── upload to GCS ──────────────────────────────────────────────────
     await uploadBuffer(finalPath, output, outMime);
 
@@ -182,7 +182,7 @@ export async function POST(req: NextRequest) {
     const row: Record<string, unknown> = {
       category,
       storage_path: finalPath,
-      file_name: file.name,
+      file_name: storedName,
       mime_type: outMime,
       original_size_bytes: originalSize,
       stored_size_bytes: output.length,
@@ -202,11 +202,20 @@ export async function POST(req: NextRequest) {
         uploadedBy ?? (claims.business_type === "admin" ? "admin" : "epc");
     }
 
-    const { data: inserted, error: insertErr } = await supabase
-      .from(allowedTable)
-      .insert(row)
-      .select("id, storage_path, mime_type, file_name")
-      .single();
+    // A loan document with replace=true: the new row goes in first, then the
+    // older rows of the category (and their files, when nothing else holds them).
+    let inserted: { id: string } | null = null;
+    let insertErr: { message: string; code?: string } | null = null;
+    if (replaceFlag && allowedTable === "user_application_docs") {
+      const r = await replaceDocRow(supabase, row as NewDocRow);
+      if (r.ok) inserted = r.doc; else insertErr = { message: r.error };
+    } else {
+      ({ data: inserted, error: insertErr } = await supabase
+        .from(allowedTable)
+        .insert(row)
+        .select("id, storage_path, mime_type, file_name")
+        .single());
+    }
 
     if (insertErr || !inserted) {
       await deleteObject(finalPath);
@@ -235,7 +244,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
-      id: (inserted as { id: string }).id,
+      id: inserted.id,
       storage_path: finalPath,
       mime_type: outMime,
       original_size_bytes: originalSize,

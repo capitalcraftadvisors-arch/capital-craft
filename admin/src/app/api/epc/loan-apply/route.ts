@@ -23,6 +23,9 @@
 //       The chatbot also sends its applicant / co-applicant decision
 //       (final applicant mobile + PAN, earning, income, reason) —
 //       written only when sent.
+//       A re-submit of a filed loan (an EPC edit) writes ONLY the rows the
+//       Capital Craft team opened (the stored edit_allow grant → its columns,
+//       lib/messages EDIT_GRANT_COLUMNS) plus the lock / status stamps.
 //
 // All DB access uses the CALLER's token — RLS ("own_applications")
 // scopes every read/write to the EPC's own rows; no service-role.
@@ -30,21 +33,43 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { err, dbAs, requireLogin, strOrNull, numOrNull } from "@/lib/api";
-import { UUID_RE, MOBILE_RE, EMAIL_RE, PAN_RE, PINCODE_RE, IFSC_RE, AADHAAR_RE } from "@/lib/validators";
-import { maskAadhaar } from "@/lib/aadhaar-mask";
-import { DEFAULT_INDICATIVE_ROI } from "@/lib/emi";
+import { UUID_RE, MOBILE_RE, EMAIL_RE, PAN_RE, PINCODE_RE, IFSC_RE, ACCOUNT_RE } from "@/lib/validators";
+import { normalizeAadhaar, AADHAAR_INVALID, type AadhaarCols } from "@/lib/aadhaar-mask";
+import { DEFAULT_INDICATIVE_ROI, PROJECT_SIZE_UNITS } from "@/lib/emi";
 import { isUndefinedColumn, omitKeys, UNDEFINED_COLUMN } from "@/lib/optional-column";
-import { toIsoDate } from "@/lib/dates";
+import { toDobText, toIsoDate } from "@/lib/dates";
 import { errText } from "@/lib/errors";
+import { CONSENT_POLICIES } from "@/lib/loan-labels";
+import { editGrantColumns } from "@/lib/messages";
+import { isOwnLoanPath, replaceDocRow } from "@/lib/loan-docs-server";
+import { LOAN_PATH_COLUMNS } from "@/lib/loan-doc-checklist";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const SYSTEM_TYPES = new Set(["off_grid", "on_grid", "hybrid"]);
-const CONSENT_POLICIES = [
-  "terms_conditions", "privacy_policy", "cookie_policy",
-  "credit_information", "loan_application",
-];
+// The choice fields — the same check at register and at submit (15/12/2026 —
+// submit checked none, and the chat sends them only at submit).
+const CHOICES: Record<string, { ok: ReadonlySet<string>; msg: string }> = {
+  system_type:         { ok: new Set(["off_grid", "on_grid", "hybrid"]), msg: "Choose a valid system type." },
+  plant_use_type:      { ok: new Set(["residential", "commercial"]),     msg: "Choose Residential or Commercial." },
+  connection_category: { ok: new Set(["domestic", "non_domestic"]),      msg: "Choose Domestic or Non-domestic." },
+};
+function choiceError(b: Record<string, unknown>, writes: (col: string) => boolean = () => true): string | null {
+  for (const [col, c] of Object.entries(CHOICES)) {
+    const v = strOrNull(b[col]);
+    if (writes(col) && v && !c.ok.has(v)) return c.msg;
+  }
+  return null;
+}
+// What an EPC edit writes besides the granted rows' columns: the lock, the
+// status move, the consent (only when none is on file) and the activity stamps.
+const SUBMIT_STAMP_COLS = new Set([
+  "status", "submitted_at", "current_step", "edit_locked", "edit_allow",
+  "epc_updated_at", "epc_last_activity_at", "epc_submitted_at",
+  "attention_status", "attention_resolved_at", "attention_resolved_by",
+  "consent_at", "consent_policies", "consent_ip", "consent_user_agent",
+  "step3_completed_at", "step5_completed_at",
+]);
 // Submit columns whose migration may not be on this DB yet, by migration.
 const OPTIONAL_COL_GROUPS = [
   ["lead_owner_name", "lead_owner_phone"],                                              // 0074 / 0089
@@ -66,16 +91,34 @@ async function customerCheck(db: SupabaseClient, mobile: string | null, pan: str
   const v2 = !!(t?.v2 ?? t?.demo);
   return { taken: v2 && (!!t?.mobile || !!t?.pan), v2 };
 }
-// The stored application the submit phase reads (its select, below).
+// The stored application the submit phase reads — besides the checks, what an
+// edit keeps (size unit, ROI, state subsidy, consent, Aadhaar numbers), the
+// files whose upload stamps move only with the file, and every *_path column
+// (a sent path is accepted when it's the one on file) (15/12/2026).
+const SUBMIT_SELECT = [
+  "id", "epc_business_id", "current_step", "status", "borrower_mobile", "borrower_email", "plant_use_type",
+  "submitted_at", "edit_allow", "attention_status", "consent_at", "roi_percent", "state_subsidy",
+  "project_size", "project_size_unit", "total_project_cost", "loan_amount_required", "selected_tenure_years",
+  "aadhaar_number", "coapp_aadhaar_number", ...LOAN_PATH_COLUMNS,
+].join(", ");
 type SubmitRow = {
   id: string; epc_business_id: string; current_step: number | null; status: string;
   borrower_mobile: string | null; borrower_email: string | null; plant_use_type: string | null;
-  submitted_at: string | null; edit_locked: boolean | null; edit_allow: string[] | null;
-  aadhaar_front_path: string | null; aadhaar_back_path: string | null;
-  project_size: number | null; total_project_cost: number | null;
+  submitted_at: string | null; edit_allow: string[] | null;
+  attention_status: string | null; consent_at: string | null;
+  roi_percent: number | null; state_subsidy: number | null;
+  project_size: number | null; project_size_unit: string | null; total_project_cost: number | null;
   loan_amount_required: number | null; selected_tenure_years: number | null;
-  attention_status: string | null;
-};
+  aadhaar_number: string | null; coapp_aadhaar_number: string | null;
+} & Record<(typeof LOAN_PATH_COLUMNS)[number], string | null>;
+// This submit's file differs from the stored one (an upload stamp moves only then).
+const changed = (path: string | null, stored: string | null) => path !== (stored ?? null);
+// The Aadhaar number columns a submit writes, by the shared rule (lib/aadhaar-mask):
+// null = leave the stored ones (an edit that sends no number for the same card).
+function aadhaarWrite(input: unknown, stored: string | null, sameCard: boolean): AadhaarCols | { error: string } | null {
+  const raw = strOrNull(input);
+  return !raw && sameCard ? null : normalizeAadhaar(raw, stored);
+}
 function firstIp(req: NextRequest): string | null {
   const xff = req.headers.get("x-forwarded-for");
   if (xff) { const f = xff.split(",")[0].trim(); if (f) return f; }
@@ -117,14 +160,8 @@ export async function POST(req: NextRequest) {
       if (!MOBILE_RE.test(borrower_mobile)) return err("Enter a valid 10-digit mobile.", 400);
       if (borrower_email && !EMAIL_RE.test(borrower_email)) return err("Enter a valid email.", 400);
       if (install_pincode && !PINCODE_RE.test(install_pincode)) return err("Enter a valid 6-digit pincode.", 400);
-      if (system_type && !SYSTEM_TYPES.has(system_type)) return err("Choose a valid system type.", 400);
-      const connection_category = strOrNull(b.connection_category);
-      if (connection_category && connection_category !== "domestic" && connection_category !== "non_domestic") {
-        return err("Choose Domestic or Non-domestic.", 400);
-      }
-      if (plant_use_type && plant_use_type !== "residential" && plant_use_type !== "commercial") {
-        return err("Choose Residential or Commercial.", 400);
-      }
+      const choiceErr = choiceError(b);
+      if (choiceErr) return err(choiceErr, 400);
       const consented = b.consented === true;
       if ((await customerCheck(supabase, borrower_mobile, null)).taken) return err(TAKEN_MSG, 409);
 
@@ -169,7 +206,7 @@ export async function POST(req: NextRequest) {
           plant_use_type,
           ...(consented ? {
             consent_at: new Date().toISOString(),
-            consent_policies: CONSENT_POLICIES,
+            consent_policies: [...CONSENT_POLICIES],
             consent_ip: firstIp(req),
             consent_user_agent: (req.headers.get("user-agent") ?? "").slice(0, 500),
           } : {}),
@@ -195,7 +232,7 @@ export async function POST(req: NextRequest) {
       // can reject a co-applicant that reuses it.
       const { data: app, error: loadErr } = await supabase
         .from("epc_applications")
-        .select("id, epc_business_id, current_step, status, borrower_mobile, borrower_email, plant_use_type, submitted_at, edit_locked, edit_allow, aadhaar_front_path, aadhaar_back_path, project_size, total_project_cost, loan_amount_required, selected_tenure_years, attention_status")
+        .select(SUBMIT_SELECT)
         .eq("id", appId)
         .maybeSingle<SubmitRow>();
       if (loadErr) return err(loadErr.message, 500);
@@ -204,61 +241,103 @@ export async function POST(req: NextRequest) {
       // granting specific rows (edit_allow, set from the Message-to-EPC window);
       // a resubmit is allowed only while that grant is non-empty, and is cleared
       // below so the grant is single-use. (The first submit is never locked.)
-      const grant = Array.isArray(app.edit_allow) ? app.edit_allow : [];
-      if (app.submitted_at && app.edit_locked && grant.length === 0) {
+      // Every filed loan, also one stored unlocked from before 0084 — the
+      // Partner Portal offers no edit without a grant (15/12/2026).
+      const grant = Array.isArray(app.edit_allow) ? app.edit_allow.filter((k) => typeof k === "string") : [];
+      const firstSubmit = !app.submitted_at;
+      if (!firstSubmit && grant.length === 0) {
         return err("This application is locked. The Capital Craft team will open it for edits when a change is needed.", 403);
+      }
+      // An EDIT (the edit chat, or any re-submit of a filed loan) keeps the stored
+      // value of what it doesn't send and skips the first-submit gates. With a
+      // grant it writes ONLY the granted rows' columns, decided from the STORED
+      // grant, never the client (15/12/2026 — a re-submit rewrote the whole form:
+      // Category wiped, unit / GPS reset, consent re-stamped). An unlocked draft
+      // opened in the edit chat (no grant) keeps the full write. A value is
+      // checked only when this submit writes it, so a stored value outside the
+      // grant never blocks an edit.
+      const isEdit = b.edit === true || !firstSubmit;
+      const scoped = isEdit && grant.length > 0;
+      const grantCols = editGrantColumns(grant);
+      const writes = (col: string) => !scoped || grantCols.has(col);
+
+      // Every document path written must be this loan's own file (applications/<id>/)
+      // or the one already on file (15/12/2026 — only the PAN was checked, so any
+      // stored object could be attached to this loan and sent to a lender).
+      for (const col of LOAN_PATH_COLUMNS) {
+        const p = strOrNull(b[col]);
+        if (p && writes(col) && p !== app[col] && !isOwnLoanPath(appId, p)) return err("Invalid file.", 400);
       }
 
       // Page 2 — documents + OCR results (all optional-shaped; server
       // validates what's present).
       const borrower_pan = strOrNull(b.borrower_pan)?.toUpperCase() ?? null;
-      if (borrower_pan && !PAN_RE.test(borrower_pan)) return err("PAN format is invalid.", 400);
+      if (writes("borrower_pan") && borrower_pan && !PAN_RE.test(borrower_pan)) return err("PAN format is invalid.", 400);
       const borrower_father_name = strOrNull(b.borrower_father_name);
 
-      const aadhaar_number_raw = strOrNull(b.aadhaar_number)?.replace(/\D/g, "") ?? null;
-      if (aadhaar_number_raw && !AADHAAR_RE.test(aadhaar_number_raw)) {
-        return err("Aadhaar number must be 12 digits.", 400);
-      }
-      const coapp_aadhaar_number_raw = strOrNull(b.coapp_aadhaar_number)?.replace(/\D/g, "") ?? null;
-      if (coapp_aadhaar_number_raw && !AADHAAR_RE.test(coapp_aadhaar_number_raw)) {
+      // Aadhaar numbers by the shared rule (15/12/2026 — a masked read reached here
+      // as "1234" and failed the edit): 12 digits → full + masked copy; a masked
+      // read keeps the stored number only when its last 4 match. An edit that
+      // sends no number for the same card keeps the stored one.
+      const aadhaar_front_path       = strOrNull(b.aadhaar_front_path);
+      const coapp_aadhaar_front_path = strOrNull(b.coapp_aadhaar_front_path);
+      const aadhaar = aadhaarWrite(b.aadhaar_number, app.aadhaar_number,
+        isEdit && !changed(aadhaar_front_path, app.aadhaar_front_path));
+      if (writes("aadhaar_number") && aadhaar && "error" in aadhaar) return err(AADHAAR_INVALID, 400);
+      const coappAadhaar = aadhaarWrite(b.coapp_aadhaar_number, app.coapp_aadhaar_number,
+        isEdit && !changed(coapp_aadhaar_front_path, app.coapp_aadhaar_front_path));
+      if (writes("coapp_aadhaar_number") && coappAadhaar && "error" in coappAadhaar) {
         return err("Co-applicant Aadhaar number must be 12 digits.", 400);
       }
       const coapp_pan = strOrNull(b.coapp_pan)?.toUpperCase() ?? null;
-      if (coapp_pan && !PAN_RE.test(coapp_pan)) return err("Co-applicant PAN format is invalid.", 400);
+      if (writes("coapp_pan") && coapp_pan && !PAN_RE.test(coapp_pan)) return err("Co-applicant PAN format is invalid.", 400);
 
       // Final applicant mobile — the chatbot picks the applicant after the draft
       // was registered under the customer's mobile. Written only when sent.
       const borrower_mobile = String(b.borrower_mobile ?? "").replace(/\D/g, "") || null;
       if (borrower_mobile && !MOBILE_RE.test(borrower_mobile)) return err("Enter a valid 10-digit mobile.", 400);
       // First submit only: the final applicant's mobile / PAN filed by another EPC → stop.
-      const firstSubmit = !app.submitted_at;
       const check = firstSubmit ? await customerCheck(supabase, borrower_mobile ?? app.borrower_mobile ?? null, borrower_pan) : null;
       if (check?.taken) return err(TAKEN_MSG, 409);
 
       // Co-applicant contact. Must NOT duplicate the applicant's own
       // email / phone (same rule the admin flow enforces client-side) —
-      // as sent in this submit, else as stored.
+      // as sent in this submit, else as stored. Format-checked like the
+      // applicant's (15/12/2026 — stored unchecked).
       const has_coapp = b.has_coapp === true;
       const coapp_mobile = String(b.coapp_mobile ?? "").replace(/\D/g, "") || null;
       const coapp_email  = strOrNull(b.coapp_email);
+      const coappMobileIn = writes("coapp_mobile") ? coapp_mobile : null;
+      const coappEmailIn  = writes("coapp_email") ? coapp_email : null;
+      if (coappMobileIn && !MOBILE_RE.test(coappMobileIn)) return err("Enter a valid 10-digit co-applicant mobile.", 400);
+      if (coappEmailIn && !EMAIL_RE.test(coappEmailIn)) return err("Enter a valid co-applicant email.", 400);
       if (has_coapp) {
         const applicantMobile = borrower_mobile ?? String(app.borrower_mobile ?? "").trim();
         const applicantEmail  = String((b.borrower_email !== undefined ? b.borrower_email : app.borrower_email) ?? "").trim().toLowerCase();
-        if (coapp_mobile && applicantMobile && coapp_mobile === applicantMobile) {
+        if (coappMobileIn && applicantMobile && coappMobileIn === applicantMobile) {
           return err("Co-applicant mobile cannot be the same as the applicant's.", 400);
         }
-        if (coapp_email && applicantEmail && coapp_email.toLowerCase() === applicantEmail) {
+        if (coappEmailIn && applicantEmail && coappEmailIn.toLowerCase() === applicantEmail) {
           return err("Co-applicant email cannot be the same as the applicant's.", 400);
         }
       }
+      // The register details the chat sends only here — the same checks as at
+      // register (15/12/2026 — unchecked at submit).
+      const borrower_email  = strOrNull(b.borrower_email);
+      const install_pincode = strOrNull(b.install_pincode);
+      if (writes("borrower_email") && borrower_email && !EMAIL_RE.test(borrower_email)) return err("Enter a valid email.", 400);
+      if (writes("install_pincode") && install_pincode && !PINCODE_RE.test(install_pincode)) return err("Enter a valid 6-digit pincode.", 400);
+      const choiceErr = choiceError(b, writes);
+      if (choiceErr) return err(choiceErr, 400);
 
       // Quotation / proforma + geo-tagged rooftop photo.
       const proforma_invoice_path = strOrNull(b.proforma_invoice_path);
       const rooftop_photo_path    = strOrNull(b.rooftop_photo_path);
-      const rooftop_photo_gps =
-        b.rooftop_photo_gps && typeof b.rooftop_photo_gps === "object"
-          ? b.rooftop_photo_gps
-          : null;
+      // The rooftop GPS is written only when sent; a new photo without one clears
+      // the old photo's (15/12/2026 — every Partner Portal submit nulled it).
+      const rooftopGps = b.rooftop_photo_gps !== undefined
+        ? { rooftop_photo_gps: b.rooftop_photo_gps && typeof b.rooftop_photo_gps === "object" ? b.rooftop_photo_gps : null }
+        : changed(rooftop_photo_path, app.rooftop_photo_path) ? { rooftop_photo_gps: null } : {};
 
       // Lead owner — the EPC's team member who owns this lead (name + phone),
       // captured just before consent. Written best-effort: the columns ship in
@@ -266,38 +345,32 @@ export async function POST(req: NextRequest) {
       // simply drops these fields instead of failing the whole submit.
       const lead_owner_name  = strOrNull(b.lead_owner_name);
       const lead_owner_phone = String(b.lead_owner_phone ?? "").replace(/\D/g, "") || null;
-      if (lead_owner_phone && !MOBILE_RE.test(lead_owner_phone)) {
+      if (writes("lead_owner_phone") && lead_owner_phone && !MOBILE_RE.test(lead_owner_phone)) {
         return err("Enter a valid 10-digit lead owner phone number.", 400);
       }
 
       // Applicant / co-applicant roles — decided by the chatbot and sent at
       // submit; each written only when sent. The applicant PAN is uploaded with
       // no DB write: its storage path (this app's folder only) is filed as the
-      // borrower_pan doc row after the update. DOB arrives as printed (OCR) and
-      // is stored only when it reads as a full date.
+      // borrower_pan doc row (no column — on an edit, part of the "pan" grant).
+      // DOB arrives as printed (OCR) and is stored only when it reads as a full date.
       const borrower_dob = toIsoDate(strOrNull(b.borrower_dob));
-      const borrower_pan_path = strOrNull(b.borrower_pan_path);
-      if (borrower_pan_path && (!borrower_pan_path.startsWith(`applications/${appId}/`) || borrower_pan_path.split("/").includes(".."))) {
-        return err("Invalid PAN file.", 400);
-      }
+      const borrower_pan_path = !scoped || grant.includes("pan") ? strOrNull(b.borrower_pan_path) : null;
+      if (borrower_pan_path && !isOwnLoanPath(appId, borrower_pan_path)) return err("Invalid PAN file.", 400);
       const coapp_relation    = strOrNull(b.coapp_relation);
       const coapp_role_reason = strOrNull(b.coapp_role_reason);
-      if (coapp_relation && coapp_relation.length > 40) return err("Co-applicant relation is too long.", 400);
-      if (coapp_role_reason && coapp_role_reason.length > 120) return err("Co-applicant reason is too long.", 400);
+      if (writes("coapp_relation") && coapp_relation && coapp_relation.length > 40) return err("Co-applicant relation is too long.", 400);
+      if (writes("coapp_role_reason") && coapp_role_reason && coapp_role_reason.length > 120) return err("Co-applicant reason is too long.", 400);
       for (const k of ["applicant_earning", "coapp_earning"]) {
-        if (b[k] != null && typeof b[k] !== "boolean") return err("Earning must be Yes or No.", 400);
+        if (writes(k) && b[k] != null && typeof b[k] !== "boolean") return err("Earning must be Yes or No.", 400);
       }
       for (const k of ["monthly_income", "coapp_monthly_income"]) {
         const n = numOrNull(b[k]);
-        if (b[k] != null && b[k] !== "" && (n == null || n < 0)) return err("Enter a valid monthly income.", 400);
+        if (writes(k) && b[k] != null && b[k] !== "" && (n == null || n < 0)) return err("Enter a valid monthly income.", 400);
       }
 
-      // An EDIT re-submit (client sets edit:true) only touches the rows Capital
-      // Craft opened for the EPC — it must NOT be blocked by, or overwrite, the
-      // project/loan/tenure/Aadhaar fields that are outside that scope (and may be
-      // blank on legacy/seeded rows). So on an edit we coalesce every such field
-      // with the value already stored, and skip the first-submit "required" gates.
-      const isEdit = b.edit === true;
+      // Project / loan / tenure on an edit: coalesced with the stored value (they
+      // may be blank on legacy/seeded rows), and the first-submit gates are skipped.
       const prevSize = numOrNull(app.project_size);
       const prevCost = numOrNull(app.total_project_cost);
       const prevLoan = numOrNull(app.loan_amount_required);
@@ -305,6 +378,12 @@ export async function POST(req: NextRequest) {
 
       // Page 3 — project + loan + tenure (coalesced with stored on an edit).
       const project_size         = numOrNull(b.project_size)         ?? (isEdit ? prevSize : null);
+      // kW or MW as read from the quotation (the EPC can switch it); none sent →
+      // the stored unit on an edit, else kW (15/12/2026 — always saved "kw", so
+      // an MW plant was filed 1000× too small).
+      const sentUnit = strOrNull(b.project_size_unit)?.toLowerCase() ?? null;
+      if (writes("project_size_unit") && sentUnit && !PROJECT_SIZE_UNITS.has(sentUnit)) return err("Choose kW or MW.", 400);
+      const project_size_unit = sentUnit ?? (isEdit ? app.project_size_unit : null) ?? "kw";
       const total_project_cost   = numOrNull(b.total_project_cost)   ?? (isEdit ? prevCost : null);
       const loan_amount_required = numOrNull(b.loan_amount_required) ?? (isEdit ? prevLoan : null);
       // A 0/invalid tenure (the chatbot sends 0 when nothing was picked) must NOT
@@ -329,15 +408,17 @@ export async function POST(req: NextRequest) {
       }
       // Enforce loan ≤ cost only when this submission actually CHANGES the loan
       // amount or project cost (so a doc-only edit re-sending the hydrated figures
-      // unchanged is never blocked by a pre-existing inconsistency it can't edit).
-      const financialsChanged = total_project_cost !== prevCost || loan_amount_required !== prevLoan;
-      if (financialsChanged && loan_amount_required != null && total_project_cost != null && loan_amount_required > total_project_cost) {
+      // unchanged is never blocked by a pre-existing inconsistency it can't edit) —
+      // on the figures it leaves on the loan (an ungranted one stays as stored).
+      const cost = writes("total_project_cost") ? total_project_cost : prevCost;
+      const loan = writes("loan_amount_required") ? loan_amount_required : prevLoan;
+      if ((cost !== prevCost || loan !== prevLoan) && loan != null && cost != null && loan > cost) {
         return err("Loan amount cannot exceed project cost.", 400);
       }
       // A blank profile can't be FIRST-submitted — the applicant's Aadhaar (front &
       // back) is the minimum. Accept it from this submit or already on the app; on
       // an edit it's coalesced (and the gate below only runs for a fresh submit).
-      const aadhaarFront = strOrNull(b.aadhaar_front_path) ?? app.aadhaar_front_path;
+      const aadhaarFront = aadhaar_front_path ?? app.aadhaar_front_path;
       const aadhaarBack  = strOrNull(b.aadhaar_back_path)  ?? app.aadhaar_back_path;
       if (!isEdit && (!aadhaarFront || !aadhaarBack)) {
         return err("Please upload the applicant's Aadhaar (front and back) before submitting.", 400);
@@ -346,25 +427,37 @@ export async function POST(req: NextRequest) {
       const now = new Date().toISOString();
       // In the docs-first chatbot, plant_use_type (and other register fields)
       // arrive at submit rather than register — use the freshest value.
-      const useType = strOrNull(b.plant_use_type) ?? app.plant_use_type;
-      const payload: Record<string, unknown> = {
+      const useType = (writes("plant_use_type") ? strOrNull(b.plant_use_type) : null) ?? app.plant_use_type;
+      // A FRESH submit enters the pipeline as "submitted". An EDIT re-submit
+      // must NOT move the file backward — an approved/disbursed/rfd app stays
+      // where it is (only a still-draft app becomes "submitted").
+      const toSubmitted = !isEdit || app.status === "draft";
+      // A document's upload stamp moves only when its file changed (15/12/2026 —
+      // every submit re-stamped them).
+      const stampIfNew = (col: string, path: string | null, stored: string | null) =>
+        (changed(path, stored) ? { [col]: path ? now : null } : {});
+      const ebill_path = strOrNull(b.ebill_path);
+      const bank_statement_path = strOrNull(b.bank_statement_path);
+      const bank_account_no = String(b.bank_account_no ?? "").replace(/[\s-]/g, "");
+      const bank_ifsc = String(b.bank_ifsc ?? "").trim().toUpperCase();
+      const full: Record<string, unknown> = {
           // Page 2 — applicant docs
           borrower_pan,
           borrower_father_name,
           aadhaar_name:           strOrNull(b.aadhaar_name),
-          aadhaar_dob:            strOrNull(b.aadhaar_dob),
+          // The DOB text columns: DD/MM/YYYY, a year-only DOB kept as printed (lib/dates, 15/12/2026).
+          aadhaar_dob:            toDobText(strOrNull(b.aadhaar_dob)),
           aadhaar_gender:         strOrNull(b.aadhaar_gender),
-          aadhaar_number:         aadhaar_number_raw,
-          aadhaar_number_masked:  maskAadhaar(aadhaar_number_raw),
+          ...(aadhaar && !("error" in aadhaar) ? { aadhaar_number: aadhaar.number, aadhaar_number_masked: aadhaar.masked } : {}),
           aadhaar_care_of:        strOrNull(b.aadhaar_care_of),
           aadhaar_address:        strOrNull(b.aadhaar_address),
-          aadhaar_front_path:     strOrNull(b.aadhaar_front_path),
+          aadhaar_front_path,
           aadhaar_back_path:      strOrNull(b.aadhaar_back_path),
           aadhaar_face_path:      strOrNull(b.aadhaar_face_path),
-          kyc_extracted_at:       strOrNull(b.aadhaar_front_path) ? now : null,
+          ...stampIfNew("kyc_extracted_at", aadhaar_front_path, app.aadhaar_front_path),
           // Page 2 — e-bill
-          ebill_path:             strOrNull(b.ebill_path),
-          ebill_uploaded_at:      strOrNull(b.ebill_path) ? now : null,
+          ebill_path,
+          ...stampIfNew("ebill_uploaded_at", ebill_path, app.ebill_path),
           monthly_bill_amount:    numOrNull(b.monthly_bill_amount),
           discom_name:            strOrNull(b.discom_name),
           ca_number:              strOrNull(b.ca_number),
@@ -373,10 +466,10 @@ export async function POST(req: NextRequest) {
           bill_on_applicant_name: typeof b.has_coapp === "boolean" ? !b.has_coapp : null,
           // Page 2 — quotation / proforma + geo-tagged rooftop photo
           proforma_invoice_path,
-          proforma_uploaded_at:   proforma_invoice_path ? now : null,
+          ...stampIfNew("proforma_uploaded_at", proforma_invoice_path, app.proforma_invoice_path),
           rooftop_photo_path,
-          rooftop_photo_uploaded_at: rooftop_photo_path ? now : null,
-          rooftop_photo_gps,
+          ...stampIfNew("rooftop_photo_uploaded_at", rooftop_photo_path, app.rooftop_photo_path),
+          ...rooftopGps,
           // Lead owner (name + phone) — written only when the caller sends them,
           // so the classic flow never nulls an existing value.
           ...(b.lead_owner_name  !== undefined ? { lead_owner_name } : {}),
@@ -395,28 +488,31 @@ export async function POST(req: NextRequest) {
           // Page 2 — co-applicant (only when toggled on)
           coapp_pan,
           coapp_name:                  strOrNull(b.coapp_name),
-          coapp_dob:                   strOrNull(b.coapp_dob),
+          coapp_dob:                   toDobText(strOrNull(b.coapp_dob)),
           coapp_mobile,
           coapp_email,
           coapp_pan_path:              strOrNull(b.coapp_pan_path),
           coapp_aadhaar_name:          strOrNull(b.coapp_aadhaar_name),
-          coapp_aadhaar_dob:           strOrNull(b.coapp_aadhaar_dob),
+          coapp_aadhaar_dob:           toDobText(strOrNull(b.coapp_aadhaar_dob)),
           coapp_aadhaar_gender:        strOrNull(b.coapp_aadhaar_gender),
-          coapp_aadhaar_number:        coapp_aadhaar_number_raw,
-          coapp_aadhaar_number_masked: maskAadhaar(coapp_aadhaar_number_raw),
+          ...(coappAadhaar && !("error" in coappAadhaar)
+            ? { coapp_aadhaar_number: coappAadhaar.number, coapp_aadhaar_number_masked: coappAadhaar.masked } : {}),
           coapp_aadhaar_care_of:       strOrNull(b.coapp_aadhaar_care_of),
           coapp_aadhaar_address:       strOrNull(b.coapp_aadhaar_address),
-          coapp_aadhaar_front_path:    strOrNull(b.coapp_aadhaar_front_path),
+          coapp_aadhaar_front_path,
           coapp_aadhaar_back_path:     strOrNull(b.coapp_aadhaar_back_path),
           // Page 3 — project + loan + indicative offer
           project_size,
-          project_size_unit: "kw",
+          project_size_unit,
           total_project_cost,
           loan_amount_required,
-          roi_percent:      DEFAULT_INDICATIVE_ROI,
+          // The indicative ROI and the state subsidy (0 for EPCs, owner's decision
+          // 24/11) — an edit keeps what's stored (the team may have set them since;
+          // 15/12/2026 — reset on every edit). In no grant, so a granted edit skips them.
+          roi_percent:   (isEdit ? numOrNull(app.roi_percent) : null) ?? DEFAULT_INDICATIVE_ROI,
+          state_subsidy: (isEdit ? numOrNull(app.state_subsidy) : null) ?? 0,
           // Subsidy is residential-only — commercial (C&I) is forced to 0.
           central_subsidy:  useType === "commercial" ? 0 : (central_subsidy ?? 0),
-          state_subsidy:    0,
           selected_tenure_years,
           selected_monthly_emi,
           selected_subsidy_emi,
@@ -424,36 +520,40 @@ export async function POST(req: NextRequest) {
           // Written ONLY when the caller sends them, so the classic 3-page
           // flow's register values are never overwritten with null.
           ...(b.borrower_name    !== undefined ? { borrower_name:    strOrNull(b.borrower_name) } : {}),
-          ...(b.borrower_email   !== undefined ? { borrower_email:   strOrNull(b.borrower_email) } : {}),
-          ...(b.install_pincode  !== undefined ? { install_pincode:  strOrNull(b.install_pincode) } : {}),
+          ...(b.borrower_email   !== undefined ? { borrower_email } : {}),
+          ...(b.install_pincode  !== undefined ? { install_pincode } : {}),
           ...(b.install_state    !== undefined ? { install_state:    strOrNull(b.install_state) } : {}),
           ...(b.install_district !== undefined ? { install_district: strOrNull(b.install_district) } : {}),
           ...(b.install_city     !== undefined ? { install_city:     strOrNull(b.install_city) } : {}),
           ...(b.system_type      !== undefined ? { system_type:      strOrNull(b.system_type) } : {}),
           ...(b.plant_use_type   !== undefined ? { plant_use_type:   strOrNull(b.plant_use_type) } : {}),
-          ...(b.connection_category !== undefined ? { connection_category: strOrNull(b.connection_category) } : {}),
+          // The category is written only when one is sent — never nulled (15/12/2026 —
+          // an edit wiped it).
+          ...(strOrNull(b.connection_category) ? { connection_category: strOrNull(b.connection_category) } : {}),
           // Bank statement + the details read from it as it was uploaded —
           // written only when present, never nulling what's on file. An IFSC /
-          // mobile / email the reader got wrong is left out rather than failing the submit.
-          ...(strOrNull(b.bank_statement_path) ? {
-            bank_statement_path: strOrNull(b.bank_statement_path),
+          // account no. / mobile / email the reader got wrong is left out rather than
+          // failing the submit (the EPC can't correct a read here; the team fills it).
+          ...(bank_statement_path ? {
+            bank_statement_path,
             bank_statement_method: b.bank_statement_method === "scanned_pdf" ? "scanned_pdf" : "manual_epdf",
-            bank_statement_uploaded_at: now,
+            ...stampIfNew("bank_statement_uploaded_at", bank_statement_path, app.bank_statement_path),
           } : {}),
           ...(strOrNull(b.bank_account_holder) ? { bank_account_holder: strOrNull(b.bank_account_holder) } : {}),
           ...(strOrNull(b.bank_name)           ? { bank_name:           strOrNull(b.bank_name) } : {}),
-          ...(strOrNull(b.bank_account_no)     ? { bank_account_no:     strOrNull(b.bank_account_no) } : {}),
+          ...(ACCOUNT_RE.test(bank_account_no) ? { bank_account_no } : {}),
           ...(strOrNull(b.bank_account_type)   ? { bank_account_type:   strOrNull(b.bank_account_type) } : {}),
-          ...(IFSC_RE.test(String(b.bank_ifsc ?? "").toUpperCase()) ? { bank_ifsc: String(b.bank_ifsc).toUpperCase() } : {}),
+          ...(IFSC_RE.test(bank_ifsc) ? { bank_ifsc } : {}),
           ...(MOBILE_RE.test(String(b.bank_mobile ?? "")) ? { bank_mobile: String(b.bank_mobile) } : {}),
           ...(EMAIL_RE.test(String(b.bank_email ?? "")) ? { bank_email: String(b.bank_email) } : {}),
-          // Consent is captured at the end of the chatbot (just before submit).
-          ...(b.consented === true ? {
-            consent_at: now, consent_policies: CONSENT_POLICIES,
+          // Consent is captured at the end of the chatbot (just before submit) and
+          // recorded once: the first consent's time / IP stays (15/12/2026 — every
+          // edit re-stamped it with the EPC's latest IP).
+          ...(b.consented === true && !app.consent_at ? {
+            consent_at: now, consent_policies: [...CONSENT_POLICIES],
             consent_ip: firstIp(req), consent_user_agent: (req.headers.get("user-agent") ?? "").slice(0, 500),
           } : {}),
-          step3_completed_at: now,
-          step5_completed_at: now,
+          ...(toSubmitted ? { step3_completed_at: now, step5_completed_at: now } : {}),
           // A RESUBMIT (the app was already submitted once) marks the case
           // "Updated" on the EPC portal + floats it up by recency of change.
           ...(app.submitted_at ? { epc_updated_at: now } : {}),
@@ -467,16 +567,30 @@ export async function POST(req: NextRequest) {
           ...(app.attention_status === "open" ? {
             attention_status: "resolved", attention_resolved_at: now, attention_resolved_by: "epc",
           } : {}),
-          // A FRESH submit enters the pipeline as "submitted". An EDIT re-submit
-          // must NOT move the file backward — an approved/disbursed/rfd app stays
-          // where it is (only a still-draft app becomes "submitted"). Always LOCK
-          // and clear the (single-use) grant.
-          ...(!isEdit || app.status === "draft"
-            ? { status: "submitted", submitted_at: now, current_step: 6 }
-            : {}),
+          // Into the pipeline (toSubmitted, above). Always LOCK and clear the
+          // (single-use) grant.
+          ...(toSubmitted ? { status: "submitted", submitted_at: now, current_step: 6 } : {}),
           edit_locked: true,
           edit_allow: [],
       };
+      // An edit with a grant: only the granted rows' columns + the lock / status stamps.
+      const payload = scoped
+        ? Object.fromEntries(Object.entries(full).filter(([k]) => grantCols.has(k) || SUBMIT_STAMP_COLS.has(k)))
+        : full;
+
+      // Applicant PAN → its borrower_pan doc row (the profile reads it from
+      // there): the new row first, then the older ones go (lib/loan-docs-server).
+      // Filed BEFORE the update, so a failure answers an error while the grant
+      // is still open for a retry (15/12/2026 — it deleted first and answered ok
+      // when the insert failed, leaving the loan with no PAN).
+      if (borrower_pan_path) {
+        const saved = await replaceDocRow(supabase, {
+          application_id: appId, category: "borrower_pan", storage_path: borrower_pan_path,
+          file_name: strOrNull(b.borrower_pan_file_name), mime_type: strOrNull(b.borrower_pan_mime), uploaded_by: "epc",
+        });
+        if (!saved.ok) return err(`Couldn't save the applicant's PAN: ${saved.error}`, 500);
+      }
+
       let patch: Record<string, unknown> = payload;
       let { error: updErr } = await supabase
         .from("epc_applications")
@@ -495,17 +609,6 @@ export async function POST(req: NextRequest) {
           .eq("id", appId));
       }
       if (updErr) return err(`Submit failed: ${updErr.message}`, 500);
-
-      // Applicant PAN → its borrower_pan doc row (the profile reads it from
-      // there), replaced the same way extract-coapp-pan files it. Best-effort.
-      if (borrower_pan_path) {
-        await supabase.from("user_application_docs").delete().eq("application_id", appId).eq("category", "borrower_pan");
-        const { error: docErr } = await supabase.from("user_application_docs").insert({
-          application_id: appId, category: "borrower_pan", storage_path: borrower_pan_path,
-          file_name: strOrNull(b.borrower_pan_file_name), mime_type: strOrNull(b.borrower_pan_mime), uploaded_by: "epc",
-        });
-        if (docErr) console.warn("[epc/loan-apply] applicant PAN doc row:", docErr.message);
-      }
 
       // Partner Portal v2: a filed loan is a project (0129) — made on its first submit.
       if (check?.v2) {

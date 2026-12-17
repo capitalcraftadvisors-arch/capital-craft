@@ -36,18 +36,18 @@ export const daysInStage = (stageAt: string) => Math.max(0, Math.floor((Date.now
 
 export type ProjectRow = {
   id: string; lead_id: string | null; application_id: string | null; insurance_application_id: string | null;
-  customer_name: string; mobile: string | null; city: string | null; kw: number | null;
+  customer_name: string; mobile: string | null; k_number: string | null; city: string | null; kw: number | null;
   payment_mode: PaymentMode; stage: ProjectStage; stage_at: string; notes: string | null;
   site_member_id: string | null; site: { name: string } | null; created_at: string;
   // The money (epc_project_finance, 0128) â€” null for Site staff, who never read it.
   project_cost: number | null; payment_due_on: string | null;
 };
-export type ProjectInput = Pick<ProjectRow, "customer_name" | "mobile" | "city" | "kw" | "project_cost" | "payment_mode" | "site_member_id" | "notes">
+export type ProjectInput = Pick<ProjectRow, "customer_name" | "mobile" | "k_number" | "city" | "kw" | "project_cost" | "payment_mode" | "site_member_id" | "notes">
   & { payment_due_on?: string | null };
 export type StageMove = { stage: ProjectStage; at: string; by: string | null };
 export type Photo = { path: string; at: string; url: string };
 
-const COLS = "id, lead_id, application_id, insurance_application_id, customer_name, mobile, city, kw, payment_mode, stage, stage_at, notes, site_member_id, created_at, " +
+const COLS = "id, lead_id, application_id, insurance_application_id, customer_name, mobile, k_number, city, kw, payment_mode, stage, stage_at, notes, site_member_id, created_at, " +
   "site:epc_members!epc_projects_site_member_id_fkey(name), finance:epc_project_finance(project_cost, payment_due_on)";
 const listKey = () => `projects.${getBusiness()?.id ?? ""}.${getBusiness()?.member?.id ?? ""}`;
 const LIST_TTL = 5 * 60_000;
@@ -92,7 +92,7 @@ export async function fetchHistory(id: string): Promise<StageMove[]> {
 /** Saves the project, then its money (a second write, only when it changed). */
 export async function saveProject(id: string | null, v: ProjectInput & { lead_id?: string | null; application_id?: string | null }, before?: ProjectRow | null): Promise<ProjectRow> {
   const { project_cost, payment_due_on, ...rest } = v;
-  const cols = { ...rest, customer_name: v.customer_name.trim(), mobile: v.mobile || null, city: v.city?.trim() || null, notes: v.notes?.trim() || null };
+  const cols = { ...rest, customer_name: v.customer_name.trim(), mobile: v.mobile || null, k_number: v.k_number?.trim() || null, city: v.city?.trim() || null, notes: v.notes?.trim() || null };
   const q = id
     ? supabase().from("epc_projects").update(cols).eq("id", id).select(COLS).single()
     : supabase().from("epc_projects").insert({ ...cols, business_id: getBusiness()?.id }).select(COLS).single();
@@ -133,7 +133,7 @@ export async function deleteProject(id: string) {
 
 /** A new project from a won lead (its loan, if one was applied for). */
 export const projectFromLead = (l: LeadRow) => saveProject(null, {
-  customer_name: l.name, mobile: l.mobile, city: l.city, kw: l.kw, project_cost: l.project_cost,
+  customer_name: l.name, mobile: l.mobile, k_number: null, city: l.city, kw: l.kw, project_cost: l.project_cost,
   payment_mode: l.application_id ? "loan" : "cash", site_member_id: null, notes: null,
   lead_id: l.id, application_id: l.application_id,
 });

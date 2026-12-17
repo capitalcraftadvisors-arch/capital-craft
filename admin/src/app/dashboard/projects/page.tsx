@@ -23,6 +23,7 @@ import { fmtDate } from "@/lib/dates";
 import { fmtRupees } from "@/lib/money";
 import { MOBILE_RE } from "@/lib/validators";
 import { askConfirm } from "@/lib/confirm";
+import { notify } from "@/lib/notify";
 import {
   fetchProjects, fetchHistory, saveProject, saveNotes, setStage, deleteProject, fetchPhotos, addPhoto, removePhoto,
   stagesFor, needsPhotos, daysInStage, phaseOf, PROJECT_STAGES, STAGE_LABEL, PAYMENT_MODES, PAYMENT_LABEL, PHOTOS_NEEDED,
@@ -70,7 +71,7 @@ export default function ProjectsPage() {
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
     return inPhase.filter((r) => (filter === "all" || r.stage === filter)
-      && (!s || [r.customer_name, r.mobile, r.city].some((v) => String(v ?? "").toLowerCase().includes(s))));
+      && (!s || [r.customer_name, r.mobile, r.k_number, r.city].some((v) => String(v ?? "").toLowerCase().includes(s))));
   }, [inPhase, filter, q]);
   const seeCrew = !site && role !== "SALES";
 
@@ -97,7 +98,7 @@ export default function ProjectsPage() {
           ))}
         </div>
       }>
-        <SearchBox q={q} onQ={setQ} placeholder="Search name, mobile, city" />
+        <SearchBox q={q} onQ={setQ} placeholder="Search name, mobile, K No., city" />
         {work && (
           <button type="button" onClick={() => setOpen("new")} className={LIST_BTN} style={{ background: NAVY }}>
             + New project
@@ -112,10 +113,11 @@ export default function ProjectsPage() {
       ) : (
         <ListCard tabs={<FilterTabs label="Stage" active={filter} onPick={setFilter}
           tabs={(["all", ...PROJECT_STAGES.filter((s) => phaseOf(s) === phase)] as Filter[]).map((k) => ({ key: k, label: k === "all" ? "All" : STAGE_LABEL[k], count: count(k) }))} />}>
-            <table className="w-full text-[13.5px] min-w-[860px]">
+            <table className="w-full text-[13.5px] min-w-[960px]">
               <thead className={LIST_THEAD}>
                 <tr className={LIST_HEAD_ROW}>
                   <th className="pl-5 pr-4 py-3 font-semibold">Customer</th>
+                  <th className="px-4 py-3 font-semibold">K No.</th>
                   <th className="px-4 py-3 font-semibold">City</th>
                   <th className="px-4 py-3 font-semibold text-right">Size</th>
                   {!site && <th className="px-4 py-3 font-semibold text-right">Project cost</th>}
@@ -132,6 +134,7 @@ export default function ProjectsPage() {
                       <div className="font-semibold text-text">{r.customer_name}</div>
                       {r.mobile && <div className="text-[12px] text-text-muted mt-0.5">+91 {r.mobile}</div>}
                     </td>
+                    <td className="px-4 py-3.5 text-text-mid whitespace-nowrap tabular-nums">{r.k_number || "—"}</td>
                     <td className="px-4 py-3.5 text-text-mid">{r.city || "—"}</td>
                     <td className="px-4 py-3.5 text-right whitespace-nowrap">{r.kw ? `${+Number(r.kw).toFixed(2)} kW` : "—"}</td>
                     {!site && <td className="px-4 py-3.5 text-right whitespace-nowrap font-semibold text-cc-ink">{r.project_cost ? fmtRupees(r.project_cost) : "—"}</td>}
@@ -142,7 +145,7 @@ export default function ProjectsPage() {
                   </tr>
                 ))}
                 {shown.length === 0 && (
-                  <tr><td colSpan={8} className="px-5 py-14 text-center text-[13px] text-text-muted">No projects.</td></tr>
+                  <tr><td colSpan={9} className="px-5 py-14 text-center text-[13px] text-text-muted">No projects.</td></tr>
                 )}
               </tbody>
             </table>
@@ -160,7 +163,7 @@ export default function ProjectsPage() {
   );
 }
 
-type Draft = { customer_name: string; mobile: string; city: string; kw: string; project_cost: string; payment_mode: PaymentMode; site_member_id: string; notes: string };
+type Draft = { customer_name: string; mobile: string; k_number: string; city: string; kw: string; project_cost: string; payment_mode: PaymentMode; site_member_id: string; notes: string };
 
 function ProjectEditor({ project, crew, assign, site, canEdit, canDelete, onGo, onSaved, onDeleted, onClose }: {
   project: ProjectRow | null; crew: MemberRow[]; assign: boolean; site: boolean;
@@ -171,7 +174,7 @@ function ProjectEditor({ project, crew, assign, site, canEdit, canDelete, onGo, 
 }) {
   const p = project;
   const [d, setD] = useState<Draft>(() => ({
-    customer_name: p?.customer_name ?? "", mobile: p?.mobile ?? "", city: p?.city ?? "",
+    customer_name: p?.customer_name ?? "", mobile: p?.mobile ?? "", k_number: p?.k_number ?? "", city: p?.city ?? "",
     kw: p?.kw != null ? String(p.kw) : "", project_cost: p?.project_cost != null ? String(p.project_cost) : "",
     payment_mode: p?.payment_mode ?? "cash", site_member_id: p?.site_member_id ?? "", notes: p?.notes ?? "",
   }));
@@ -200,33 +203,35 @@ function ProjectEditor({ project, crew, assign, site, canEdit, canDelete, onGo, 
   }
 
   const save = () => run(async () => {
-    if (site && p) { onSaved(await saveNotes(p.id, d.notes), false); return; }
+    if (site && p) { onSaved(await saveNotes(p.id, d.notes), false); notify.success("Notes saved"); return; }
     if (!d.customer_name.trim()) throw new Error("Enter the customer's name.");
     if (d.mobile && !MOBILE_RE.test(d.mobile)) throw new Error("Enter a valid 10-digit mobile.");
     const saved = await saveProject(p?.id ?? null, {
-      customer_name: d.customer_name, mobile: d.mobile || null, city: d.city || null,
+      customer_name: d.customer_name, mobile: d.mobile || null, k_number: d.k_number || null, city: d.city || null,
       kw: d.kw ? Number(d.kw) : null, project_cost: d.project_cost ? Number(d.project_cost) : null,
       payment_mode: d.payment_mode, notes: d.notes || null,
       site_member_id: assign ? d.site_member_id || null : p?.site_member_id ?? null,
     }, p);
     onSaved(saved, !p);
+    notify.success(p ? "Project saved" : "Project added");
   });
 
   const move = (s: ProjectStage) => run(async () => {
     if (!p) return;
     const saved = await setStage(p.id, s);
     onSaved(saved, false);
+    notify.success(`Project moved to ${STAGE_LABEL[s]}`);
     setHistory(await fetchHistory(p.id));
   });
 
-  const upload = (f: File) => run(async () => { if (p) setPhotos(await addPhoto(p.id, f)); });
+  const upload = (f: File) => run(async () => { if (p) { setPhotos(await addPhoto(p.id, f)); notify.success("Photo saved"); } });
   const unphoto = async (path: string) => {
     if (!p || !(await askConfirm("Delete this photo? This can't be undone.", { danger: true }))) return;
     void run(async () => setPhotos(await removePhoto(p.id, path)));
   };
   const remove = async () => {
     if (!p || !(await askConfirm(`Delete the project ${p.customer_name}? This can't be undone.`, { danger: true }))) return;
-    void run(async () => { await deleteProject(p.id); onDeleted(p.id); });
+    void run(async () => { await deleteProject(p.id); onDeleted(p.id); notify.success("Project deleted"); });
   };
 
   return (
@@ -302,6 +307,7 @@ function ProjectEditor({ project, crew, assign, site, canEdit, canDelete, onGo, 
         <fieldset disabled={!canEdit} className="contents">
           <Field l="Customer name" req><input className={input} value={d.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
           <Field l="Mobile"><input className={input} inputMode="numeric" value={d.mobile} onChange={(e) => set("mobile", digits(e.target.value).slice(0, 10))} placeholder="10-digit mobile" /></Field>
+          <Field l="K No."><input className={input} value={d.k_number} maxLength={30} onChange={(e) => set("k_number", e.target.value)} /></Field>
           <Field l="City"><input className={input} value={d.city} onChange={(e) => set("city", e.target.value)} /></Field>
           <Field l="System size (kW)"><input className={input} inputMode="decimal" value={d.kw} onChange={(e) => set("kw", decimal(e.target.value))} /></Field>
           {!site && <Field l="Project cost ₹"><input className={input} inputMode="decimal" value={d.project_cost} onChange={(e) => set("project_cost", decimal(e.target.value))} /></Field>}

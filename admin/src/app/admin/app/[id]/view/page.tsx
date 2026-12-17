@@ -36,7 +36,7 @@ import { useLenders } from "@/lib/lenders";
 import EmailComposerModal from "@/components/EmailComposerModal";
 import { DownloadMenu, KebabMenu } from "@/components/ProfileTabBar";
 import { logLoanActivity } from "@/lib/loanAudit";
-import { loanDocChecklist } from "@/lib/loan-doc-checklist";
+import { loanDocChecklist, hasCoapp as loanHasCoapp, LOAN_PATH_COLUMNS } from "@/lib/loan-doc-checklist";
 import { adminLoanChatHref } from "@/lib/loan-form";
 import { loanChecks } from "@/lib/loan-verification";
 import { cachedLoanUpdateCount } from "@/lib/use-epc-updates";
@@ -252,9 +252,17 @@ function Inner() {
   // Remove a doc-row-backed document (user_application_docs) — DocGrid has
   // already confirmed, and shows the button to the owner only.
   async function removeDocRow(docId: string) {
+    const path = docs.find((d) => d.id === docId)?.storage_path;
     const ok = await deleteDocument(docId);
     if (!ok) { notify.error("Couldn't remove the document."); return; }
     setDocs((arr) => arr.filter((d) => d.id !== docId));
+    if (path) setLoan((prev: Loan | null) => (prev ? withoutPath(prev, path) : prev));
+  }
+
+  // The server clears every *_path column holding a deleted file (15/12/2026) —
+  // the page drops it the same way, so no slot shows a deleted file.
+  function withoutPath(l: Loan, path: string): Loan {
+    return { ...l, ...Object.fromEntries(LOAN_PATH_COLUMNS.filter((c) => l[c] === path).map((c) => [c, null])) };
   }
 
   // Remove a *_path-backed document via the admin-only route (nulls the column
@@ -268,7 +276,10 @@ function Inner() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.ok) { notify.error("Couldn't remove: " + (data?.error || res.status)); return; }
-      setLoan((prev: Loan | null) => (prev ? { ...prev, [column]: null } : prev));
+      // The server also clears the other columns + deletes the rows holding this file.
+      const path = loan?.[column];
+      setLoan((prev: Loan | null) => (prev ? { ...(path ? withoutPath(prev, path) : prev), [column]: null } : prev));
+      if (path) setDocs((arr) => arr.filter((d) => d.storage_path !== path));
     } catch (e) {
       notify.error("Couldn't remove: " + (e as Error).message);
     }
@@ -387,7 +398,7 @@ function Inner() {
   const rejected    = loan.status === "rejected";
   const underReview = loan.status === "under_review";
   const statusVal   = loan.status ?? "draft";
-  const hasCoapp    = loan.bill_on_applicant_name === false;
+  const hasCoapp    = loanHasCoapp(loan); // the shared rule, as the checklist + documents (15/12/2026)
   const aborted     = loan.aborted_at != null;
   // Approval-and-beyond (includes RFD).
   const approvedPlus   = ["approved", "rfd", "sent_to_nbfc", "disbursed"].includes(statusVal);

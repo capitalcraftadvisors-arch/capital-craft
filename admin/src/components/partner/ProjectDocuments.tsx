@@ -15,6 +15,7 @@ import { input } from "@/components/quotation/form-kit";
 import { saveUrl } from "@/lib/storage";
 import { getBusiness } from "@/lib/auth";
 import { askConfirm } from "@/lib/confirm";
+import { notify } from "@/lib/notify";
 import { isSiteStaff, portalV2 } from "@/lib/epc-roles";
 import { fetchEpcName } from "@/lib/epc-name";
 import { fetchWhatsAppOn } from "@/lib/subscription";
@@ -55,7 +56,7 @@ export default function ProjectDocuments({ project, canUpload }: { project: Proj
     setBusy(kind); setError(null);
     try { await fn(); } catch (e) { setError((e as Error).message || "Something went wrong."); } finally { setBusy(""); }
   }
-  const upload = (f: File) => run("upload", async () => setFiles(await addVaultDoc(project.id, files ?? [], category, f)));
+  const upload = (f: File) => run("upload", async () => { setFiles(await addVaultDoc(project.id, files ?? [], category, f)); notify.success(`${f.name} saved`); });
   const remove = async (f: VaultFile) => {
     if (!f.id || !(await askConfirm(`Delete ${f.name}? This can't be undone.`, { danger: true }))) return;
     const id = f.id;

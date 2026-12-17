@@ -5,6 +5,7 @@
 
 import type { ReactNode } from "react";
 import { NAVY } from "@/components/partner/PartnerShell";
+import SuccessTick from "@/components/ui/SuccessTick";
 
 export function Card({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
   return (
@@ -43,7 +44,7 @@ export function SaveBar({ busy, saved, error, onSave, disabled }: { busy: boolea
         className="px-5 py-2.5 rounded-xl text-white text-[14px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
         {busy ? "Saving…" : "Save"}
       </button>
-      {saved && !error && <span className="text-[13px] text-cc-green font-medium">Saved</span>}
+      {saved && !error && <span role="status" className="inline-flex items-center gap-1.5 text-[13px] text-cc-green font-semibold"><SuccessTick size={18} />Saved</span>}
       {error && <span className="text-[13px] text-red-600">{error}</span>}
     </div>
   );

@@ -35,8 +35,9 @@ import { amountInWords } from "@/lib/numberToWords";
 import { fmtDate, toIsoDate } from "@/lib/dates";
 import { personName } from "@/lib/loan-roles";
 import LoanShareChips from "@/components/LoanShareChips";
-import { computeCentralSubsidy, computeEmi, DEFAULT_INDICATIVE_ROI, TENURES } from "@/lib/emi";
+import { computeCentralSubsidy, computeEmi, DEFAULT_INDICATIVE_ROI, kWOf, TENURES } from "@/lib/emi";
 import { amountInput, fmtRupees, pctOf } from "@/lib/money";
+import { errText } from "@/lib/errors";
 import { supabase } from "@/lib/supabase";
 import { clearChatDraft, loadChatDraft, saveChatDraft, withoutThumbs } from "@/lib/chat-draft";
 import { fetchLeads, linkLeadLoan } from "@/lib/leads";
@@ -149,6 +150,9 @@ function ChatInner() {
         setEditMode(true);
         setAppId(qid);
         const allow = await hydrate(qid);
+        // Not loaded → stop here with the error; an edit from an empty form would
+        // blank the application on submit (15/12/2026).
+        if (!allow) { setScript([]); setReady(true); return; }
         const dtag = q.get("doc");
         const urlKeys = dtag ? dtag.split(",").map((s) => s.trim()).filter(Boolean) : [];
         // Capital Craft's grant (edit_allow on the profile) is authoritative and
@@ -242,12 +246,13 @@ function ChatInner() {
 
   // Seed the loan-config defaults on arrival. When editing, prefer the values
   // already on the application (subsidy / tenure); otherwise
-  // compute the central subsidy from the plant size, as in a fresh application.
+  // compute the central subsidy from the plant size in kW (an MW size × 1000,
+  // 15/12/2026), as in a fresh application.
   useEffect(() => {
     if (turn?.id !== "tenure") return;
     const commercial = form.plant_use_type === "commercial";
     const existingCentral = form.central_subsidy != null && form.central_subsidy !== "" ? Number(form.central_subsidy) : null;
-    setCentralSub(String(commercial ? 0 : (existingCentral ?? computeCentralSubsidy(Number(form.project_size) || 0))));
+    setCentralSub(String(commercial ? 0 : (existingCentral ?? computeCentralSubsidy(kWOf(form.project_size, form.project_size_unit)))));
     const t = Number(form.selected_tenure_years);
     if (Number.isFinite(t) && (TENURES as readonly number[]).includes(t)) setTenure(t);
     if (commercial) setSubsidyCase("non_subsidy");
@@ -269,14 +274,18 @@ function ChatInner() {
   // ── Edit mode: hydrate an existing application into the form ────────────────
   // Loads every persisted field + which documents are on file, so re-asked
   // questions come pre-filled and the picker can show current values + View.
-  async function hydrate(id: string): Promise<string[]> {
+  // null = the application couldn't be loaded (the error is shown).
+  async function hydrate(id: string): Promise<string[] | null> {
     try {
       const { form: p, docRows: rows, row } = await hydrateLoanForm(id);
       setDocRows(rows);
       setForm((f) => ({ ...f, ...p }));
       // The Capital-Craft-granted edit scope (0085) — empty for an unlocked draft.
       return Array.isArray(row.edit_allow) ? (row.edit_allow as string[]).filter((k) => typeof k === "string") : [];
-    } catch { return []; /* leave the form empty; the picker still lets them re-add docs */ }
+    } catch (e) {
+      setError(`Couldn't load this application (${errText(e)}). Please go back and open it again.`);
+      return null;
+    }
   }
 
   // A when-stripped clone of a SCRIPT turn (edit mode always asks a chosen turn).
@@ -477,16 +486,20 @@ function ChatInner() {
       // Subsidy is chosen in the loan-config step; commercial (C&I) is always 0.
       // An EPC's application carries the central subsidy only — the state subsidy
       // is saved as 0 for EPCs (owner's decision, 24/11), so the EMI leaves it out.
+      // An edit keeps the loan's stored ROI + state subsidy (the server never
+      // rewrites them), so its EMIs use those (15/12/2026).
       const central = commercial ? 0 : (Number(form.central_subsidy) || 0);
-      const monthlyEmi = tenure ? computeEmi(loanAmt, DEFAULT_INDICATIVE_ROI, tenure) : 0;
-      const subsidyEmi = tenure ? computeEmi(Math.max(0, loanAmt - central), DEFAULT_INDICATIVE_ROI, tenure) : 0;
+      const roi = editMode ? Number(form.roi_percent) || DEFAULT_INDICATIVE_ROI : DEFAULT_INDICATIVE_ROI;
+      const state = editMode ? Number(form.state_subsidy) || 0 : 0;
+      const monthlyEmi = tenure ? computeEmi(loanAmt, roi, tenure) : 0;
+      const subsidyEmi = tenure ? computeEmi(Math.max(0, loanAmt - central - state), roi, tenure) : 0;
       const res = await fetch("/api/epc/loan-apply", {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           phase: "submit", id: appId,
-          // Edit re-submit: the server then only validates/writes what's in scope,
-          // never blocking on project/loan fields outside the granted rows.
+          // Edit re-submit: the server then only validates/writes the rows the
+          // Capital Craft team opened (its stored grant), never blocking on the rest.
           edit: editMode,
           // Consent (collected at the very end) + the non-document details.
           consented: true,
@@ -503,7 +516,8 @@ function ChatInner() {
           install_city: form.install_city || null,
           system_type: form.system_type || null,
           plant_use_type: form.plant_use_type || null,
-          connection_category: form.connection_category || null,
+          // Only when chosen — never clears the one on file (15/12/2026).
+          connection_category: form.connection_category || undefined,
           // Applicant docs
           borrower_pan: form.borrower_pan || null,
           borrower_father_name: form.borrower_father_name || null,
@@ -554,8 +568,9 @@ function ChatInner() {
           coapp_aadhaar_address: form.coapp_aadhaar_address || null,
           coapp_aadhaar_front_path: form.coapp_aadhaar_front_path || null,
           coapp_aadhaar_back_path: form.coapp_aadhaar_back_path || null,
-          // Project + loan
+          // Project + loan — the size in the unit read / chosen (kW or MW, 15/12/2026).
           project_size: form.project_size || null,
+          project_size_unit: form.project_size_unit || undefined,
           total_project_cost: form.total_project_cost || null,
           loan_amount_required: form.loan_amount_required || null,
           central_subsidy: central,
@@ -716,8 +731,13 @@ function ChatInner() {
             />
           )}
 
+          {/* Edit-only step: a co-applicant document uploaded here adds the co-applicant,
+              even on a file saved without one (15/12/2026 — the stored "no co-applicant"
+              flag was re-sent, hiding the new documents). */}
           {turn.kind === "coapp_docs" && appId && (
-            <DocTable key={"coapp-docs-" + idx} appId={appId} form={form} docRows={docRows} rows={rowsOf(turn, form) ?? COAPP_ROWS} onPatch={merge} onDone={() => { pushUndo(); advance(); }} />
+            <DocTable key={"coapp-docs-" + idx} appId={appId} form={form} docRows={docRows} rows={rowsOf(turn, form) ?? COAPP_ROWS}
+              onPatch={(p) => merge(p.coapp_aadhaar_front_path || p.coapp_pan_path ? { ...p, _has_coapp: "1" } : p)}
+              onDone={() => { pushUndo(); advance(); }} />
           )}
 
           {turn.kind === "doc_review" && appId && (

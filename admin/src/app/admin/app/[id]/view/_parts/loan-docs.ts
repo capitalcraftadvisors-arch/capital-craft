@@ -2,6 +2,7 @@
 // ones shown empty), read from both document stores (doc rows + *_path columns).
 
 import { aadhaarFaceCountsAsPhoto } from "@/lib/applicant-photo";
+import { hasCoapp } from "@/lib/loan-doc-checklist";
 
 export type Loan = Record<string, any>;
 export type Doc  = {
@@ -139,9 +140,9 @@ export function buildLoanDocGroups(loan: Loan, docsIn: Doc[]): LoanDocGroup[] {
     return out;
   }
 
-  const hasCoapp = loan.bill_on_applicant_name === false ||
-    !!(loan.coapp_pan_path || loan.coapp_aadhaar_front_path || loan.coapp_aadhaar_back_path);
-  if (hasCoapp) {
+  // The shared co-applicant rule (15/12/2026): a "No co-applicant" answer hides
+  // the group even when old co-applicant files are still on the row.
+  if (hasCoapp(loan)) {
     groups.push({
       title: "Co-applicant (Step 3)",
       slots: [

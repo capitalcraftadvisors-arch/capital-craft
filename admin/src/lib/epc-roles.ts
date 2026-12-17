@@ -10,7 +10,8 @@ export type StaffRole = Exclude<EpcRole, "OWNER">;
 export type EpcModule = "loans" | "insurance" | "quotes";
 
 export const STAFF_ROLES: StaffRole[] = ["ADMIN", "SALES", "VIEWER", "SITE"];
-export const ROLE_LABEL: Record<EpcRole, string> = { OWNER: "Owner", ADMIN: "Admin", SALES: "Sales", VIEWER: "Viewer", SITE: "Site staff" };
+// The owner is the company's own login: User 1, its CEO (the user, 17/12/2026).
+export const ROLE_LABEL: Record<EpcRole, string> = { OWNER: "CEO", ADMIN: "Admin", SALES: "Sales", VIEWER: "Viewer", SITE: "Site staff" };
 export const EPC_MODULES: { key: EpcModule; label: string }[] = [
   { key: "loans", label: "Loans" }, { key: "insurance", label: "Insurance" }, { key: "quotes", label: "Quotations" },
 ];

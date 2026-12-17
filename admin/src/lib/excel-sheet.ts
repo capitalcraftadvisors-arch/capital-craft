@@ -1,11 +1,10 @@
 // The Excel reports' look (exceljs): a coloured title line, then a header in the
 // same colour — green for the team's downloads (api/admin/loan-reports,
-// api/admin/claude-questions), navy for the Partner Portal's (api/epc/reports).
+// api/admin/claude-questions).
 
 import type ExcelJS from "exceljs";
 
 export const GREEN = "FF178A5C";
-export const NAVY = "FF1E3A8A";
 
 // A title line, then a two-row header: single columns span both rows, a pair
 // ("1st disbursement" → Date | Amount) spans two columns.

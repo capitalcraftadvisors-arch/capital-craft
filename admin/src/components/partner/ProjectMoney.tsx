@@ -15,6 +15,7 @@ import DateField from "@/components/ui/DateField";
 import { input, Field, Toggle } from "@/components/quotation/form-kit";
 import { getBusiness } from "@/lib/auth";
 import { askConfirm } from "@/lib/confirm";
+import { notify } from "@/lib/notify";
 import { isSiteStaff, portalV2 } from "@/lib/epc-roles";
 import { fetchWhatsAppOn } from "@/lib/subscription";
 import { fmtDate, localIsoDate } from "@/lib/dates";
@@ -76,6 +77,7 @@ export default function ProjectMoney({ project, canEdit, onChanged }: { project:
     });
     setPays((all) => [p, ...(all ?? [])].sort(newestFirst));
     setDraft(null);
+    notify.success(`Payment of ${fmtRupees(p.amount)} saved`);
   });
 
   const remove = async (p: Payment) => {
@@ -83,6 +85,7 @@ export default function ProjectMoney({ project, canEdit, onChanged }: { project:
     void run(`del:${p.id}`, async () => {
       await deletePayment(p.id);
       setPays((all) => (all ?? []).filter((x) => x.id !== p.id));
+      notify.success("Payment deleted");
     });
   };
 
@@ -91,7 +94,7 @@ export default function ProjectMoney({ project, canEdit, onChanged }: { project:
     if (iso === before) return;
     setDueOn(iso);
     void run("due", async () => {
-      try { onChanged(await setDueDate(project, iso || null)); } catch (e) { setDueOn(before); throw e; }
+      try { onChanged(await setDueDate(project, iso || null)); notify.success(iso ? `Payment due date set to ${fmtDate(iso)}` : "Payment due date cleared"); } catch (e) { setDueOn(before); throw e; }
     });
   };
 

@@ -38,6 +38,7 @@ import WhatsAppButton from "@/components/partner/WhatsAppButton";
 import { useCloseOnOutsideClick } from "@/lib/use-close-on-outside-click";
 import { askConfirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
+import SuccessTick from "@/components/ui/SuccessTick";
 
 export default function QuoteEditor({ params }: { params: { id: string } }) {
   const router = useRouter();
@@ -182,7 +183,8 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
     return null;
   }
 
-  async function save(): Promise<QuoteRow | null> {
+  /** `announce`: the Save button — a "saved" message (not when a PDF / link / invoice saves first). */
+  async function save(announce = false): Promise<QuoteRow | null> {
     const p = problem();
     if (p) { setError(p); return null; }
     setBusy("save"); setError(null);
@@ -190,6 +192,7 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
       const saved = await saveQuote(row?.id ?? null, doc!, row?.status ?? "draft", epcState);
       if (!row) window.history.replaceState(null, "", `/dashboard/quotes/${saved.id}`);
       setRow(saved); setDirty(false);
+      if (announce) notify.success(`Quotation ${saved.quote_no} saved`);
       return saved;
     } catch (e) { setError((e as Error)?.message || "Couldn't save."); return null; }
     finally { setBusy(null); }
@@ -205,7 +208,10 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
   async function status(s: QuoteStatus) {
     if (!row || s === row.status) return;
     setBusy("status");
-    try { await setQuoteStatus(row.id, s); setRow({ ...row, status: s }); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
+    try {
+      await setQuoteStatus(row.id, s); setRow({ ...row, status: s });
+      notify.success(s === "sent" ? `Quotation ${row.quote_no} sent` : `Quotation ${row.quote_no} marked ${QUOTE_STATUS_LABEL[s].toLowerCase()}`);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
   }
 
   async function remove() {
@@ -241,7 +247,18 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
   }
 
   async function shareWa() {
-    try { await whatsAppProposal(savedFor("wa")); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
+    // Sent on WhatsApp: a draft becomes Sent.
+    let q: { id: string } | null = null;
+    const get = savedFor("wa");
+    try {
+      if (!(await whatsAppProposal(async () => (q = await get())))) return;
+      const sent = q as { id: string } | null;
+      if (sent && (row?.status ?? "draft") === "draft") {
+        await setQuoteStatus(sent.id, "sent");
+        setRow((r) => (r ? { ...r, status: "sent" } : r));
+      }
+      notify.success("Quotation sent on WhatsApp");
+    } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
   }
 
   const bomOf = (key?: string) => STANDARD_BOM.find((r) => r.key === key);
@@ -298,9 +315,9 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
           {/* A viewer downloads the saved quotation as it is. */}
           <button type="button" onClick={() => void (work ? pdf() : row && downloadQuotePdf(row.id).catch((e) => setError((e as Error).message)))} disabled={busy !== null} className={ghost}>{busy === "pdf" ? "Preparing…" : "Download PDF"}</button>
           {work && (
-            <button type="button" onClick={() => void save()} disabled={busy !== null || (!dirty && !!row)}
-              className="px-5 py-2.5 rounded-xl text-white text-[14px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
-              {busy === "save" ? "Saving…" : dirty || !row ? "Save" : "Saved"}
+            <button type="button" onClick={() => void save(true)} disabled={busy !== null || (!dirty && !!row)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-white text-[14px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
+              {busy === "save" ? "Saving…" : dirty || !row ? "Save" : <><SuccessTick size={16} />Saved</>}
             </button>
           )}
         </div>

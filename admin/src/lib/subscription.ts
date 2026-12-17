@@ -9,6 +9,7 @@ import { getBusiness, type Business } from "./auth";
 import { CUSTOM_LOCKED_MSG, CUSTOM_PLAN_LOCKED_MSG, PLAN_LOCKED_MSG, SUBSCRIPTION_MSG } from "./custom-template";
 import { getCached, setCached } from "./list-cache";
 import { ALL_FREE } from "./plan-free";
+import { inrPlain } from "./money";
 
 export { SUBSCRIPTION_MSG, PLAN_LOCKED_MSG } from "./custom-template";
 export { ALL_FREE } from "./plan-free";
@@ -45,9 +46,10 @@ export const fetchWhatsAppOn = async () => hasFeature(await fetchSubscription(),
 //   Pro    FREE (was ₹499)          1 user — the basics
 //   Max    ₹799 / month (₹1,499)    3 users — + own quotation template, GST invoices,
 //                                   WhatsApp, quotation from a bill photo
-//   Ultra  FREE for now (₹1,999)    unlimited users — + the connected flow (lead →
-//                                   quotation → invoice → project), Business Insights
-//                                   and Reports, dedicated support
+//   Ultra  ₹2,499 / month, or ₹1,999 / month billed annually (the user, 17/12/2026)
+//                                   unlimited users — + the connected flow (lead →
+//                                   quotation → invoice → project), Business Insights,
+//                                   dedicated support
 // For now EPCs see only Ultra, free — the whole portal, so they get used to it
 // before plans are charged (the user, 09/12/2026); Pro and Max stay for later.
 // Every EPC is on the plans (10/12/2026; Pri Solars first, 07/12). In the free
@@ -56,14 +58,16 @@ export const fetchWhatsAppOn = async () => hasFeature(await fetchSubscription(),
 // Invoices and the custom template also keep their own switches, which the server
 // checks; picking Max or Ultra turns WhatsApp and Invoices on (SubscriptionCard).
 export type PlanKey = "pro" | "max" | "ultra";
-export type PlanFeature = "custom_template" | "invoices" | "whatsapp" | "bill_photo" | "flow" | "insights" | "reports" | "support";
+export type PlanFeature = "custom_template" | "invoices" | "whatsapp" | "bill_photo" | "flow" | "insights" | "support";
 
 export const PLAN_KEYS: PlanKey[] = ["pro", "max", "ultra"];
 export const PLAN_NAME: Record<PlanKey, string> = { pro: "Pro", max: "Max", ultra: "Ultra" };
-/** Monthly price now and before (₹); 0 = free. */
-export const PLAN_PRICE: Record<PlanKey, { now: number; was: number }> = {
-  pro: { now: 0, was: 499 }, max: { now: 799, was: 1499 }, ultra: { now: 0, was: 1999 },
-};
+/** Monthly price (₹), billed monthly; 0 = free. */
+export const PLAN_PRICE: Record<PlanKey, number> = { pro: 0, max: 799, ultra: 2499 };
+/** Ultra billed annually: the monthly price (₹), paid for the whole year at once. */
+export const ANNUAL_PRICE = 1999;
+/** "₹2,499 / month" or "Free". */
+export const planPriceText = (p: PlanKey): string => (PLAN_PRICE[p] ? `₹${inrPlain(PLAN_PRICE[p])} / month` : "Free");
 /** Logins a plan includes, the owner's counted. */
 export const PLAN_USERS: Record<PlanKey, number> = { pro: 1, max: 3, ultra: Infinity };
 
@@ -71,7 +75,7 @@ const MAX_ADDS: PlanFeature[] = ["custom_template", "invoices", "whatsapp", "bil
 const PLAN_HAS: Record<PlanKey, ReadonlySet<PlanFeature>> = {
   pro: new Set<PlanFeature>(),
   max: new Set<PlanFeature>(MAX_ADDS),
-  ultra: new Set<PlanFeature>([...MAX_ADDS, "flow", "insights", "reports", "support"]),
+  ultra: new Set<PlanFeature>([...MAX_ADDS, "flow", "insights", "support"]),
 };
 // Not built yet: locked on every plan until their pages exist (none now — Business Insights is built, 07/12).
 const NOT_BUILT: ReadonlySet<PlanFeature> = new Set<PlanFeature>();

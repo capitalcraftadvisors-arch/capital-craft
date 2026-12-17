@@ -27,7 +27,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { err, dbAs, requireLogin, loadLoanRow } from "@/lib/api";
-import { UUID_RE } from "@/lib/validators";
+import { UUID_RE, MOBILE_RE, EMAIL_RE, PAN_RE, PINCODE_RE } from "@/lib/validators";
+import { CONSENT_POLICIES } from "@/lib/loan-labels";
 import { logLoanActivityServer } from "@/lib/loan-activity-server";
 import { errText } from "@/lib/errors";
 // Note: sendWhatsAppConfirmation is intentionally NOT imported here —
@@ -39,15 +40,10 @@ export const dynamic = "force-dynamic";
 
 const SYSTEM_TYPES = new Set(["off_grid", "on_grid", "hybrid"]);
 
-// The full canonical policy list. We accept anything from this set;
-// the client sends whichever were shown+ticked (currently all five).
-const KNOWN_POLICIES = new Set([
-  "terms_conditions",
-  "privacy_policy",
-  "cookie_policy",
-  "credit_information",
-  "loan_application",
-]);
+// The one policy list (lib/loan-labels). Consent given → the full list is
+// recorded, whichever subset the client sent (15/12/2026 — the team's chat sent
+// only 3, without credit_information).
+const KNOWN_POLICIES = new Set<string>(CONSENT_POLICIES);
 
 // Best-effort client IP extraction. Cloud Run puts the real client
 // IP in x-forwarded-for; fall back to null if absent.
@@ -81,7 +77,7 @@ export async function PATCH(
     const install_city     = String(b.install_city     ?? "").trim() || null;
     const borrower_mobile  = String(b.borrower_mobile  ?? "").replace(/\D/g, "");
     const borrower_email   = String(b.borrower_email   ?? "").trim();
-    const borrower_pan     = String(b.borrower_pan     ?? "").trim().toUpperCase();
+    const borrower_pan     = String(b.borrower_pan     ?? "").replace(/\s/g, "").toUpperCase();
     const borrower_father_name = String(b.borrower_father_name ?? "").trim() || null;
     const lead_owner_name  = String(b.lead_owner_name  ?? "").trim() || null;
     // Applicant passport-size photo — the FileUpload already persisted the
@@ -99,16 +95,23 @@ export async function PATCH(
     // (system_type, plant_use_type) are coerced to null when absent/invalid
     // so the DB CHECK constraints hold; free-text fields save as-is (empty →
     // null in the patch below).
-    const consent_policies = (consent_policies_raw as unknown[])
-      .map((v) => String(v))
-      .filter((v) => KNOWN_POLICIES.has(v));
+    const consent_given = (consent_policies_raw as unknown[]).some((v) => KNOWN_POLICIES.has(String(v)));
+
+    // Present values are checked the way update-fields and the Partner Portal
+    // check them (15/12/2026 — this route checked none of them).
+    if (borrower_mobile && !MOBILE_RE.test(borrower_mobile)) return err("Applicant mobile is invalid.", 400);
+    if (borrower_email && !EMAIL_RE.test(borrower_email)) return err("Applicant email is invalid.", 400);
+    if (borrower_pan && !PAN_RE.test(borrower_pan)) return err("Applicant PAN is invalid.", 400);
+    if (install_pincode && !PINCODE_RE.test(install_pincode)) {
+      return err("Installation pincode must be a valid 6-digit PIN.", 400);
+    }
 
     const supabase = dbAs(token);
 
     // Load the target row (no join — Supabase's inferred types choke on
     // aliased embeds inside PATCH handlers). We fetch the EPC row
     // separately below for the WhatsApp payload.
-    const app = await loadLoanRow(supabase, appId, "id, status, current_step, epc_business_id");
+    const app = await loadLoanRow(supabase, appId, "id, status, current_step, epc_business_id, consent_at");
     if (app instanceof Response) return app;
     // Re-saves are allowed — the flow is editable end-to-end (the
     // Step-6 review's Edit links come back here). current_step never
@@ -136,9 +139,12 @@ export async function PATCH(
       // Only overwrite the photo path when the client sent one — preserves
       // an existing photo on an edit-pass re-save.
       ...(customer_photo_path ? { customer_photo_path } : {}),
-      // Consent is stamped only when policies were accepted — a re-save
-      // without them keeps the consent already on file (or none).
-      ...(consent_policies.length ? { consent_at, consent_policies, consent_ip, consent_user_agent } : {}),
+      // Consent is stamped once: when given and none is on file yet. A re-save
+      // keeps the original moment, IP and policy list (15/12/2026 — every
+      // classic Step-1 save re-stamped it with the team member's IP and time).
+      ...(consent_given && !app.consent_at
+        ? { consent_at, consent_policies: [...CONSENT_POLICIES], consent_ip, consent_user_agent }
+        : {}),
     };
 
     // Fold current_step advance into the same UPDATE — one round-trip,

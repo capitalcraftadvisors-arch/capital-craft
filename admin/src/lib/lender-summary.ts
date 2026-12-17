@@ -9,12 +9,12 @@
 import { rupees } from "@/lib/money";
 import { fmtDateTimeIST, fmtDob } from "@/lib/dates";
 import { SYSTEM_LABEL } from "@/lib/loan-labels";
+import { kWOf } from "@/lib/emi";
+import { hasCoapp } from "@/lib/loan-doc-checklist";
 
 function kwOf(loan: Record<string, any>): string {
-  const s = Number(loan.project_size);
-  if (!s) return "—";
-  const v = loan.project_size_unit === "mw" ? s * 1000 : s;
-  return `${v} kW`;
+  const v = kWOf(loan.project_size, loan.project_size_unit);
+  return v == null ? "—" : `${v} kW`;
 }
 function plantUseLabel(loan: Record<string, any>): string {
   return loan.plant_use_type === "commercial" ? "Commercial" : loan.plant_use_type === "residential" ? "Residential" : "—";
@@ -51,7 +51,7 @@ export function summaryRows(
     ["Email", loan.borrower_email ?? "—"],
     ["PAN", loan.borrower_pan ?? "—"],
     ["Aadhaar", loan.aadhaar_number ?? loan.aadhaar_number_masked ?? "—"],
-    ["DOB", loan.aadhaar_dob ?? "—"],
+    ["DOB", fmtDob(loan.aadhaar_dob)], // DD/MM/YYYY however it was stored (15/12/2026)
     ["Gender", loan.aadhaar_gender ?? "—"],
     ["Address (Aadhaar)", loan.aadhaar_address ?? "—"],
     ["", ""],
@@ -75,7 +75,7 @@ export function summaryRows(
     ["", ""],
     ["Tenure", loan.selected_tenure_years ? `${loan.selected_tenure_years} years` : "—"],
   ];
-  if (loan.bill_on_applicant_name === false) {
+  if (hasCoapp(loan)) { // the shared co-applicant rule (15/12/2026)
     rows.push(["", ""]);
     rows.push(["Co-applicant", loan.coapp_name ?? "—"]);
     rows.push(["Co-app relation", loan.coapp_relation ?? "—"]);
@@ -118,15 +118,17 @@ export function epcSummaryRows(epc: Record<string, any>): Array<[string, string]
 export function creditFairEmailRows(loan: Record<string, any>, epcName?: string | null): Array<[string, string]> {
   // Verified KYC (Aadhaar) name first — see summaryRows note.
   const name = loan.aadhaar_name || loan.borrower_name || "—";
+  // A removed co-applicant is never sent (15/12/2026): the rows stay, shown "—".
+  const coapp = hasCoapp(loan);
   return [
     ["Name", name],
     ["DOB", fmtDob(loan.aadhaar_dob)],
     ["Mobile number", loan.borrower_mobile ? `+91 ${loan.borrower_mobile}` : "—"],
     ["Email", loan.borrower_email ?? "—"],
     ["PAN", loan.borrower_pan ?? "—"],
-    ["Co-applicant name", loan.coapp_name ?? "—"],
-    ["Co-applicant mobile", loan.coapp_mobile ? `+91 ${loan.coapp_mobile}` : "—"],
-    ["Co-applicant email", loan.coapp_email ?? "—"],
+    ["Co-applicant name", (coapp && loan.coapp_name) || "—"],
+    ["Co-applicant mobile", coapp && loan.coapp_mobile ? `+91 ${loan.coapp_mobile}` : "—"],
+    ["Co-applicant email", (coapp && loan.coapp_email) || "—"],
     ["EPC name", epcName || "—"],
     ["Gross project cost", rupees(loan.total_project_cost)],
     ["Net loan amount required", rupees(loan.loan_amount_required)],

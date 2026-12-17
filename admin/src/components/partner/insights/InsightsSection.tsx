@@ -1,9 +1,8 @@
 "use client";
 
 // Business Insights — the Partner Portal's analytics pages (Ultra plan): Lead
-// conversion, Quotation, Project and Financing insights, and Business Reports
-// (Excel downloads). Every page reads the same epc_insights figures (lib/insights,
-// one small read per period, kept in the tab); Reports downloads the rows on click.
+// conversion, Quotation, Project and Financing insights. Every page reads the same
+// epc_insights figures (lib/insights, one small read per period, kept in the tab).
 
 import { useEffect, useState, type ReactNode } from "react";
 import { fetchInsights, insightsPeriod, monthLabel, pct, setInsightsPeriod, type Insights, type InsightsPeriod } from "@/lib/insights";
@@ -13,19 +12,16 @@ import { PROJECT_STAGES, STAGE_LABEL, PAYMENT_MODES, PAYMENT_LABEL } from "@/lib
 import { OUTCOME_LABEL } from "@/lib/loan-status";
 import { DEFAULT_LOAN_LENDERS, lenderLabelIn } from "@/lib/loan-lenders";
 import { inrPlain, rupeesShort } from "@/lib/money";
-import { authHeaders } from "@/lib/auth";
-import { saveDownload } from "@/lib/storage";
-import { notify } from "@/lib/notify";
 import { ListTitle, ListToolbar } from "@/components/partner/ListKit";
 import {
-  KpiRow, KpiTile, MonthBars, ONE, Panel, PeriodPicker, RankBars, SegmentBar, SLOT, KPI_ICON, rupeeTick, type Part,
+  KpiRow, KpiTile, MonthBars, ONE, Panel, PeriodPicker, RankBars, SegmentBar, SLOT, rupeeTick, type Part,
 } from "./InsightsKit";
 
-export type InsightsView = "lead_insights" | "quote_insights" | "project_insights" | "finance_insights" | "reports";
-export const INSIGHT_VIEWS: InsightsView[] = ["lead_insights", "quote_insights", "project_insights", "finance_insights", "reports"];
+export type InsightsView = "lead_insights" | "quote_insights" | "project_insights" | "finance_insights";
+export const INSIGHT_VIEWS: InsightsView[] = ["lead_insights", "quote_insights", "project_insights", "finance_insights"];
 const TITLE: Record<InsightsView, string> = {
   lead_insights: "Lead conversion", quote_insights: "Quotation insights", project_insights: "Project insights",
-  finance_insights: "Financing analytics", reports: "Business reports",
+  finance_insights: "Financing analytics",
 };
 const NEUTRAL = "#c5cfd9"; // what's left (outstanding) — not a series
 
@@ -61,7 +57,6 @@ export default function InsightsSection({ view }: { view: InsightsView }) {
           {view === "quote_insights" && <Quotes d={data} />}
           {view === "project_insights" && <Projects d={data} />}
           {view === "finance_insights" && <Finance d={data} />}
-          {view === "reports" && <Reports d={data} period={period} />}
         </div>
       )}
     </div>
@@ -238,53 +233,5 @@ function Finance({ d }: { d: Insights }) {
         </Panel>
       </Grid>
     </>
-  );
-}
-
-// ── Business reports (Excel) ──────────────────────────────────────────────────
-type ReportKey = "leads" | "quotes" | "invoices" | "projects" | "loans";
-function Reports({ d, period }: { d: Insights; period: InsightsPeriod }) {
-  const [busy, setBusy] = useState<ReportKey | null>(null);
-  const list: { key: ReportKey; title: string; count: string; icon: keyof typeof KPI_ICON }[] = [
-    { key: "leads", title: "Leads", count: `${n(d.leads.total)} leads`, icon: "people" },
-    { key: "quotes", title: "Quotations", count: `${n(d.quotes.total)} quotations`, icon: "file" },
-    { key: "invoices", title: "Invoices", count: `${n(d.invoices.total)} invoices`, icon: "rupee" },
-    { key: "projects", title: "Projects and payments", count: `${n(d.projects.total)} projects`, icon: "sun" },
-    { key: "loans", title: "Loan applications", count: `${n(d.loans.total)} applications`, icon: "bank" },
-  ];
-  async function download(k: ReportKey) {
-    setBusy(k);
-    try {
-      const res = await fetch(`/api/epc/reports?type=${k}&months=${period ?? "all"}`, { headers: authHeaders() });
-      if (!res.ok) {
-        const j = await res.json().catch(() => null);
-        throw new Error(j?.error || `HTTP ${res.status}`);
-      }
-      await saveDownload(res, `${k}.xlsx`);
-    } catch (e) {
-      notify.error("Couldn't download the report: " + (e as Error).message);
-    } finally { setBusy(null); }
-  }
-  return (
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      {list.map((r) => (
-        <section key={r.key} className="bg-white rounded-2xl border border-line p-5 shadow-sm flex flex-col">
-          <div className="flex items-center gap-3">
-            <span aria-hidden className="w-10 h-10 rounded-xl bg-navy-tint text-navy grid place-items-center shrink-0">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">{KPI_ICON[r.icon]}</svg>
-            </span>
-            <div className="min-w-0">
-              <h3 className="text-[15px] font-semibold text-navy-ink">{r.title}</h3>
-              <p className="text-[12.5px] text-text-muted">{r.count}</p>
-            </div>
-          </div>
-          <button type="button" onClick={() => void download(r.key)} disabled={busy !== null}
-            className="mt-5 h-10 w-full inline-flex items-center justify-center gap-2 rounded-xl border border-line text-[13.5px] font-semibold text-navy hover:bg-navy-soft disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy">
-            <svg aria-hidden width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
-            {busy === r.key ? "Preparing…" : "Download Excel"}
-          </button>
-        </section>
-      ))}
-    </div>
   );
 }

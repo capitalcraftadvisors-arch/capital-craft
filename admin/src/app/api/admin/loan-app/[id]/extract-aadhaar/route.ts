@@ -18,11 +18,12 @@
 //      The Step 2 page shows fields for admin review, then calls
 //      complete-step-2 to persist.
 //
-// PRIVACY: the response carries BOTH the full number (`aadhaar_number`) and
-// the masked form (`aadhaar_masked`). The RM-facing intake chat DISPLAYS the
-// full number for identity verification but PERSISTS only the masked form to
-// epc_applications (see intake/page.tsx mapExtract). Do not mask the response
-// here — that would blank the number the RM needs to verify against the card.
+// The response carries BOTH the full number (`aadhaar_number`) and the masked
+// form (`aadhaar_masked`). The save routes store the full 12-digit number in
+// aadhaar_number with its masked copy in aadhaar_number_masked (lib/aadhaar-mask
+// normalizeAadhaar; 15/12/2026 — this comment said only the masked form was
+// kept, which was never true). Do not mask the response here — that would blank
+// the number the RM needs to verify against the card.
 
 import { NextRequest, NextResponse } from "next/server";
 import { err, dbAs, requireLogin } from "@/lib/api";

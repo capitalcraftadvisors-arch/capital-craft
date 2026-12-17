@@ -51,6 +51,19 @@ export const DOC_CATEGORY = {
   bank: "bank_statement",
 } as const;
 
+// "This loan has a co-applicant" — the ONE rule for every screen that reads a
+// saved loan (checklist, profile, lender summary + Credit Fair email) (15/12/2026;
+// before, five screens each had their own). bill_on_applicant_name keeps its
+// meaning: false = the e-bill isn't in the applicant's name, so a co-applicant
+// is on the file; true = no co-applicant, even when old co-applicant data is
+// still on the row. Not answered yet (a draft mid-chat): a co-applicant
+// document on file counts.
+export type CoappCols = Pick<LoanDocCols, "bill_on_applicant_name" | "coapp_pan_path" | "coapp_aadhaar_front_path" | "coapp_aadhaar_back_path">;
+export function hasCoapp(l: CoappCols): boolean {
+  if (typeof l.bill_on_applicant_name === "boolean") return !l.bill_on_applicant_name;
+  return !!(l.coapp_pan_path || l.coapp_aadhaar_front_path || l.coapp_aadhaar_back_path);
+}
+
 export function loanDocChecklist(l: LoanDocCols, categories: Iterable<string>): { key: string; ok: boolean }[] {
   const cats = new Set(categories);
   const row = (k: keyof typeof DOC_CATEGORY) => cats.has(DOC_CATEGORY[k]);
@@ -65,7 +78,7 @@ export function loanDocChecklist(l: LoanDocCols, categories: Iterable<string>): 
     { key: "rooftop", ok: row("rooftop") || !!l.rooftop_photo_path },
     { key: "bank", ok: row("bank") || !!l.bank_statement_path },
     // Co-applicant KYC only when there is a co-applicant.
-    ...(l.bill_on_applicant_name === false ? [
+    ...(hasCoapp(l) ? [
       { key: "coapp_pan", ok: !!l.coapp_pan_path },
       { key: "coapp_aadhaar_front", ok: !!l.coapp_aadhaar_front_path },
       { key: "coapp_aadhaar_back", ok: !!l.coapp_aadhaar_back_path },

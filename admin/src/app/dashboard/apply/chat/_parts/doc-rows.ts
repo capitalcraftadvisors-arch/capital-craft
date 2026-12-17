@@ -73,6 +73,9 @@ export const UNIT_DONE_KEY: Record<Unit, string[]> = {
 // PAN check) until the person's name is on file — set when the roles are
 // assigned, or hydrated when editing (roles fixed), so a fix there is submitted.
 const panNameField = (f: Form, read: string, onFile: string) => (!(onFile in f) && read in f ? read : onFile);
+// The project size's unit as read from the quotation or chosen by the EPC — kW
+// unless it's MW (15/12/2026 — always labelled kW, so an MW size was saved as kW).
+export const sizeUnitLabel = (f: Form) => (f.project_size_unit === "mw" ? "MW" : "kW");
 // Editable read-out fields shown under a unit once read.
 export const UNIT_FIELDS: Partial<Record<Unit, (f: Form) => { label: string; field: string }[]>> = {
   aadhaar: () => [{ label: "Name", field: "aadhaar_name" }, { label: "DOB", field: "aadhaar_dob" }, { label: "Aadhaar", field: "aadhaar_number" }, { label: "Address", field: "aadhaar_address" }],
@@ -80,5 +83,5 @@ export const UNIT_FIELDS: Partial<Record<Unit, (f: Form) => { label: string; fie
   ebill: () => [{ label: "Monthly bill (₹)", field: "monthly_bill_amount" }, { label: "DISCOM", field: "discom_name" }, { label: "Bill name", field: "ebill_name" }],
   coapp_aadhaar: () => [{ label: "Name", field: "coapp_aadhaar_name" }, { label: "DOB", field: "coapp_aadhaar_dob" }, { label: "Aadhaar", field: "coapp_aadhaar_number" }],
   coapp_pan: (f) => [{ label: "PAN", field: "coapp_pan" }, { label: "Name", field: panNameField(f, "_coapp_pan_name", "coapp_name") }, { label: "Father", field: "coapp_father_name" }],
-  quotation: () => [{ label: "Project size (kW)", field: "project_size" }, { label: "Total project cost (₹)", field: "total_project_cost" }],
+  quotation: (f) => [{ label: `Project size (${sizeUnitLabel(f)})`, field: "project_size" }, { label: "Total project cost (₹)", field: "total_project_cost" }],
 };

@@ -4,12 +4,13 @@
 
 import { authHeaders } from "@/lib/auth";
 
-type Reply = { ok: true; data: any } | { ok: false; error: string };
+// A failed reply keeps the route's JSON too (update-fields lists the values it refused).
+type Reply = { ok: true; data: any } | { ok: false; error: string; data: any };
 
 async function call(url: string, init: RequestInit, fail: string): Promise<Reply> {
   const res = await fetch(url, init);
   const j = await res.json().catch(() => ({}));
-  if (!res.ok || !j?.ok) return { ok: false, error: j?.error || fail };
+  if (!res.ok || !j?.ok) return { ok: false, error: j?.error || fail, data: j };
   return { ok: true, data: j };
 }
 

@@ -98,7 +98,12 @@ textarea.focus\:border-blue:focus {
 /* Login — a soft rise for the content as the page opens. */
 @keyframes cc-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 .cc-rise { animation: cc-rise 700ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
-@media (prefers-reduced-motion: reduce) { .cc-rise { animation: none; } }
+/* SuccessTick: the circle pops in, then its tick draws. */
+.cc-tick { animation: cc-tick-pop 0.32s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+.cc-tick path { stroke-dasharray: 24; stroke-dashoffset: 24; animation: cc-tick-draw 0.35s 0.15s ease-out forwards; }
+@keyframes cc-tick-pop { from { transform: scale(0.4); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes cc-tick-draw { to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .cc-rise, .cc-tick { animation: none; } .cc-tick path { animation: none; stroke-dashoffset: 0; } }
 
 /* ── Console tables — themed by the dashboard's green ──────────────────────
    The page shell sets --acc / --acc-tint / --acc-page (AdminSidebar themeStyle),

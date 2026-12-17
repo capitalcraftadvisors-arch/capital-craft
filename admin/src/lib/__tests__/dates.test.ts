@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ageRange, fmtAgo, fmtDate, fmtDateIST, fmtDateTime, fmtDateTimeIST, fmtDob, fmtTime, fmtWhen,
-  localIsoDate, parseDob, toIsoDate, todayIST, withLocalDate,
+  localIsoDate, parseDob, toDobText, toIsoDate, todayIST, withLocalDate,
 } from "../dates";
 
 // Local dates are built with new Date(y, m, d, ...) so these tests pass in any
@@ -248,6 +248,34 @@ describe("fmtDob", () => {
     expect(fmtDob(null)).toBe("—");
     expect(fmtDob(undefined)).toBe("—");
     expect(fmtDob("  ")).toBe("—");
+  });
+});
+
+describe("toDobText", () => {
+  it("stores a full DOB as DD/MM/YYYY whatever format came in", () => {
+    expect(toDobText("05/07/1990")).toBe("05/07/1990");
+    expect(toDobText("1990-07-05")).toBe("05/07/1990");
+    expect(toDobText("1990-07-05T00:00:00")).toBe("05/07/1990");
+    expect(toDobText("5-7-1990")).toBe("05/07/1990");
+    expect(toDobText("05.07.1990")).toBe("05/07/1990");
+    expect(toDobText(" DOB: 05/07/1990 ")).toBe("05/07/1990");
+  });
+
+  it("keeps a year-only or unreadable DOB as printed (trimmed), never null", () => {
+    expect(toDobText("1965")).toBe("1965");
+    expect(toDobText("  Year of Birth: 1965 ")).toBe("Year of Birth: 1965");
+    expect(toDobText("31/02/1990")).toBe("31/02/1990");
+    expect(toDobText("garbage")).toBe("garbage");
+  });
+
+  it("is null when empty", () => {
+    expect(toDobText(null)).toBeNull();
+    expect(toDobText(undefined)).toBeNull();
+    expect(toDobText("   ")).toBeNull();
+  });
+
+  it("is stable: a stored value stays the same when written again", () => {
+    for (const v of ["05/07/1990", "1965", "garbage"]) expect(toDobText(toDobText(v))).toBe(toDobText(v));
   });
 });
 

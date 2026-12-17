@@ -9,6 +9,7 @@ import OrgImageSlot from "@/components/partner/OrgImageSlot";
 import { NAVY } from "@/components/partner/PartnerShell";
 import { fetchKyc, fetchOrgSettings, saveOrgSettings } from "@/lib/org-settings";
 import { ACCENTS, type OrgProfile } from "@/lib/org-profile";
+import { notify } from "@/lib/notify";
 
 export default function BrandingSettings() {
   const [p, setP] = useState<OrgProfile | null>(null);
@@ -29,7 +30,7 @@ export default function BrandingSettings() {
   async function pick(c: string) {
     if (!p || c.toLowerCase() === accent.toLowerCase()) return;
     setError(null);
-    try { setP(await saveOrgSettings({ accent: c })); }
+    try { setP(await saveOrgSettings({ accent: c })); notify.success("Quotation colour saved"); }
     catch (e) { setError((e as Error)?.message || "Couldn't save."); }
   }
   const initial = (

@@ -21,6 +21,7 @@ import { loginShareText } from "@/lib/passwords";
 import { fmtDateTime } from "@/lib/dates";
 import { MOBILE_RE } from "@/lib/validators";
 import { askConfirm } from "@/lib/confirm";
+import { notify } from "@/lib/notify";
 import { PLAN_LOCKED_MSG, planOf, staffLimit } from "@/lib/subscription";
 import LockedAction from "@/components/partner/LockedAction";
 import { showPlanLock } from "@/components/partner/PlanLock";
@@ -62,11 +63,13 @@ export default function UsersSettings() {
       if (draft.id) {
         const saved = await updateMember(draft.id, fields);
         setRows((r) => r!.map((x) => (x.id === saved.id ? saved : x)));
+        notify.success(`${saved.name} saved`);
       } else {
         const saved = await addMember(me!.id, fields);
         await setMemberPassword(saved.id, draft.password);
         setRows((r) => [...r!, saved]);
         setShown({ id: saved.id, name: saved.name, mobile: saved.mobile, email: saved.email, password: draft.password });
+        notify.success(`${saved.name} added`);
       }
       setDraft(null);
     } catch (e) { setError((e as Error).message); }
@@ -81,12 +84,15 @@ export default function UsersSettings() {
         const pw = generateStrongPassword(10);
         await setMemberPassword(m.id, pw);
         setShown({ id: m.id, name: m.name, mobile: m.mobile, email: m.email, password: pw });
+        notify.success(`New password made for ${m.name}`);
       } else if (what === "toggle") {
         const saved = await updateMember(m.id, { active: !m.active });
         setRows((r) => r!.map((x) => (x.id === saved.id ? saved : x)));
+        notify.success(`${m.name}'s login switched ${saved.active ? "on" : "off"}`);
       } else {
         await removeMember(m.id);
         setRows((r) => r!.filter((x) => x.id !== m.id));
+        notify.success(`${m.name}'s login deleted`);
       }
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }

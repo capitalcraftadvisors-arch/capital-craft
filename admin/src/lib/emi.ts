@@ -13,6 +13,18 @@ export const TENURES = [1, 2, 3, 4, 5] as const;
 // the resulting EMI amounts are displayed.
 export const DEFAULT_INDICATIVE_ROI = 16;
 
+// The project_size_unit values a loan stores (DB CHECK kw|mw).
+export const PROJECT_SIZE_UNITS: ReadonlySet<string> = new Set(["kw", "mw"]);
+
+// System size in kW from project_size + project_size_unit (MW × 1000); null
+// when no size is known. The one converter for subsidy, lender sheets and the
+// chats (15/12/2026 — an MW size read as kW was 1000× too small).
+export function kWOf(size: unknown, unit: string | null | undefined): number | null {
+  const s = Number(size);
+  if (!Number.isFinite(s) || s <= 0) return null;
+  return String(unit ?? "").toLowerCase() === "mw" ? Math.round(s * 1000 * 1000) / 1000 : s;
+}
+
 // PM Surya Ghar central subsidy tiers on installed capacity (kW):
 //   1 kW  → ₹30,000
 //   2 kW  → ₹60,000

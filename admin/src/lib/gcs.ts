@@ -73,3 +73,10 @@ export async function downloadBuffer(path: string): Promise<Buffer> {
   const [buf] = await bucket.file(path).download();
   return buf;
 }
+
+// The first `bytes` bytes of the object (a ranged read) — enough to tell a PDF
+// from a JPEG for a *_path column, which stores no type (15/12/2026).
+export async function readHead(path: string, bytes = 8): Promise<Buffer> {
+  const [buf] = await bucket.file(path).download({ start: 0, end: bytes - 1 });
+  return buf;
+}
