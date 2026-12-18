@@ -1,11 +1,13 @@
 "use client";
 
-// Settings → Users & roles — the company's logins (Zoho-style). The owner (the
-// KYC contact) is always there; it — or an admin, for Sales / Viewer — adds
-// staff with a role and the modules they use, resets passwords and switches
-// logins off. A new password is shown once here (copy it, or send it by email /
-// WhatsApp) and must be changed at the first login; only the CC main admin can read
-// it back (Stakeholders → EPCs, 0142).
+// Team Members — the company's logins (Zoho-style). The owner (the KYC contact)
+// is always there as the CEO. The owner or a CEO adds anyone (CEOs and Managers
+// too); a Manager adds Sales, Viewers and Site staff. Each person gets a role, the
+// features they use (ticks, Select all) and whose work they see — everyone's or
+// only their own (CEOs: everything; Site staff: the projects given to them).
+// Passwords are reset and logins switched off here. A new password is shown once
+// (copy it, or send it by email / WhatsApp) and must be changed at the first
+// login; only the CC main admin can read it back (Stakeholders → EPCs, 0142).
 
 import { useEffect, useState } from "react";
 import { Card, Row } from "@/components/partner/SettingsKit";
@@ -14,7 +16,7 @@ import { input, Toggle } from "@/components/quotation/form-kit";
 import NewPasswordBox from "@/components/NewPasswordBox";
 import { getBusiness } from "@/lib/auth";
 import { fetchKyc } from "@/lib/org-settings";
-import { EPC_MODULES, epcRole, roleLabel, staffRoles, type EpcModule, type StaffRole } from "@/lib/epc-roles";
+import { ALL_MODULES, EPC_MODULES, SEES_ALL_DEFAULT, hasModule, isCeo, roleLabel, seesAll, staffRoles, type EpcModule, type StaffRole } from "@/lib/epc-roles";
 import { addMember, emailMemberPassword, fetchMembers, removeMember, setMemberPassword, updateMember, type MemberRow } from "@/lib/members";
 import { generateStrongPassword } from "@/lib/password-gen";
 import { loginShareText } from "@/lib/passwords";
@@ -26,12 +28,22 @@ import { PLAN_LOCKED_MSG, planOf, staffLimit } from "@/lib/subscription";
 import LockedAction from "@/components/partner/LockedAction";
 import { showPlanLock } from "@/components/partner/PlanLock";
 
-type Draft = { id: string | null; name: string; mobile: string; email: string; role: StaffRole; modules: EpcModule[]; password: string };
-const blank = (): Draft => ({ id: null, name: "", mobile: "", email: "", role: "SALES", modules: EPC_MODULES.map((m) => m.key), password: generateStrongPassword(10) });
+type Draft = { id: string | null; name: string; mobile: string; email: string; role: StaffRole; modules: EpcModule[]; seesAll: boolean; password: string };
+const blank = (): Draft => ({ id: null, name: "", mobile: "", email: "", role: "SALES", modules: ALL_MODULES, seesAll: SEES_ALL_DEFAULT.SALES, password: generateStrongPassword(10) });
+const editDraft = (m: MemberRow): Draft => ({
+  id: m.id, name: m.name, mobile: m.mobile, email: m.email ?? "", role: m.member_role,
+  modules: ALL_MODULES.filter((k) => m.modules.includes(k)), seesAll: !!m.sees_all, password: "",
+});
+
+// The table: CEOs have every feature and see everyone's work; Site staff only their projects.
+const featuresText = (role: StaffRole, modules: EpcModule[]) =>
+  role === "SITE" ? "Projects"
+    : role === "CEO" || ALL_MODULES.every((k) => modules.includes(k)) ? "All"
+      : EPC_MODULES.filter((x) => modules.includes(x.key)).map((x) => x.label).join(", ");
+const whoseText = (m: MemberRow) => (m.member_role === "CEO" || (m.member_role !== "SITE" && m.sees_all) ? "Everyone" : "Own");
 
 export default function UsersSettings() {
   const me = getBusiness();
-  const myRole = epcRole(me);
   const [rows, setRows] = useState<MemberRow[] | null>(null);
   const [owner, setOwner] = useState<{ name: string; mobile: string; email: string } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -48,18 +60,29 @@ export default function UsersSettings() {
   if (failed) return <p className="text-[13px] text-red-600">Couldn&apos;t load the users. Please refresh.</p>;
   if (!rows) return <p className="text-[13px] text-text-muted">Loading…</p>;
 
-  // An admin manages Sales / Viewer only; the owner manages everyone.
-  const canTouch = (m: MemberRow) => myRole === "OWNER" || (myRole === "ADMIN" && m.member_role !== "ADMIN");
-  const roles = staffRoles(me).filter((r) => myRole === "OWNER" || r !== "ADMIN");
+  // The owner / a CEO gives any role and manages everyone; a Manager only Sales, Viewers and Site staff.
+  // Nobody changes their own access.
+  const roles = staffRoles(me);
+  const canTouch = (m: MemberRow) => roles.includes(m.member_role) && m.id !== me?.member?.id;
+  // A Manager gives only the features they have, and everyone's work only if they see it
+  // (what the person already has stays) — the database holds the same rule (0162).
+  const saved = draft?.id ? rows.find((m) => m.id === draft.id && m.member_role !== "SITE") : undefined;
+  const giveable = isCeo(me) ? ALL_MODULES : ALL_MODULES.filter((k) => hasModule(me, k) || !!saved?.modules.includes(k));
+  const giveAll = isCeo(me) || seesAll(me) || !!saved?.sees_all;
 
   async function save() {
     if (!draft) return;
+    const ceo = draft.role === "CEO", site = draft.role === "SITE";
     if (!draft.name.trim()) { setError("Enter the name."); return; }
     if (!MOBILE_RE.test(draft.mobile)) { setError("Enter a 10-digit mobile number."); return; }
-    if (draft.role !== "SITE" && !draft.modules.length) { setError("Choose at least one module."); return; }
+    if (!ceo && !site && !giveable.some((k) => draft.modules.includes(k))) { setError("Choose at least one feature."); return; }
     setBusy(true); setError(null);
     try {
-      const fields = { name: draft.name.trim(), mobile: draft.mobile, email: draft.email.trim() || null, member_role: draft.role, modules: draft.modules };
+      const fields = {
+        name: draft.name.trim(), mobile: draft.mobile, email: draft.email.trim() || null, member_role: draft.role,
+        modules: ceo ? ALL_MODULES : giveable.filter((k) => draft.modules.includes(k)),
+        sees_all: ceo || (!site && giveAll && draft.seesAll),
+      };
       if (draft.id) {
         const saved = await updateMember(draft.id, fields);
         setRows((r) => r!.map((x) => (x.id === saved.id ? saved : x)));
@@ -99,6 +122,13 @@ export default function UsersSettings() {
   }
 
   const setD = (patch: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
+  // A new person's whose-work follows the role; an existing one keeps what was saved.
+  const setRole = (r: StaffRole) => setD(draft?.id ? { role: r } : { role: r, seesAll: SEES_ALL_DEFAULT[r] && giveAll });
+
+  const ceoDraft = draft?.role === "CEO";
+  const ticked = (k: EpcModule) => ceoDraft || !!draft?.modules.includes(k);
+  const allTicked = giveable.every(ticked);
+  const someTicked = giveable.some(ticked);
 
   return (
     <>
@@ -117,19 +147,35 @@ export default function UsersSettings() {
           <Row label="Mobile"><input className={input} inputMode="numeric" value={draft.mobile} onChange={(e) => setD({ mobile: e.target.value.replace(/\D/g, "").slice(0, 10) })} /></Row>
           <Row label="Email"><input className={input} type="email" value={draft.email} onChange={(e) => setD({ email: e.target.value.trim() })} /></Row>
           <Row label="Role">
-            <div className="flex gap-2 flex-wrap">{roles.map((r) => <Toggle key={r} label={roleLabel(r, me)} on={draft.role === r} onClick={() => setD({ role: r })} />)}</div>
+            <div className="flex gap-2 flex-wrap">{roles.map((r) => <Toggle key={r} label={roleLabel(r, me)} on={draft.role === r} onClick={() => setRole(r)} />)}</div>
           </Row>
-          {draft.role !== "SITE" && <Row label="Modules">
-            <div className="flex gap-4 flex-wrap pt-1.5">
-              {EPC_MODULES.map((m) => (
-                <label key={m.key} className="flex items-center gap-2 text-[14px] text-text cursor-pointer">
-                  <input type="checkbox" className="h-4 w-4 accent-navy" checked={draft.modules.includes(m.key)}
-                    onChange={(e) => setD({ modules: e.target.checked ? [...draft.modules, m.key] : draft.modules.filter((x) => x !== m.key) })} />
-                  {m.label}
+          {draft.role !== "SITE" && <>
+            <Row label="Features">
+              <fieldset disabled={ceoDraft} className="min-w-0 pt-1.5 disabled:opacity-60">
+                <label className="flex w-fit items-center gap-2 text-[14px] font-semibold text-text cursor-pointer mb-3">
+                  <input type="checkbox" className="h-4 w-4 accent-navy" checked={allTicked}
+                    ref={(el) => { if (el) el.indeterminate = someTicked && !allTicked; }}
+                    onChange={() => setD({ modules: allTicked ? [] : giveable })} />
+                  Select all
                 </label>
-              ))}
-            </div>
-          </Row>}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5">
+                  {EPC_MODULES.filter((m) => giveable.includes(m.key)).map((m) => (
+                    <label key={m.key} className="flex items-center gap-2 text-[14px] text-text cursor-pointer">
+                      <input type="checkbox" className="h-4 w-4 accent-navy" checked={ticked(m.key)}
+                        onChange={(e) => setD({ modules: e.target.checked ? [...draft.modules, m.key] : draft.modules.filter((x) => x !== m.key) })} />
+                      {m.label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </Row>
+            <Row label="Whose work">
+              <fieldset disabled={ceoDraft} className="min-w-0 flex gap-2 flex-wrap disabled:opacity-60">
+                {giveAll && <Toggle label="Everyone's work" on={ceoDraft || draft.seesAll} onClick={() => setD({ seesAll: true })} />}
+                <Toggle label="Only their own work" on={!ceoDraft && !(giveAll && draft.seesAll)} onClick={() => setD({ seesAll: false })} />
+              </fieldset>
+            </Row>
+          </>}
           {!draft.id && (
             <Row label="Password">
               <div className="flex items-center gap-2">
@@ -148,7 +194,7 @@ export default function UsersSettings() {
         </Card>
       )}
 
-      <Card title="Users & roles" right={!draft && (
+      <Card title="Team members" right={!draft && (
         // The plan's logins, the owner's counted (switched-off ones count too); more is locked.
         (rows?.length ?? 0) >= staffLimit(me) ? (
           <LockedAction label="Add user" why={PLAN_LOCKED_MSG} onClick={() => showPlanLock("More team members", planOf(me) === "pro" ? "max" : "ultra")}
@@ -159,13 +205,14 @@ export default function UsersSettings() {
       )}>
         {!draft && error && <p className="text-[13px] text-red-600">{error}</p>}
         <div className="overflow-x-auto -mx-5 sm:-mx-6">
-          <table className="w-full text-[13.5px] min-w-[720px]">
+          <table className="w-full text-[13.5px] min-w-[880px]">
             <thead>
               <tr className="text-left text-[12px] uppercase tracking-wide text-text-muted border-b border-line">
                 <th className="px-5 sm:px-6 py-2.5 font-semibold">User</th>
                 <th className="px-3 py-2.5 font-semibold">Mobile</th>
                 <th className="px-3 py-2.5 font-semibold">Role</th>
-                <th className="px-3 py-2.5 font-semibold">Modules</th>
+                <th className="px-3 py-2.5 font-semibold">Features</th>
+                <th className="px-3 py-2.5 font-semibold">Whose work</th>
                 <th className="px-3 py-2.5 font-semibold">Last login</th>
                 <th className="px-5 sm:px-6 py-2.5" />
               </tr>
@@ -177,6 +224,7 @@ export default function UsersSettings() {
                   <td className="px-3 py-3 whitespace-nowrap">{owner.mobile ? `+91 ${owner.mobile}` : "—"}</td>
                   <td className="px-3 py-3"><Pill on>{roleLabel("OWNER", me)}</Pill></td>
                   <td className="px-3 py-3 text-text-mid">All</td>
+                  <td className="px-3 py-3 text-text-mid">Everyone</td>
                   <td className="px-3 py-3 text-text-muted">—</td>
                   <td className="px-5 sm:px-6 py-3" />
                 </tr>
@@ -185,14 +233,15 @@ export default function UsersSettings() {
                 <tr key={m.id} className={"border-b border-line last:border-0" + (m.active ? "" : " opacity-60")}>
                   <td className="px-5 sm:px-6 py-3"><div className="font-semibold text-text">{m.name}</div>{m.email && <div className="text-[12px] text-text-muted">{m.email}</div>}</td>
                   <td className="px-3 py-3 whitespace-nowrap">+91 {m.mobile}</td>
-                  <td className="px-3 py-3"><Pill on={m.active}>{m.active ? roleLabel(m.member_role, me) : "Switched off"}</Pill></td>
-                  <td className="px-3 py-3 text-text-mid">{m.member_role === "SITE" ? "Projects" : EPC_MODULES.filter((x) => m.modules.includes(x.key)).map((x) => x.label).join(", ")}</td>
+                  <td className="px-3 py-3 whitespace-nowrap"><Pill on={m.active}>{m.active ? roleLabel(m.member_role, me) : "Switched off"}</Pill></td>
+                  <td className="px-3 py-3 text-text-mid max-w-[260px]">{featuresText(m.member_role, m.modules)}</td>
+                  <td className="px-3 py-3 text-text-mid">{whoseText(m)}</td>
                   <td className="px-3 py-3 text-text-muted whitespace-nowrap">{m.last_login_at ? fmtDateTime(m.last_login_at) : "—"}</td>
                   <td className="px-5 sm:px-6 py-3 text-right whitespace-nowrap">
-                    {canTouch(m) && m.id !== me?.member?.id && (
+                    {canTouch(m) && (
                       <span className="inline-flex gap-3 text-[13px] font-semibold">
                         <button type="button" disabled={busy} className="text-navy hover:underline"
-                          onClick={() => { setDraft({ id: m.id, name: m.name, mobile: m.mobile, email: m.email ?? "", role: m.member_role, modules: m.modules, password: "" }); setError(null); }}>Edit</button>
+                          onClick={() => { setDraft(editDraft(m)); setError(null); }}>Edit</button>
                         <button type="button" disabled={busy} className="text-navy hover:underline" onClick={() => void act(m, "reset")}>Reset password</button>
                         <button type="button" disabled={busy} className="text-text-mid hover:underline" onClick={() => void act(m, "toggle")}>{m.active ? "Switch off" : "Switch on"}</button>
                         <button type="button" disabled={busy} className="text-red-600 hover:underline" onClick={() => void act(m, "delete")}>Delete</button>

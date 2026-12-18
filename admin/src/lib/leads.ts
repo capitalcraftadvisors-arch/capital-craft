@@ -99,8 +99,9 @@ export async function saveLead(id: string | null, v: LeadInput): Promise<LeadRow
 }
 
 export async function deleteLead(id: string) {
-  const { error } = await supabase().from("epc_leads").delete().eq("id", id);
+  const { data, error } = await supabase().from("epc_leads").delete().eq("id", id).select("id");
   if (error) throw error;
+  if (!data?.length) throw new Error("You can't delete this lead.");
   invalidate(`leads.${who()}`); dashboardChanged();
 }
 

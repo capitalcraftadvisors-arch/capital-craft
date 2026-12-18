@@ -7,6 +7,8 @@
 //   3. Customer with inverter  (geo-tagged)  — GeoOfficeUpload, upload-only
 //   4. Customer with meter     (geo-tagged)  — GeoOfficeUpload, upload-only
 //   5. Work Completion Report / Commission Report — image or PDF
+//   6. DCR certificate (the solar modules' Domestic Content Requirement;
+//      taken from 18/12/2026)                — image or PDF
 //
 // SHARED SLOTS: the admin (on behalf of the customer) and the EPC upload into
 // the SAME categories on the SAME application, so whoever gets there first
@@ -21,7 +23,8 @@
 // read-only if present, so nothing already uploaded is orphaned.
 //
 // LOCK (0138): once the EPC sends its 2nd-tranche documents, its slots are
-// view-only — except the ones the team reopened with Message to EPC. The
+// view-only — except the ones the team reopened with Message to EPC and an
+// empty DCR certificate slot (0163). The
 // Capital Craft team is never locked (the DB enforces the same rule).
 
 import { useEffect, useState } from "react";
@@ -103,7 +106,9 @@ export default function CompletionDocsSection({ applicationId, uploadedBy, refre
 
   const byCat = (c: string) => docs.find((d) => d.category === c) ?? null;
   const legacyPlant = byCat("completion_plant_photo");
-  const canEdit = (c: string) => !locked || reopened.includes(c);
+  // An empty DCR certificate slot stays open after a Send (taken from 18/12/2026),
+  // so a loan sent with 5 isn't stuck; once filled it locks like the rest (0163).
+  const canEdit = (c: string) => !locked || reopened.includes(c) || (c === "completion_dcr" && !byCat(c));
   const refresh = () => setTick((n) => n + 1);
 
   // Remove a tranche/completion doc immediately (row + GCS object), then
@@ -120,6 +125,25 @@ export default function CompletionDocsSection({ applicationId, uploadedBy, refre
     const u = await getDocumentUrl(id);
     if (u) window.open(u, "_blank", "noopener");
   }
+
+  // A one-file slot (invoice, report, DCR certificate): the file, the uploader,
+  // or a locked box once the EPC has sent them.
+  const fileSlot = (category: "completion_invoice" | "completion_report" | "completion_dcr", title: string) => (
+    <DocSlot title={title} doc={byCat(category)} onOpen={open} onRemove={canEdit(category) ? removeDoc : undefined}>
+      {canEdit(category) ? (
+        <FileUpload
+          applicationId={applicationId}
+          table="user_application_docs"
+          category={category}
+          uploadedBy={uploadedBy}
+          maxFiles={1}
+          label=""
+          compact
+          onUploaded={refresh}
+        />
+      ) : <LockedBox />}
+    </DocSlot>
+  );
 
   // Every slot is a one-line title over the same small box, in one grid —
   // side by side for the admin; the EPC page keeps them stacked.
@@ -157,20 +181,7 @@ export default function CompletionDocsSection({ applicationId, uploadedBy, refre
       )}
       <div className={grid}>
       {/* 1 — Invoice / tax invoice */}
-      <DocSlot title="Invoice / tax invoice" doc={byCat("completion_invoice")} onOpen={open} onRemove={canEdit("completion_invoice") ? removeDoc : undefined}>
-        {canEdit("completion_invoice") ? (
-          <FileUpload
-            applicationId={applicationId}
-            table="user_application_docs"
-            category="completion_invoice"
-            uploadedBy={uploadedBy}
-            maxFiles={1}
-            label=""
-            compact
-            onUploaded={refresh}
-          />
-        ) : <LockedBox />}
-      </DocSlot>
+      {fileSlot("completion_invoice", "Invoice / tax invoice")}
 
       {/* 2-4 — Three geo-tagged site photos (upload only). */}
       {GEO_PHOTOS.map((p) => canEdit(p.category) ? (
@@ -194,24 +205,14 @@ export default function CompletionDocsSection({ applicationId, uploadedBy, refre
       ))}
 
       {/* 5 — Work completion / commission report */}
-      <DocSlot title="Work Completion Report / Commission Report" doc={byCat("completion_report")} onOpen={open} onRemove={canEdit("completion_report") ? removeDoc : undefined}>
-        {canEdit("completion_report") ? (
-          <FileUpload
-            applicationId={applicationId}
-            table="user_application_docs"
-            category="completion_report"
-            uploadedBy={uploadedBy}
-            maxFiles={1}
-            label=""
-            compact
-            onUploaded={refresh}
-          />
-        ) : <LockedBox />}
-      </DocSlot>
+      {fileSlot("completion_report", "Work Completion Report / Commission Report")}
+
+      {/* 6 — DCR certificate */}
+      {fileSlot("completion_dcr", "DCR certificate")}
 
       {/* Optional extra / supporting documents (completion_other, 0137 — before
           that they were saved as the application's "other"). NEVER part of the
-          required set, so they can't affect the n/5 count. Locked and empty → hidden. */}
+          required set, so they can't affect the n/6 count. Locked and empty → hidden. */}
       {(canEdit(COMPLETION_OTHER.category) || byCat(COMPLETION_OTHER.category)) && (
         <div>
           <SlotTitle title={`${COMPLETION_OTHER.label} (optional)`} />

@@ -1,8 +1,9 @@
 "use client";
 
 // Leads — the company's prospects and their follow-ups (epc_leads, 0127): filter
-// by follow-up due or status, search, add / edit / delete. Sales see only the
-// leads they own; Owner / Admin see everyone's and pick each lead's owner.
+// by follow-up due or status, search, add / edit / delete. A person sees everyone's
+// leads or only the ones they own (lib/epc-roles seesAll); the CEO / Managers pick
+// each lead's owner.
 // Partner Portal v2 (portalV2).
 // Sustera Ventures (gozerobils — its quotation template is the gozerobils builder)
 // has three tabs (0141): Meta = the gozerobils.com enquiries, read only (CC works
@@ -11,7 +12,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { NAVY } from "@/components/partner/PartnerShell";
+import { NAVY, SectionGate } from "@/components/partner/PartnerShell";
 import { input, decimal, digits, Field } from "@/components/quotation/form-kit";
 import DateField from "@/components/ui/DateField";
 import Modal, { OVERLAY } from "@/components/ui/Modal";
@@ -21,7 +22,7 @@ import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, 
 import { getBusiness, loanAccess, loanLocked } from "@/lib/auth";
 import { showLoanReview, showPlanLock } from "@/components/partner/PlanLock";
 import LockedAction from "@/components/partner/LockedAction";
-import { canManageOrg, canWork, epcRole, hasModule, portalV2 } from "@/lib/epc-roles";
+import { canManageOrg, canRemoveAny, canWork, hasModule, portalV2, seesAll } from "@/lib/epc-roles";
 import { fetchEpcName } from "@/lib/epc-name";
 import { fetchWhatsAppOn, PLAN_LOCKED_MSG, planLocked } from "@/lib/subscription";
 import { whatsAppLead } from "@/lib/wa-share";
@@ -47,9 +48,13 @@ type Tab = "meta" | LeadSource;
 const sourceOf = (r: Pick<LeadRow, "source">): LeadSource => r.source ?? "cold_call";
 
 export default function LeadsPage() {
+  return <SectionGate section="leads"><Leads /></SectionGate>;
+}
+
+function Leads() {
   const router = useRouter();
   const me = getBusiness();
-  const work = canWork(me), assign = canManageOrg(me), seeOwners = epcRole(me) !== "SALES";
+  const work = canWork(me), assign = canManageOrg(me) && seesAll(me), seeOwners = seesAll(me);
   const ownerName = (me?.contact_name || "").trim() || "Owner"; // a lead with no staff owner = the company's
   const [rows, setRows] = useState<LeadRow[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -94,9 +99,10 @@ export default function LeadsPage() {
     // (left alone while a non-v2 login is being sent to /dashboard above).
     if (u.has("new") && portalV2(getBusiness())) { u.delete("new"); const s = u.toString(); window.history.replaceState(null, "", `/dashboard/leads${s ? `?${s}` : ""}`); }
   }, []);
-  // Lead owners to pick from (Owner / Admin) — read when the form first opens.
+  // Lead owners to pick from (CEO / Manager): the team working on Leads — read when the form first opens.
   useEffect(() => {
-    if (open && assign && !members.length) fetchMembers().then((m) => setMembers(m.filter((x) => x.active && x.member_role !== "VIEWER" && x.member_role !== "SITE")), () => {});
+    if (open && assign && !members.length) fetchMembers().then((m) => setMembers(m.filter((x) => x.active && x.member_role !== "VIEWER" && x.member_role !== "SITE"
+      && (x.member_role === "CEO" || x.modules.includes("leads")))), () => {});
   }, [open, assign, members.length]);
 
   const today = localIsoDate(new Date());
@@ -200,6 +206,7 @@ export default function LeadsPage() {
         <LeadEditor lead={open === "new" ? null : open} rows={rows} members={members} ownerName={ownerName}
           source={gzb ? (tab === "meta" ? "cold_call" : tab) : null}
           assign={assign} readOnly={!work} wa={wa} org={org} canLoan={canLoan && work} loanLocked={lockedLoan && work}
+          seeLoans={hasModule(me, "loans")} canProject={hasModule(me, "projects")}
           onQuote={canQuote && open !== "new" ? () => { setQuoteFor(open); setOpen(null); } : null}
           onGo={(href) => router.push(href)}
           onSaved={(r) => { apply(open === "new" ? [r, ...rows] : rows.map((x) => (x.id === r.id ? r : x))); setOpen(null); }}
@@ -218,11 +225,13 @@ type Draft = { name: string; mobile: string; city: string; kw: string; project_c
   source: LeadSource | null; referred_by: string };
 
 // `source`: Sustera asks where the lead came from (a new one starts on the open tab); null = not asked.
-function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, wa, org, canLoan, loanLocked, onQuote, onGo, onSaved, onDeleted, onClose }: {
+function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, wa, org, canLoan, loanLocked, seeLoans, canProject, onQuote, onGo, onSaved, onDeleted, onClose }: {
   lead: LeadRow | null; rows: LeadRow[]; members: MemberRow[]; ownerName: string; source: LeadSource | null;
   assign: boolean; readOnly: boolean;
   onQuote: (() => void) | null; // "Make quotation" from this lead
   wa: boolean; org: string; canLoan: boolean; loanLocked: boolean; onGo: (href: string) => void;
+  seeLoans: boolean;   // "Open loan" (the Loans feature)
+  canProject: boolean; // "Create project" (the Projects feature)
   onSaved: (r: LeadRow) => void; onDeleted: (id: string) => void; onClose: () => void;
 }) {
   const [d, setD] = useState<Draft>(() => ({
@@ -334,9 +343,9 @@ function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, 
             ? <LockedAction label="Make quotation" why={PLAN_LOCKED_MSG} onClick={flowLock} className={FLOW_LOCKED} />
             : <button type="button" onClick={onQuote} disabled={busy} className="text-navy hover:underline disabled:opacity-60">Make quotation</button>)}
           {lead.application_id
-            ? <button type="button" onClick={() => onGo(`/dashboard/${lead.application_id}`)} className="text-navy hover:underline">Open loan</button>
+            ? seeLoans && <button type="button" onClick={() => onGo(`/dashboard/${lead.application_id}`)} className="text-navy hover:underline">Open loan</button>
             : (canLoan || loanLocked) && <button type="button" onClick={() => (loanLocked ? showLoanReview() : onGo(`/dashboard/apply/chat?lead=${lead.id}`))} className="text-navy hover:underline">Apply for loan</button>}
-          {!readOnly && lead.status === "won" && (flowLocked
+          {!readOnly && canProject && lead.status === "won" && (flowLocked
             ? <LockedAction label="Create project" why={PLAN_LOCKED_MSG} onClick={flowLock} className={FLOW_LOCKED} />
             : <button type="button" onClick={() => void toProject()} disabled={busy} className="text-navy hover:underline disabled:opacity-60">Create project</button>
           )}
@@ -344,7 +353,7 @@ function LeadEditor({ lead, rows, members, ownerName, source, assign, readOnly, 
       )}
       {error && <p className="text-[13px] text-red-600 mt-3">{error}</p>}
       <div className="flex items-center gap-2 mt-5">
-        {!readOnly && lead && (
+        {!readOnly && lead && (canRemoveAny(getBusiness()) || (!!lead.owner_member_id && lead.owner_member_id === getBusiness()?.member?.id)) && (
           <button type="button" onClick={() => void remove()} disabled={busy} className="px-3 py-2 rounded-xl text-[13.5px] font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60">Delete</button>
         )}
         <button type="button" onClick={onClose} disabled={busy} className="ml-auto px-4 py-2.5 rounded-xl text-[13.5px] font-semibold text-text-mid hover:bg-bg-soft disabled:opacity-60">{readOnly ? "Close" : "Cancel"}</button>

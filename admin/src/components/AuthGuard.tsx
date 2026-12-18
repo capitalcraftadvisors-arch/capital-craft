@@ -60,13 +60,13 @@ export default function AuthGuard({ children, allow, requireModule }: Props) {
     // a database without them yet answers an error → read again with less.
     const epc = biz.business_type !== "admin";
     const read = (extra: string) => {
-      const sel: string = (member ? `${cols}, epc_members(id, name, member_role, modules, active)` : cols) + extra;
+      const sel: string = (member ? `${cols}, epc_members(*)` : cols) + extra; // * — sees_all (0162) where the database has it
       let q = supabase().from("epc_business").select(sel).eq("id", biz.id);
       if (member) q = q.eq("epc_members.id", member.id);
       return q.maybeSingle();
     };
     type Sub = { portal_v2: boolean; plan?: Business["plan"] };
-    type Row = Business & { epc_members?: { id: string; name: string; member_role: string; modules: string[]; active: boolean }[]; epc_subscriptions?: Sub | Sub[] | null };
+    type Row = Business & { epc_members?: { id: string; name: string; member_role: string; modules: string[]; active: boolean; sees_all?: boolean }[]; epc_subscriptions?: Sub | Sub[] | null };
     const withSub = (cols: string) => read(`, epc_subscriptions(${cols})`);
     (epc ? withSub("portal_v2, plan").then((r) => (r.error ? withSub("portal_v2") : r)).then((r) => (r.error ? read("") : r)) : read(""))
       .then((res) => {
@@ -83,7 +83,7 @@ export default function AuthGuard({ children, allow, requireModule }: Props) {
         // Merge so login-only fields (is_owner) survive the refresh.
         const latest: Business = data
           ? { ...biz, ...(row as Business), portal_v2: !!sub?.portal_v2, plan: sub?.plan ?? undefined,
-              ...(m ? { member: { id: m.id, name: m.name, role: m.member_role as "ADMIN" | "SALES" | "VIEWER" | "SITE", modules: m.modules } } : {}) }
+              ...(m ? { member: { id: m.id, name: m.name, role: m.member_role as NonNullable<Business["member"]>["role"], modules: m.modules, sees_all: !!m.sees_all } } : {}) }
           : biz;
         if (data) setBusiness(latest);
         if (!matches(latest, allow)) {

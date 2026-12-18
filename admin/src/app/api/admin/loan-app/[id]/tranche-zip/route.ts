@@ -7,7 +7,7 @@
 // mirror /api/admin/loan-app/[id]/download-zip.
 //
 //   Tranche 1: feasibility_report, mmr_advance_receipt
-//   Tranche 2: completion_invoice + 3 geo photos + completion_report
+//   Tranche 2: completion_invoice + 3 geo photos + completion_report + completion_dcr
 
 import { NextRequest } from "next/server";
 import archiver from "archiver";
@@ -36,6 +36,7 @@ const TRANCHE_DOCS: Record<"1" | "2", { category: string; label: string }[]> = {
     { category: "completion_inverter_photo", label: "Customer with inverter (geo-tagged)" },
     { category: "completion_meter_photo",    label: "Customer with meter (geo-tagged)" },
     { category: "completion_report",         label: "Work Completion Report" },
+    { category: "completion_dcr",            label: "DCR certificate" },
   ],
 };
 

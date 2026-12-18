@@ -15,7 +15,8 @@ import { showPlanUpgrade, usePlanRequest } from "@/components/partner/PlanLock";
 // One package (the user, 09/12/2026): Ultra, the whole portal. Two ways to pay
 // (17/12/2026): ₹2,499 a month billed monthly, or ₹1,999 a month billed annually.
 // The EPC's plan still comes from epc_subscriptions.plan (0150): one not on Ultra
-// sees Upgrade (or Requested once asked) in place of Current plan.
+// sees Upgrade (or Requested once asked) in place of Current plan. A "30-day free
+// trial" badge on the plan (the user, 18/12/2026).
 type Billing = "monthly" | "annual";
 const PLAN: PlanKey = "ultra";
 const users = PLAN_USERS[PLAN];
@@ -85,6 +86,7 @@ export function PlanSection({ me }: { me: Business | null }) {
               <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round"><path d="M3.5 8.5 8 12l4-6.5 4 6.5 4.5-3.5-1.8 10H5.3z" /></svg>
             </span>
             <h3 id="plan-name" className="font-display text-[21px] font-bold tracking-tight">{PLAN_NAME[PLAN]}</h3>
+            <span className="ml-auto rounded-full bg-gold/15 px-3 py-1 text-[12.5px] font-semibold text-gold ring-1 ring-gold/40 whitespace-nowrap">30-day free trial</span>
           </div>
 
           <div className="mt-7">

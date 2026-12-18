@@ -10,7 +10,7 @@
 //     opens in the browser), a single ZIP link, and the summary attached.
 //     Recipients (to/cc/bcc) are saved to email_contacts for future autocomplete.
 //
-// scope "completion" (the 2nd tranche): the 5 completion documents + the
+// scope "completion" (the 2nd tranche): the 6 completion documents + the
 // "Additional documents" (0137), and NO summary sheet (the user, 25/11). The send is stamped on tranche2_emailed_at (0138) —
 // the Loans list shows that date once the 2nd disbursement is in.
 //
@@ -20,7 +20,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { err, dbAs, requireLogin } from "@/lib/api";
 import { UUID_RE } from "@/lib/validators";
 import { fmtRupees } from "@/lib/money";
-import { COMPLETION_DOCS, COMPLETION_OTHER } from "@/lib/disbursement";
+import { COMPLETION_DOCS, COMPLETION_OTHER, completionLabel } from "@/lib/disbursement";
 import { isMainAdmin } from "@/lib/hierarchy";
 import { creditFairEmailRows } from "@/lib/lender-summary";
 import { readSendFields, sendLenderPack, titleCaseCategory, type ComposerBody } from "@/lib/lender-pack";
@@ -41,7 +41,7 @@ const CATEGORY_LABEL: Record<string, string> = {
   property_doc: "Property document", sanction_letter: "Sanction letter", other: "Other document",
 };
 function prettyCategory(c: string): string {
-  return CATEGORY_LABEL[c] || titleCaseCategory(c);
+  return CATEGORY_LABEL[c] || completionLabel(c) || titleCaseCategory(c);
 }
 
 // Every attachable document for a loan, de-duplicated by path.

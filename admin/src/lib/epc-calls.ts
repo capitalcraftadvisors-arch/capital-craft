@@ -41,8 +41,8 @@ export type CallReason = keyof typeof CALL_REASONS;
 /** New EPCs a caller gets a day (each with all its people). */
 export const NEW_EPCS_A_DAY = 3;
 
-export type CallRole = "OWNER" | "ADMIN" | "SALES" | "VIEWER" | "SITE";
-export const CALL_ROLE_LABEL: Record<CallRole, string> = { OWNER: "Owner", ADMIN: "Manager", SALES: "Sales", VIEWER: "Viewer", SITE: "Site staff" };
+export type CallRole = "OWNER" | "CEO" | "ADMIN" | "SALES" | "VIEWER" | "SITE";
+export const CALL_ROLE_LABEL: Record<CallRole, string> = { OWNER: "Owner", CEO: "CEO", ADMIN: "Manager", SALES: "Sales", VIEWER: "Viewer", SITE: "Site staff" };
 export type CallPerson = { memberId: string | null; name: string; mobile: string | null; role: CallRole };
 export type CallEpc = {
   id: string; name: string; city: string | null; callerId: string;

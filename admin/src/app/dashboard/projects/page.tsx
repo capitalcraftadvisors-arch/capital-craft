@@ -9,15 +9,17 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { NAVY } from "@/components/partner/PartnerShell";
+import { NAVY, SectionGate } from "@/components/partner/PartnerShell";
 import ProjectMoney from "@/components/partner/ProjectMoney";
 import ProjectDocuments from "@/components/partner/ProjectDocuments";
 import ProjectInvoices from "@/components/partner/ProjectInvoices";
 import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
 import Modal, { OVERLAY } from "@/components/ui/Modal";
 import { input, decimal, digits, Field } from "@/components/quotation/form-kit";
+import SearchableSelect from "@/components/quotation/SearchableSelect";
+import { DISCOMS } from "@/lib/quotation-brands";
 import { getBusiness } from "@/lib/auth";
-import { canManageOrg, canWork, epcRole, isSiteStaff, portalV2 } from "@/lib/epc-roles";
+import { canManageOrg, canRemoveAny, canWork, hasModule, isSiteStaff, portalV2, seesAll } from "@/lib/epc-roles";
 import { fetchMembers, type MemberRow } from "@/lib/members";
 import { fmtDate } from "@/lib/dates";
 import { fmtRupees } from "@/lib/money";
@@ -38,15 +40,20 @@ const STAGE_PILL = (s: ProjectStage) =>
 const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
 
 export default function ProjectsPage() {
+  return <SectionGate section="projects"><Projects /></SectionGate>;
+}
+
+function Projects() {
   const router = useRouter();
   const me = getBusiness();
-  const v2 = portalV2(me), site = isSiteStaff(me), role = epcRole(me);
+  const v2 = portalV2(me), site = isSiteStaff(me);
   const work = canWork(me), assign = canManageOrg(me);
   const [rows, setRows] = useState<ProjectRow[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [phase, setPhase] = useState<ProjectPhase>("live");
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
+  const [discom, setDiscom] = useState(""); // "" = every DISCOM
   const [open, setOpen] = useState<ProjectRow | "new" | null>(null);
   const [crew, setCrew] = useState<MemberRow[]>([]); // Site staff to give a project to
 
@@ -66,14 +73,18 @@ export default function ProjectsPage() {
     if (open && assign && !crew.length) fetchMembers().then((m) => setCrew(m.filter((x) => x.active && x.member_role === "SITE")), () => {});
   }, [open, assign, crew.length]);
 
-  const inPhase = useMemo(() => (rows ?? []).filter((r) => phaseOf(r.stage) === phase), [rows, phase]);
+  // The DISCOMs on this EPC's projects, for the filter; the filter narrows the tabs' counts too.
+  const discoms = useMemo(() => Array.from(new Set((rows ?? []).map((r) => r.discom).filter((d): d is string => !!d))).sort(), [rows]);
+  const dis = discom && discoms.includes(discom) ? discom : ""; // its last project changed or deleted → all
+  const pool = useMemo(() => (rows ?? []).filter((r) => !dis || r.discom === dis), [rows, dis]);
+  const inPhase = useMemo(() => pool.filter((r) => phaseOf(r.stage) === phase), [pool, phase]);
   const count = (f: Filter) => inPhase.filter((r) => f === "all" || r.stage === f).length;
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
     return inPhase.filter((r) => (filter === "all" || r.stage === filter)
-      && (!s || [r.customer_name, r.mobile, r.k_number, r.city].some((v) => String(v ?? "").toLowerCase().includes(s))));
+      && (!s || [r.customer_name, r.mobile, r.k_number, r.discom, r.city].some((v) => String(v ?? "").toLowerCase().includes(s))));
   }, [inPhase, filter, q]);
-  const seeCrew = !site && role !== "SALES";
+  const seeCrew = seesAll(me) && !site;
 
   const replace = (r: ProjectRow) => setRows((all) => (all ?? []).map((x) => (x.id === r.id ? r : x)));
   // The project opened from ?open=<id> is closed → out of the address, so Back doesn't reopen it.
@@ -87,17 +98,22 @@ export default function ProjectsPage() {
 
   return (
     <div>
-      <ListToolbar left={
+      <ListToolbar left={<>
         <div className="inline-flex p-1 rounded-xl bg-white border border-line">
           {PHASES.map(([k, label]) => (
             <button key={k} type="button" onClick={() => { setPhase(k); setFilter("all"); }} aria-pressed={phase === k}
               className={["px-5 py-2 rounded-lg text-[14px] font-semibold", phase === k ? "text-white" : "text-text-mid hover:text-text"].join(" ")}
               style={phase === k ? { background: NAVY } : undefined}>
-              {label} <span className="opacity-70">{(rows ?? []).filter((r) => phaseOf(r.stage) === k).length}</span>
+              {label} <span className="opacity-70">{pool.filter((r) => phaseOf(r.stage) === k).length}</span>
             </button>
           ))}
         </div>
-      }>
+        <select value={dis} onChange={(e) => setDiscom(e.target.value)} aria-label="DISCOM"
+          className="h-11 max-w-[200px] px-3.5 rounded-xl bg-white border border-line text-[14px] text-text outline-none focus:border-navy focus:ring-2 focus:ring-navy/15">
+          <option value="">All DISCOMs</option>
+          {discoms.map((d) => <option key={d} value={d}>{d}</option>)}
+        </select>
+      </>}>
         <SearchBox q={q} onQ={setQ} placeholder="Search name, mobile, K No., city" />
         {work && (
           <button type="button" onClick={() => setOpen("new")} className={LIST_BTN} style={{ background: NAVY }}>
@@ -113,11 +129,12 @@ export default function ProjectsPage() {
       ) : (
         <ListCard tabs={<FilterTabs label="Stage" active={filter} onPick={setFilter}
           tabs={(["all", ...PROJECT_STAGES.filter((s) => phaseOf(s) === phase)] as Filter[]).map((k) => ({ key: k, label: k === "all" ? "All" : STAGE_LABEL[k], count: count(k) }))} />}>
-            <table className="w-full text-[13.5px] min-w-[960px]">
+            <table className="w-full text-[13.5px] min-w-[1060px]">
               <thead className={LIST_THEAD}>
                 <tr className={LIST_HEAD_ROW}>
                   <th className="pl-5 pr-4 py-3 font-semibold">Customer</th>
                   <th className="px-4 py-3 font-semibold">K No.</th>
+                  <th className="px-4 py-3 font-semibold">DISCOM</th>
                   <th className="px-4 py-3 font-semibold">City</th>
                   <th className="px-4 py-3 font-semibold text-right">Size</th>
                   {!site && <th className="px-4 py-3 font-semibold text-right">Project cost</th>}
@@ -135,6 +152,7 @@ export default function ProjectsPage() {
                       {r.mobile && <div className="text-[12px] text-text-muted mt-0.5">+91 {r.mobile}</div>}
                     </td>
                     <td className="px-4 py-3.5 text-text-mid whitespace-nowrap tabular-nums">{r.k_number || "—"}</td>
+                    <td className="px-4 py-3.5 text-text-mid whitespace-nowrap">{r.discom || "—"}</td>
                     <td className="px-4 py-3.5 text-text-mid">{r.city || "—"}</td>
                     <td className="px-4 py-3.5 text-right whitespace-nowrap">{r.kw ? `${+Number(r.kw).toFixed(2)} kW` : "—"}</td>
                     {!site && <td className="px-4 py-3.5 text-right whitespace-nowrap font-semibold text-cc-ink">{r.project_cost ? fmtRupees(r.project_cost) : "—"}</td>}
@@ -145,7 +163,7 @@ export default function ProjectsPage() {
                   </tr>
                 ))}
                 {shown.length === 0 && (
-                  <tr><td colSpan={9} className="px-5 py-14 text-center text-[13px] text-text-muted">No projects.</td></tr>
+                  <tr><td colSpan={10} className="px-5 py-14 text-center text-[13px] text-text-muted">No projects.</td></tr>
                 )}
               </tbody>
             </table>
@@ -153,8 +171,8 @@ export default function ProjectsPage() {
       )}
 
       {open && rows && (
-        <ProjectEditor project={open === "new" ? null : open} crew={crew} assign={assign} site={site}
-          canEdit={work} canDelete={assign} onGo={(href) => router.push(href)}
+        <ProjectEditor project={open === "new" ? null : open} discoms={discoms} crew={crew} assign={assign} site={site}
+          canEdit={work} canDelete={canRemoveAny(me)} loans={hasModule(me, "loans")} onGo={(href) => router.push(href)}
           onSaved={(r, isNew) => { if (isNew) setRows([r, ...rows]); else replace(r); setOpen(r); }}
           onDeleted={(id) => { setRows(rows.filter((x) => x.id !== id)); setOpen(null); dropOpen(); }}
           onClose={() => { setOpen(null); dropOpen(); }} />
@@ -163,18 +181,19 @@ export default function ProjectsPage() {
   );
 }
 
-type Draft = { customer_name: string; mobile: string; k_number: string; city: string; kw: string; project_cost: string; payment_mode: PaymentMode; site_member_id: string; notes: string };
+type Draft = { customer_name: string; mobile: string; k_number: string; discom: string; city: string; kw: string; project_cost: string; payment_mode: PaymentMode; site_member_id: string; notes: string };
 
-function ProjectEditor({ project, crew, assign, site, canEdit, canDelete, onGo, onSaved, onDeleted, onClose }: {
-  project: ProjectRow | null; crew: MemberRow[]; assign: boolean; site: boolean;
+function ProjectEditor({ project, discoms, crew, assign, site, canEdit, canDelete, loans, onGo, onSaved, onDeleted, onClose }: {
+  project: ProjectRow | null; discoms: string[]; crew: MemberRow[]; assign: boolean; site: boolean;
   canEdit: boolean;   // details (Owner / Admin / Sales)
   canDelete: boolean; // Owner / Admin
+  loans: boolean;     // "Open loan" (the Loans feature)
   onGo: (href: string) => void;
   onSaved: (r: ProjectRow, isNew: boolean) => void; onDeleted: (id: string) => void; onClose: () => void;
 }) {
   const p = project;
   const [d, setD] = useState<Draft>(() => ({
-    customer_name: p?.customer_name ?? "", mobile: p?.mobile ?? "", k_number: p?.k_number ?? "", city: p?.city ?? "",
+    customer_name: p?.customer_name ?? "", mobile: p?.mobile ?? "", k_number: p?.k_number ?? "", discom: p?.discom ?? "", city: p?.city ?? "",
     kw: p?.kw != null ? String(p.kw) : "", project_cost: p?.project_cost != null ? String(p.project_cost) : "",
     payment_mode: p?.payment_mode ?? "cash", site_member_id: p?.site_member_id ?? "", notes: p?.notes ?? "",
   }));
@@ -206,7 +225,7 @@ function ProjectEditor({ project, crew, assign, site, canEdit, canDelete, onGo, 
     if (site && p) { onSaved(await saveNotes(p.id, d.notes), false); notify.success("Notes saved"); return; }
     if (d.mobile && !MOBILE_RE.test(d.mobile)) throw new Error("Enter a valid 10-digit mobile.");
     const saved = await saveProject(p?.id ?? null, {
-      customer_name: d.customer_name || null, mobile: d.mobile || null, k_number: d.k_number || null, city: d.city || null,
+      customer_name: d.customer_name || null, mobile: d.mobile || null, k_number: d.k_number || null, discom: d.discom || null, city: d.city || null,
       kw: d.kw ? Number(d.kw) : null, project_cost: d.project_cost ? Number(d.project_cost) : null,
       payment_mode: d.payment_mode, notes: d.notes || null,
       site_member_id: assign ? d.site_member_id || null : p?.site_member_id ?? null,
@@ -237,7 +256,7 @@ function ProjectEditor({ project, crew, assign, site, canEdit, canDelete, onGo, 
     <Modal onClose={onClose} closeOnBackdrop="mousedown" busy={busy} overlayClassName={OVERLAY.soft} className="bg-white rounded-2xl shadow-xl w-full max-w-[760px] max-h-[92vh] overflow-y-auto p-6" aria-labelledby={titleId}>
       <div className="flex items-start justify-between gap-3 mb-4">
         <div id={titleId} className="text-[17px] font-display font-bold text-cc-ink">{p ? projectName(p) : "New project"}</div>
-        {p?.application_id && !site && (
+        {p?.application_id && loans && (
           <button type="button" onClick={() => onGo(`/dashboard/${p.application_id}`)} className="text-[13px] font-semibold text-navy hover:underline">Open loan</button>
         )}
       </div>
@@ -307,6 +326,10 @@ function ProjectEditor({ project, crew, assign, site, canEdit, canDelete, onGo, 
           <Field l="Customer name"><input className={input} value={d.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
           <Field l="Mobile"><input className={input} inputMode="numeric" value={d.mobile} onChange={(e) => set("mobile", digits(e.target.value).slice(0, 10))} placeholder="10-digit mobile" /></Field>
           <Field l="K No."><input className={input} value={d.k_number} maxLength={30} onChange={(e) => set("k_number", e.target.value)} /></Field>
+          <Field l="DISCOM">
+            <SearchableSelect label="" value={d.discom} onChange={(v) => set("discom", v)} clearable triggerClass={input}
+              options={Array.from(new Set([d.discom, ...discoms, ...DISCOMS].filter(Boolean)))} />
+          </Field>
           <Field l="City"><input className={input} value={d.city} onChange={(e) => set("city", e.target.value)} /></Field>
           <Field l="System size (kW)"><input className={input} inputMode="decimal" value={d.kw} onChange={(e) => set("kw", decimal(e.target.value))} /></Field>
           {!site && <Field l="Project cost ₹"><input className={input} inputMode="decimal" value={d.project_cost} onChange={(e) => set("project_cost", decimal(e.target.value))} /></Field>}

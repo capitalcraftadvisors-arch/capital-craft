@@ -11,9 +11,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
 import { InvoiceModal, CancelInvoice, PaidButton } from "@/components/partner/ProjectInvoices";
-import { NAVY } from "@/components/partner/PartnerShell";
+import { NAVY, sectionAllowed } from "@/components/partner/PartnerShell";
 import { getBusiness } from "@/lib/auth";
-import { canManageOrg, canWork, isSiteStaff, portalV2 } from "@/lib/epc-roles";
+import { canRemoveAny, canWork, hasModule, portalV2 } from "@/lib/epc-roles";
 import { fetchSubscription, hasFeature, lockedMsg, planOn } from "@/lib/subscription";
 import { showPlanLock } from "@/components/partner/PlanLock";
 import { fmtDate } from "@/lib/dates";
@@ -29,8 +29,8 @@ type Filter = "all" | InvoiceStatus;
 export default function InvoicesPage() {
   const router = useRouter();
   const me = getBusiness();
-  const allowed = portalV2(me) && !isSiteStaff(me);
-  const work = canWork(me), manage = canManageOrg(me);
+  const allowed = portalV2(me) && sectionAllowed(me, "invoices");
+  const work = canWork(me), manage = canRemoveAny(me); // cancels an invoice
   const [rows, setRows] = useState<InvoiceRow[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
@@ -54,8 +54,10 @@ export default function InvoicesPage() {
     return (rows ?? []).filter((r) => (filter === "all" || r.status === filter)
       && (!s || [r.invoice_no, r.customer_name].some((v) => String(v ?? "").toLowerCase().includes(s))));
   }, [rows, filter, q]);
-  // A row opens its project, else its quotation; one made on its own has nowhere to open.
-  const hrefOf = (r: InvoiceRow) => (r.project_id ? `/dashboard/projects?open=${r.project_id}` : r.quote_id ? `/dashboard/quotes/${r.quote_id}` : null);
+  // A row opens its project, else its quotation (with that feature); one made on its own has nowhere to open.
+  const projects = hasModule(me, "projects"), quotes = hasModule(me, "quotes");
+  const hrefOf = (r: InvoiceRow) => (r.project_id && projects ? `/dashboard/projects?open=${r.project_id}`
+    : r.quote_id && quotes ? `/dashboard/quotes/${r.quote_id}` : null);
   const put = (r: InvoiceRow) => setRows((all) => (all?.some((x) => x.id === r.id) ? all.map((x) => (x.id === r.id ? r : x)) : [r, ...(all ?? [])]));
 
   async function act(key: string, fn: () => Promise<void>) {

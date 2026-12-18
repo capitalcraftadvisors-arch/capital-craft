@@ -106,7 +106,7 @@ const STEP_LABEL: Record<string, [string, string]> = {
   loan_agreement: ["Loan agreement", "Agreement"], vkyc: ["VKYC", "VKYC"], nach: ["E-NACH / P-NACH", "NACH"],
   completion_invoice: ["Final invoice", "Invoice"], completion_panel_photo: ["Customer with panel", "Panel"],
   completion_inverter_photo: ["Customer with inverter", "Inverter"], completion_meter_photo: ["Customer with meter", "Meter"],
-  completion_report: ["Completion report", "Report"],
+  completion_report: ["Completion report", "Report"], completion_dcr: ["DCR certificate", "DCR"],
   lender_query: ["Lender's request", "Lender"],
 };
 export const stepLabel = (key: string) => STEP_LABEL[key]?.[0] ?? key;

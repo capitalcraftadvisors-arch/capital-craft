@@ -22,7 +22,7 @@ import { fetchEpcName, fetchEpcLogo, shortEpcName } from "@/lib/epc-name";
 import { orgImageUrl } from "@/lib/org-profile";
 import { fetchQuoteTemplate, type QuoteTemplate } from "@/lib/quotation-template";
 import { SARVATRA } from "@/lib/quotation-brands";
-import { canManageOrg, epcRole, hasModule, isSiteStaff, personName, portalV2, roleLabel } from "@/lib/epc-roles";
+import { canManageOrg, epcRole, hasModule, isSiteStaff, personName, portalV2, roleLabel, type EpcModule } from "@/lib/epc-roles";
 import { watchDue } from "@/lib/leads";
 import { useCloseOnOutsideClick } from "@/lib/use-close-on-outside-click";
 
@@ -38,6 +38,28 @@ export const PARTNER_SECTIONS: PartnerSection[] = [
   "tracking", "plan", "support",
   "lead_insights", "quote_insights", "project_insights", "finance_insights",
 ];
+
+// The feature (lib/epc-roles) each page needs; Dashboard, Subscription & Billing and Help & Support are everyone's.
+const SECTION_MODULE: Partial<Record<PartnerSection, EpcModule>> = {
+  leads: "leads", quotation: "quotes", customers: "quotes", projects: "projects", invoices: "invoices",
+  loans: "loans", tracking: "loans", documents: "documents", insurance: "insurance", emi: "emi",
+  lead_insights: "insights", quote_insights: "insights", project_insights: "insights", finance_insights: "insights",
+};
+/** The signed-in person may open this page: its feature is ticked (Site staff: Projects only);
+ *  Business Profile and Team Members are the CEO's and Managers'. */
+export function sectionAllowed(me: Business | null, s: PartnerSection): boolean {
+  if (s === "settings" || s === "team") return canManageOrg(me);
+  if (s === "projects" && isSiteStaff(me)) return true;
+  const m = SECTION_MODULE[s];
+  return !m || hasModule(me, m);
+}
+/** A page of a feature the signed-in person doesn't have → the dashboard (nothing of it loads). */
+export function SectionGate({ section, children }: { section: PartnerSection; children: ReactNode }) {
+  const router = useRouter();
+  const ok = sectionAllowed(getBusiness(), section);
+  useEffect(() => { if (!ok) router.replace("/dashboard"); }, [ok, router]);
+  return ok ? <>{children}</> : null;
+}
 
 export const ICON: Partial<Record<PartnerSection, ReactNode>> = {
   home: <path d="M3 10.5 12 3l9 7.5M5 9.5V21h14V9.5" />,
@@ -75,14 +97,15 @@ export const GROUP_ICON = {
   account: <><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>,
 };
 
-function planGroups(me: Business | null, o: { quotes: boolean; manage: boolean }): Group[] {
+function planGroups(me: Business | null): Group[] {
+  const can = (key: PartnerSection) => sectionAllowed(me, key);
   const locked = (key: PartnerSection, label: string, plan: PlanFeature, name = label): Tab =>
-    ({ key, label, show: true, plan, name, why: planLocked(me, plan) ? PLAN_LOCKED_MSG : undefined });
-  const loans = hasModule(me, "loans") && (loanAccess(me) || loanLocked(me));
+    ({ key, label, show: can(key), plan, name, why: planLocked(me, plan) ? PLAN_LOCKED_MSG : undefined });
+  const loans = can("loans") && (loanAccess(me) || loanLocked(me));
   return [
     { key: "dashboard", label: "Dashboard", icon: ICON.home, tabs: [
       { key: "home", label: "Dashboard", show: true },
-      { key: "emi", label: "EMI Calculator", show: true, strip: false },
+      { key: "emi", label: "EMI Calculator", show: can("emi"), strip: false },
     ] },
     // Business Insights: its own group, right under Dashboard (the user, 10/12/2026).
     { key: "insights", label: "Business Insights", icon: GROUP_ICON.insights, tabs: [
@@ -92,22 +115,22 @@ function planGroups(me: Business | null, o: { quotes: boolean; manage: boolean }
       locked("finance_insights", "Financing Analytics", "insights"),
     ] },
     { key: "business", label: "My Business", icon: GROUP_ICON.business, tabs: [
-      { key: "leads", label: "Leads", show: true, href: "/dashboard/leads" },
-      { key: "quotation", label: "Quotation", show: o.quotes, href: "/dashboard/quotes" },
-      { key: "invoices", label: "Invoice", show: true, href: "/dashboard/invoices" },
-      { key: "projects", label: "Project", show: true, href: "/dashboard/projects" },
+      { key: "leads", label: "Leads", show: can("leads"), href: "/dashboard/leads" },
+      { key: "quotation", label: "Quotation", show: can("quotation"), href: "/dashboard/quotes" },
+      { key: "invoices", label: "Invoice", show: can("invoices"), href: "/dashboard/invoices" },
+      { key: "projects", label: "Project", show: can("projects"), href: "/dashboard/projects" },
     ] },
     { key: "loan", label: "Loan", icon: GROUP_ICON.finance, tabs: [
       { key: "loans", label: "Loan Applications", show: loans },
       { key: "tracking", label: "Loan Case Tracking", show: loans },
-      { key: "documents", label: "Document pending", show: true },
+      { key: "documents", label: "Document pending", show: can("documents") },
     ] },
     { key: "insurance", label: "Insurance", icon: ICON.insurance, tabs: [
-      { key: "insurance", label: "Insurance", show: insuranceAccess(me) && hasModule(me, "insurance") },
+      { key: "insurance", label: "Insurance", show: insuranceAccess(me) && can("insurance") },
     ] },
     { key: "account", label: "My Account", icon: GROUP_ICON.account, tabs: [
-      { key: "settings", label: "Business Profile", show: o.manage, href: SETTINGS_HREF },
-      { key: "team", label: "Team Members", show: o.manage, href: USERS_HREF },
+      { key: "settings", label: "Business Profile", show: can("settings"), href: SETTINGS_HREF },
+      { key: "team", label: "Team Members", show: can("team"), href: USERS_HREF },
       { key: "plan", label: "Subscription & Billing", show: true },
       { key: "support", label: "Help & Support", show: true },
     ] },
@@ -116,7 +139,7 @@ function planGroups(me: Business | null, o: { quotes: boolean; manage: boolean }
 
 /** A plan page this EPC can't open: its name, the first plan that has it and whether it's built (its locked panel), or null. */
 export function planLockedTab(me: Business | null, key: PartnerSection): { name: string; need: PlanKey; built: boolean } | null {
-  for (const g of planGroups(me, { quotes: true, manage: true })) {
+  for (const g of planGroups(me)) {
     const t = g.tabs.find((x) => x.key === key);
     if (t?.plan && planLocked(me, t.plan)) return { name: t.name ?? t.label, need: planFor(t.plan), built: planBuilt(t.plan) };
   }
@@ -143,26 +166,28 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
   }, [quoteTpl]);
 
   const customers = tpl?.storage_path === SARVATRA.key;
-  const quotes = hasModule(me, "quotes"), manage = canManageOrg(me), v2 = portalV2(me), site = isSiteStaff(me);
+  const manage = canManageOrg(me), v2 = portalV2(me), site = isSiteStaff(me);
+  const can = (k: PartnerSection) => sectionAllowed(me, k);
   // Leads: follow-ups due today or earlier (lib/leads — this browser's copy, no read of its own).
   const [due, setDue] = useState(0);
-  useEffect(() => (v2 && !site ? watchDue(setDue) : undefined), [v2, site]);
+  const leads = v2 && can("leads");
+  useEffect(() => (leads ? watchDue(setDue) : undefined), [leads]);
   const badgeOf = (k: PartnerSection) => (k === "documents" ? badge : k === "leads" ? due : 0);
-  // A staff login sees only its modules (lib/epc-roles); Settings is the owner's / admins';
+  // A staff login sees only its features (sectionAllowed); Settings is the CEO's / Managers';
   // Site staff (0128) only their projects.
   const nav: { key: PartnerSection; label: string; show: boolean; href?: string }[] = [
     { key: "home", label: "Dashboard", show: !site },
-    { key: "leads", label: "Leads", show: v2 && !site, href: "/dashboard/leads" },
-    { key: "projects", label: "Projects", show: v2, href: "/dashboard/projects" },
-    { key: "invoices", label: "Invoices", show: v2 && !site, href: "/dashboard/invoices" },
-    { key: "loans", label: "Loans", show: (loanAccess(me) || loanLocked(me)) && hasModule(me, "loans") },
-    { key: "insurance", label: "Insurance", show: insuranceAccess(me) && hasModule(me, "insurance") },
-    { key: "documents", label: "Document pending", show: !site },
-    { key: "emi", label: "EMI calculator", show: !site },
-    { key: "customers", label: "Customer applications", show: customers && quotes },
+    { key: "leads", label: "Leads", show: leads, href: "/dashboard/leads" },
+    { key: "projects", label: "Projects", show: v2 && can("projects"), href: "/dashboard/projects" },
+    { key: "invoices", label: "Invoices", show: v2 && can("invoices"), href: "/dashboard/invoices" },
+    { key: "loans", label: "Loans", show: (loanAccess(me) || loanLocked(me)) && can("loans") },
+    { key: "insurance", label: "Insurance", show: insuranceAccess(me) && can("insurance") },
+    { key: "documents", label: "Document pending", show: can("documents") },
+    { key: "emi", label: "EMI calculator", show: can("emi") },
+    { key: "customers", label: "Customer applications", show: customers && can("customers") },
     // Quotations — "New quotation" there picks the Simple or the Custom template. A
     // Customer-applications company gets it on the new portal (bill photo, proposal link).
-    { key: "quotation", label: "Quotations", show: quotes && (!customers || v2), href: "/dashboard/quotes" },
+    { key: "quotation", label: "Quotations", show: can("quotation") && (!customers || v2), href: "/dashboard/quotes" },
     { key: "settings", label: "Settings", show: manage, href: SETTINGS_HREF },
   ];
   const items = nav.filter((n) => n.show);
@@ -178,7 +203,7 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
   const grouped = planOn(me) && !site;
   const here: PartnerSection | null = path?.startsWith(USERS_HREF) ? "team" : active;
   const groups = grouped
-    ? planGroups(me, { quotes, manage }).map((g) => ({ ...g, tabs: g.tabs.filter((t) => t.show) })).filter((g) => g.tabs.length > 0)
+    ? planGroups(me).map((g) => ({ ...g, tabs: g.tabs.filter((t) => t.show) })).filter((g) => g.tabs.length > 0)
     : [];
   const openGroup = groups.find((g) => g.tabs.some((t) => t.key === here)) ?? null;
   const stripOf = (g: Group) => g.tabs.filter((t) => t.strip !== false);

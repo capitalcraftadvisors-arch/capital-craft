@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 // file-links signs with the server secret, read when the module loads.
 vi.hoisted(() => { process.env.APP_JWT_SECRET = "test-secret"; });
 
-import { tranche2Of } from "../tranche2";
+import { TRANCHE2_TOTAL, tranche2Of } from "../tranche2";
 import { COMPLETION_CATEGORIES, TRANCHE2_KEYS, completionLabel, tranche2Lock } from "../disbursement";
 import { fileLinkUrl, readFileLinkToken } from "../file-links";
 
@@ -25,10 +25,15 @@ describe("tranche2Of (2nd tranche received)", () => {
 });
 
 describe("the 2nd-tranche documents", () => {
-  it("are the 5 required + the additional ones, each with its name", () => {
-    expect(COMPLETION_CATEGORIES).toHaveLength(5);
+  it("are the 6 required + the additional ones, each with its name", () => {
+    expect(COMPLETION_CATEGORIES).toEqual([
+      "completion_invoice", "completion_panel_photo", "completion_inverter_photo",
+      "completion_meter_photo", "completion_report", "completion_dcr",
+    ]);
+    expect(TRANCHE2_TOTAL).toBe(6);
     expect(TRANCHE2_KEYS).toEqual([...COMPLETION_CATEGORIES, "completion_other"]);
     expect(completionLabel("completion_invoice")).toBe("Final invoice");
+    expect(completionLabel("completion_dcr")).toBe("DCR certificate");
     expect(completionLabel("completion_other")).toBe("Additional documents");
     expect(completionLabel("aadhaar")).toBeNull();
   });

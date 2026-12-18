@@ -10,7 +10,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { NAVY } from "@/components/partner/PartnerShell";
+import { NAVY, SectionGate } from "@/components/partner/PartnerShell";
 import { input, Toggle, useBrandOptions } from "@/components/quotation/form-kit";
 import SearchableSelect from "@/components/quotation/SearchableSelect";
 import DateField from "@/components/ui/DateField";
@@ -26,7 +26,7 @@ import { amountInput, fmtRupees } from "@/lib/money";
 import { addDays, todayIST } from "@/lib/dates";
 import { rupeesInWords } from "@/lib/numberToWords";
 import { getBusiness } from "@/lib/auth";
-import { canWork, portalV2 } from "@/lib/epc-roles";
+import { canRemoveAny, canWork, hasModule, portalV2 } from "@/lib/epc-roles";
 import { fetchSubscription, fetchWhatsAppOn, hasFeature, lockedMsg, PLAN_LOCKED_MSG, planLocked, planOn } from "@/lib/subscription";
 import { showPlanLock } from "@/components/partner/PlanLock";
 import LockedAction from "@/components/partner/LockedAction";
@@ -40,7 +40,11 @@ import { askConfirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
 import SuccessTick from "@/components/ui/SuccessTick";
 
-export default function QuoteEditor({ params }: { params: { id: string } }) {
+export default function QuoteEditorPage({ params }: { params: { id: string } }) {
+  return <SectionGate section="quotation"><QuoteEditor params={params} /></SectionGate>;
+}
+
+function QuoteEditor({ params }: { params: { id: string } }) {
   const router = useRouter();
   const work = canWork(getBusiness()); // a viewer reads and downloads only
   const [doc, setDoc] = useState<QuoteDoc | null>(null);
@@ -62,10 +66,11 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
   const [copied, setCopied] = useState(false);
   const [shownLink, setShownLink] = useState<string | null>(null); // when the browser wouldn't copy it
   useEffect(() => { if (v2) fetchWhatsAppOn().then(setWa, () => {}); }, [v2]);
-  // An approved quotation's invoice (Invoices, paid).
+  // An approved quotation's invoice (Invoices, paid, and the Invoices feature).
+  const invoices = v2 && hasModule(getBusiness(), "invoices");
   const [invOn, setInvOn] = useState(false);
   const [invoicing, setInvoicing] = useState<QuoteRow | null>(null);
-  useEffect(() => { if (v2) fetchSubscription().then((s) => setInvOn(hasFeature(s, "invoices")), () => {}); }, [v2]);
+  useEffect(() => { if (invoices) fetchSubscription().then((s) => setInvOn(hasFeature(s, "invoices")), () => {}); }, [invoices]);
   const pre = useQuotePrefill(); // a new quotation made from a lead or a bill
   // Undo: earlier versions of the quotation (a burst of typing = one step; a
   // removed or added row always its own). Ctrl+Z outside a text box too.
@@ -295,7 +300,7 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
             </button>
           )}
           {row && work && <button type="button" onClick={() => router.push(`/dashboard/quotes/new?from=${row.id}`)} className={ghost}>Copy</button>}
-          {row && work && <button type="button" onClick={() => void remove()} disabled={busy !== null} className={ghost + " text-red-600"}>Delete</button>}
+          {row && work && (canRemoveAny(getBusiness()) || (row.status === "draft" && !!row.created_by_member && row.created_by_member === getBusiness()?.member?.id)) && <button type="button" onClick={() => void remove()} disabled={busy !== null} className={ghost + " text-red-600"}>Delete</button>}
           {row && v2 && (
             <>
               {shownLink && <input readOnly autoFocus value={shownLink} onFocus={(e) => e.target.select()} className={input + " w-[240px]"} />}
@@ -305,7 +310,7 @@ export default function QuoteEditor({ params }: { params: { id: string } }) {
               <WhatsAppButton on={wa} busy={busy === "wa"} onClick={() => void shareWa()} className="px-2" />
             </>
           )}
-          {row && v2 && row.status === "accepted" && (planLocked(getBusiness(), "flow") ? (
+          {row && invoices && row.status === "accepted" && (planLocked(getBusiness(), "flow") ? (
             <LockedAction label="Invoice" why={PLAN_LOCKED_MSG} onClick={() => showPlanLock("Connected flow", "ultra")}
               className={`${ghost} inline-flex items-center gap-1.5 text-text-muted`} />
           ) : (

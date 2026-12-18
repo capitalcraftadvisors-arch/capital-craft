@@ -43,7 +43,8 @@ export type Business = {
   // An EPC staff login (0119) — the person signed in to this company; null /
   // absent = the company's owner. AuthGuard refreshes it (role / modules) on
   // every page; lib/epc-roles reads it.
-  member?: { id: string; name: string; role: "ADMIN" | "SALES" | "VIEWER" | "SITE"; modules: string[] } | null;
+  // sees_all (0162): everyone's work, else only their own.
+  member?: { id: string; name: string; role: "CEO" | "ADMIN" | "SALES" | "VIEWER" | "SITE"; modules: string[]; sees_all?: boolean } | null;
   // The hidden demo EPC (0081) — Partner Portal v2 is switched on here first (lib/epc-roles portalV2).
   is_demo?: boolean;
   // Partner Portal v2 switched on for this EPC by CC (epc_subscriptions.portal_v2, 0133; AuthGuard reads it).

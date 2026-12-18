@@ -21,6 +21,7 @@ type LoanCategory =
   // Post-first-disbursement completion docs (migration 0043). Shared slots —
   // uploaded by either the admin (on behalf) or the EPC.
   | "completion_invoice" | "completion_plant_photo" | "completion_report"
+  | "completion_dcr"   // 2nd-tranche DCR certificate (0163)
   | "completion_other" // 2nd-tranche "Additional documents" (0137)
   // Tranche-1 admin docs (migration 0056).
   | "feasibility_report" | "mmr_advance_receipt";

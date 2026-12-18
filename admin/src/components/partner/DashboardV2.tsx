@@ -4,8 +4,9 @@
 // (they go straight to their projects). Top to bottom: Add lead / New quotation / EMI
 // calculator / Apply for loan + the period; the business summary (5 equal tiles);
 // then equal cards, two a row: the sales pipeline, today's follow-ups, customer
-// payments due (WhatsApp reminder, paid), insurance due, lead owners (Owner /
-// Manager) and the relationship managers. Lists scroll inside their card.
+// payments due (WhatsApp reminder, paid), insurance due, lead owners (whoever sees
+// everyone's work) and the relationship managers. Lists scroll inside their card.
+// A card or button shows only with its feature (lib/epc-roles hasModule).
 // What needs attention lives in Loan → Document pending (its red count); the cash
 // vs loan split and the loan summary are gone (the user, 11/12/2026).
 // One read per period (lib/dashboard-v2 → epc_dashboard, 0130) that the database
@@ -18,7 +19,7 @@ import WhatsAppButton from "@/components/partner/WhatsAppButton";
 import { NAVY_ACCENT } from "@/components/partner/PartnerShell";
 import { getBusiness, loanAccess, loanLocked, insuranceAccess } from "@/lib/auth";
 import { showLoanReview } from "@/components/partner/PlanLock";
-import { canManageOrg, canWork, hasModule } from "@/lib/epc-roles";
+import { canWork, hasModule, seesAll } from "@/lib/epc-roles";
 import { fetchSubscription, hasFeature } from "@/lib/subscription";
 import { remindPayment } from "@/lib/project-payments";
 import { notify } from "@/lib/notify";
@@ -127,7 +128,8 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
   const router = useRouter();
   const go = (href: string) => router.push(href);
   const me = getBusiness();
-  const work = canWork(me), manage = canManageOrg(me);
+  const work = canWork(me), all = seesAll(me);
+  const leads = hasModule(me, "leads"), projects = hasModule(me, "projects");
   const seeLoans = loanAccess(me) && hasModule(me, "loans");
   const lockedLoans = loanLocked(me) && hasModule(me, "loans");
   const seeIns = insuranceAccess(me) && hasModule(me, "insurance");
@@ -153,7 +155,7 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
   // WhatsApp (paid) — read only when there is a payment to remind about.
   const [wa, setWa] = useState(false);
   const hasDue = !!data?.payments_due.length;
-  useEffect(() => { if (hasDue && work) fetchSubscription().then((s) => setWa(hasFeature(s, "whatsapp")), () => {}); }, [hasDue, work]);
+  useEffect(() => { if (hasDue && work && projects) fetchSubscription().then((s) => setWa(hasFeature(s, "whatsapp")), () => {}); }, [hasDue, work, projects]);
   const [reminding, setReminding] = useState<string | null>(null);
   async function remind(p: PaymentDueRow) {
     setReminding(p.id);
@@ -181,12 +183,12 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
 
   const p = d?.pipeline;
   const funnel: { rows: { label: string; n: number; amount?: number; open: () => void }[]; color: string }[] = [
-    { color: NAVY_ACCENT, rows: [
+    ...(leads ? [{ color: NAVY_ACCENT, rows: [
       { label: "Leads", n: p?.leads ?? 0, open: () => go("/dashboard/leads") },
       { label: LEAD_STATUS_LABEL.contacted, n: p?.contacted ?? 0, open: () => go("/dashboard/leads?f=contacted") },
       { label: LEAD_STATUS_LABEL.quoted, n: p?.quoted ?? 0, open: () => go("/dashboard/leads?f=quoted") },
       { label: LEAD_STATUS_LABEL.won, n: p?.won ?? 0, open: () => go("/dashboard/leads?f=won") },
-    ] },
+    ] }] : []),
     ...(seeLoans ? [{ color: "#178a5c", rows: [
       { label: "Loans filed", n: p?.loans_filed ?? 0, open: () => onLoans("all") },
       { label: "Approved", n: p?.approved ?? 0, open: () => onLoans("approved") },
@@ -206,7 +208,7 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
       {/* Start something (left) + the period (right) */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-4">
         <div className="flex flex-wrap items-center gap-3 flex-1">
-          {work && (
+          {work && leads && (
             <button type="button" onClick={() => go("/dashboard/leads?new=1")}
               className={`${BTN} text-white shadow-sm hover:brightness-110`} style={{ background: NAVY_ACCENT }}>
               <Svg size={16} w={2.4}>{I.plus}</Svg>
@@ -233,8 +235,8 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
       {failed && <p role="alert" className="text-[13px] text-red-600">Couldn&apos;t load your dashboard. Please refresh.</p>}
 
       <div className={["flex flex-col gap-8 transition-opacity", loading && d ? "opacity-60" : ""].join(" ")}>
-        {/* Business summary — five equal tiles */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-5">
+        {/* Business summary — five equal tiles (the projects' figures) */}
+        {projects && <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-5">
           {tiles.map((t) => (
             <button key={t.label} type="button" onClick={t.onClick}
               className="flex flex-col justify-between h-[132px] rounded-2xl bg-white border border-line p-5 text-left transition-all duration-150 hover:shadow-md hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy">
@@ -245,11 +247,11 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
               <span className={`font-display text-[26px] font-bold tabular-nums truncate ${t.tone}`}>{t.value}</span>
             </button>
           ))}
-        </div>
+        </div>}
 
         {/* Equal cards, two a row */}
         <div className="grid gap-8 lg:grid-cols-2">
-          <Card title="Sales pipeline" icon={I.funnel}>
+          {funnel.length > 0 && <Card title="Sales pipeline" icon={I.funnel}>
             <div className="flex flex-col gap-4">
               {funnel.map((g, gi) => {
                 const max = Math.max(1, ...g.rows.map((r) => r.n));
@@ -274,9 +276,9 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
                 );
               })}
             </div>
-          </Card>
+          </Card>}
 
-          <Card title="Today's follow-ups" icon={I.phone} count={d?.followups_today.length} onTitle={() => go("/dashboard/leads?f=due")}>
+          {leads && <Card title="Today's follow-ups" icon={I.phone} count={d?.followups_today.length} onTitle={() => go("/dashboard/leads?f=due")}>
             {waiting ?? (d!.followups_today.length === 0 ? <Empty text="No follow-ups due." /> : (
               <ul className="flex flex-col gap-1.5">
                 {d!.followups_today.map((f) => (
@@ -286,7 +288,7 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
                     <span className="min-w-0 flex-1">
                       <span className="block text-[13.5px] font-semibold text-navy-ink truncate">{f.name}</span>
                       <span className="block text-[12px] text-text-muted truncate">
-                        {[f.mobile ? `+91 ${f.mobile}` : null, manage ? f.owner : null].filter(Boolean).join(" · ")}
+                        {[f.mobile ? `+91 ${f.mobile}` : null, all ? f.owner : null].filter(Boolean).join(" · ")}
                       </span>
                     </span>
                     <span className={`shrink-0 px-2.5 py-1 text-[12px] font-semibold whitespace-nowrap ${f.follow_up_at < today ? "text-red-600" : "text-amber-700"}`}>
@@ -296,9 +298,9 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
                 ))}
               </ul>
             ))}
-          </Card>
+          </Card>}
 
-          <Card title="Customer payments due" icon={I.wallet} id="cc-payments-due" count={d?.payments_due.length}>
+          {projects && <Card title="Customer payments due" icon={I.wallet} id="cc-payments-due" count={d?.payments_due.length}>
             {waiting ?? (d!.payments_due.length === 0 ? <Empty text="No payments due." /> : (
               <ul className="flex flex-col gap-1.5">
                 {d!.payments_due.map((r) => (
@@ -325,7 +327,7 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
                 ))}
               </ul>
             ))}
-          </Card>
+          </Card>}
 
           {seeIns && (
             <Card title="Insurance due" icon={I.shield} count={d?.insurance_due.length} onTitle={() => onInsurance(true)}>
@@ -354,7 +356,7 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
             </Card>
           )}
 
-          {manage && !!d?.lead_owners.length && (
+          {all && leads && !!d?.lead_owners.length && (
             <Card title="Lead owners" icon={I.users}>
               <table className="w-full text-[13.5px]">
                 <thead className="sticky top-0 bg-white">

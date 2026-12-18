@@ -11,7 +11,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { NAVY } from "@/components/partner/PartnerShell";
+import { NAVY, SectionGate } from "@/components/partner/PartnerShell";
 import NewQuoteChooser from "@/components/partner/NewQuoteChooser";
 import BillToQuote from "@/components/partner/BillToQuote";
 import LockedAction from "@/components/partner/LockedAction";
@@ -29,7 +29,7 @@ import { customerDocBody, customerFormHref, fetchCustomerQuoteRows, fetchCustome
 import { fmtDate } from "@/lib/dates";
 import { fmtRupees } from "@/lib/money";
 import { getBusiness } from "@/lib/auth";
-import { canWork, portalV2 } from "@/lib/epc-roles";
+import { canWork, hasModule, portalV2 } from "@/lib/epc-roles";
 import { fetchSubscription, fetchWhatsAppOn, hasFeature } from "@/lib/subscription";
 import { whatsAppQuote } from "@/lib/wa-share";
 import { notify } from "@/lib/notify";
@@ -42,7 +42,11 @@ const CUSTOMER_PILL = QUOTE_STATUS_PILL.draft; // the neutral grey: a customer q
 // A customer quotation has no status: it counts under All only.
 const isStatus = (r: Row, k: QuoteStatus | "all") => k === "all" || (r.kind !== "customer" && r.status === k);
 
-export default function QuotesList() {
+export default function QuotesPage() {
+  return <SectionGate section="quotation"><QuotesList /></SectionGate>;
+}
+
+function QuotesList() {
   const router = useRouter();
   const me = getBusiness();
   const work = canWork(me);
@@ -75,10 +79,11 @@ export default function QuotesList() {
   const v2 = portalV2(me);
   const [wa, setWa] = useState(false);
   useEffect(() => { if (v2) fetchWhatsAppOn().then(setWa, () => {}); }, [v2]);
-  // Invoices (paid): an approved quotation's invoice, its details filled in from the quotation.
+  // Invoices (paid, and the Invoices feature): an approved quotation's invoice, its details filled in from the quotation.
+  const invoices = v2 && work && hasModule(me, "invoices");
   const [invOn, setInvOn] = useState(false);
   const [invoicing, setInvoicing] = useState<{ quote: QuoteRow; start: InvoiceStart } | null>(null);
-  useEffect(() => { if (v2 && work) fetchSubscription().then((s) => setInvOn(hasFeature(s, "invoices")), () => {}); }, [v2, work]);
+  useEffect(() => { if (invoices) fetchSubscription().then((s) => setInvOn(hasFeature(s, "invoices")), () => {}); }, [invoices]);
   async function invoice(r: QuoteRow) {
     setBusy(`inv:${r.id}`);
     try { setInvoicing({ quote: r, start: invoiceStartOfQuote((await fetchQuote(r.id)).doc, r.total) }); }
@@ -198,7 +203,7 @@ export default function QuotesList() {
                   </td>
                   <td className="px-4 py-3 text-text-mid whitespace-nowrap">{r.created_by?.name || ownerName}</td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">
-                    {v2 && work && r.kind !== "customer" && r.status === "accepted" && <PaidButton on={invOn} busy={busy === `inv:${r.id}`} label="Invoice" onClick={() => void invoice(r)} className="mr-4" />}
+                    {invoices && r.kind !== "customer" && r.status === "accepted" && <PaidButton on={invOn} busy={busy === `inv:${r.id}`} label="Invoice" onClick={() => void invoice(r)} className="mr-4" />}
                     {v2 && r.kind === "standard" && <WhatsAppButton on={wa} busy={busy === `wa:${r.id}`} onClick={() => void share(r.id)} className="mr-4" />}
                     <button type="button" onClick={(e) => { e.stopPropagation(); void download(r); }} disabled={busy === r.id}
                       className="text-[13px] font-semibold text-navy hover:underline disabled:opacity-60 whitespace-nowrap">

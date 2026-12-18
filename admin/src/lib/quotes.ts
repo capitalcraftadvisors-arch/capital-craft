@@ -25,8 +25,9 @@ export type QuoteRow = {
   customer_name: string; customer_mobile: string | null; kw: number | null;
   quote_date: string; valid_till: string | null; total: number; net: number | null; created_at: string;
   created_by: { name: string } | null;   // the staff member (0119); null = the owner
+  created_by_member: string | null;
 };
-const LIST_COLS = "id, kind, quote_no, status, segment, customer_name, customer_mobile, kw, quote_date, valid_till, total, net, created_at, " +
+const LIST_COLS = "id, kind, quote_no, status, segment, customer_name, customer_mobile, kw, quote_date, valid_till, total, net, created_at, created_by_member, " +
   "created_by:epc_members!epc_quotes_created_by_member_fk(name)";
 // Per person (a staff login sees its own set — RLS), so the cache key carries the member too.
 const listKey = () => `quotes.${getBusiness()?.id ?? ""}.${getBusiness()?.member?.id ?? ""}`;
@@ -103,8 +104,9 @@ export async function setQuoteStatus(id: string, status: QuoteStatus) {
 }
 
 export async function deleteQuote(id: string) {
-  const { error } = await supabase().from("epc_quotes").delete().eq("id", id);
+  const { data, error } = await supabase().from("epc_quotes").delete().eq("id", id).select("id");
   if (error) throw error;
+  if (!data?.length) throw new Error("You can't delete this quotation.");
   invalidate(listKey());
 }
 

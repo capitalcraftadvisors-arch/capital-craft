@@ -18,7 +18,7 @@ import { input, decimal, Field } from "@/components/quotation/form-kit";
 import DateField from "@/components/ui/DateField";
 import Modal, { OVERLAY } from "@/components/ui/Modal";
 import { getBusiness } from "@/lib/auth";
-import { canManageOrg, isSiteStaff, portalV2 } from "@/lib/epc-roles";
+import { canRemoveAny, hasModule, portalV2 } from "@/lib/epc-roles";
 import { fetchSubscription, hasFeature, lockedMsg, planOn } from "@/lib/subscription";
 import { showPlanLock } from "@/components/partner/PlanLock";
 import { fetchKyc, fetchOrgSettings } from "@/lib/org-settings";
@@ -244,8 +244,9 @@ export function CancelInvoice({ invoice, onDone, onClose }: { invoice: InvoiceRo
 export default function ProjectInvoices({ project, canIssue }: { project: ProjectRow; canIssue: boolean }) {
   const me = getBusiness();
   const installed = PROJECT_STAGES.indexOf(project.stage) >= PROJECT_STAGES.indexOf("installation_done");
-  const show = portalV2(me) && !isSiteStaff(me) && installed; // invoices exist only from Installation done
-  const manage = canManageOrg(me);
+  // The Invoices feature (never Site staff); invoices exist only from Installation done.
+  const show = portalV2(me) && hasModule(me, "invoices") && installed;
+  const manage = canRemoveAny(me); // cancels an invoice
   const [rows, setRows] = useState<InvoiceRow[] | null>(null);
   const [on, setOn] = useState(false);
   const [form, setForm] = useState<{ start: Partial<InvoiceStart>; replaces: InvoiceRow | null } | null>(null);

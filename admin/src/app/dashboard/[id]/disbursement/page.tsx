@@ -11,7 +11,7 @@
 // trg_disbursement_admin_only rejects any non-admin write to the disbursement
 // columns, so an EPC can't set them through the API either.
 //
-// Send (0138): once all 5 are in, the EPC sends them to Capital Craft and they
+// Send (0138): once all 6 are in, the EPC sends them to Capital Craft and they
 // LOCK — like a submitted loan application. The team reopens chosen documents
 // with Message to EPC; the EPC replaces them and sends again (locked again).
 

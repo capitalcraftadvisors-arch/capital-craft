@@ -28,6 +28,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import AuthGuard from "@/components/AuthGuard";
+import { SectionGate } from "@/components/partner/PartnerShell";
 import { authHeaders, getBusiness } from "@/lib/auth";
 import { fetchEpcName } from "@/lib/epc-name";
 import { hydrateLoanForm } from "@/lib/loan-form";
@@ -82,7 +83,7 @@ const AMOUNT_FIELDS = new Set(["loan_amount_required"]);
 export default function EpcLoanChatPage() {
   return (
     <AuthGuard allow={["approved"]}>
-      <ChatInner />
+      <SectionGate section="loans"><ChatInner /></SectionGate>
     </AuthGuard>
   );
 }

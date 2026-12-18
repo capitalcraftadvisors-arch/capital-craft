@@ -50,7 +50,8 @@ export type Insights = {
 };
 
 const TTL = 15 * 60_000;
-const key = (p: InsightsPeriod) => `insights.${getBusiness()?.id ?? ""}.${p ?? "all"}`;
+// Per login (the company and the staff member): two logins of a company in one tab never share figures.
+const key = (p: InsightsPeriod) => `insights.${getBusiness()?.id ?? ""}.${getBusiness()?.member?.id ?? ""}.${p ?? "all"}`;
 
 // The period picked last (kept while the tab is open, so every insights page opens on it).
 let lastPeriod: InsightsPeriod = 12;

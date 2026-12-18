@@ -154,14 +154,17 @@ export function displayAmount(loan: {
 
 // ── The 2nd-tranche (completion) documents ──────────────────────────────────
 // ONE list for the upload slots, the lender email, the lock (0138) and the rows
-// the team can reopen with Message to EPC. The 5 are required (the n/5 count);
+// the team can reopen with Message to EPC. The 6 are required (the n/6 count);
 // the "Additional documents" (0137) are optional and never counted.
+// The DCR certificate (Domestic Content Requirement of the solar modules) is taken
+// from 18/12/2026 (the user; 0163).
 export const COMPLETION_DOCS = [
   { category: "completion_invoice",        label: "Final invoice" },
   { category: "completion_panel_photo",    label: "Customer with panel" },
   { category: "completion_inverter_photo", label: "Customer with inverter" },
   { category: "completion_meter_photo",    label: "Customer with meter" },
   { category: "completion_report",         label: "Completion report" },
+  { category: "completion_dcr",            label: "DCR certificate" },
 ] as const;
 export type CompletionCategory = typeof COMPLETION_DOCS[number]["category"];
 export const COMPLETION_CATEGORIES: readonly CompletionCategory[] = COMPLETION_DOCS.map((d) => d.category);

@@ -57,6 +57,7 @@ const LOAN_CATEGORY_LABEL: Record<string, string> = {
   disbursement_advice: "Disbursement advice", feasibility_report: "Feasibility report", mmr_advance_receipt: "Advance receipt",
   completion_invoice: "Completion invoice", completion_report: "Completion report", completion_plant_photo: "Plant photo",
   completion_panel_photo: "Panel photo", completion_inverter_photo: "Inverter photo", completion_meter_photo: "Meter photo",
+  completion_dcr: "DCR certificate",
   other: "Other document",
 };
 function pretty(c: string): string {
@@ -67,12 +68,12 @@ function pretty(c: string): string {
 // ── Server: the vault's files (read with the caller's token — RLS decides) ────
 /** A file before it is signed / zipped. */
 export type VaultEntry = Omit<VaultFile, "url"> & { path: string; mime: string | null };
-/** Who is asking (from the login token). manager = Owner / Admin (deletes any project document). */
+/** Who is asking (from the login token). manager = Owner / CEO / Manager (deletes any project document). */
 export type VaultViewer = { site: boolean; manager: boolean; memberId: string | null };
 /** The viewer from the login token's claims (the database checks the role again, live). */
 export const vaultViewer = (c: Pick<JwtClaims, "business_type" | "member_id" | "member_role">): VaultViewer => ({
   site: c.member_role === "SITE",
-  manager: c.business_type !== "admin" && (!c.member_id || c.member_role === "ADMIN"),
+  manager: c.business_type !== "admin" && (!c.member_id || c.member_role === "CEO" || c.member_role === "ADMIN"),
   memberId: c.member_id ?? null,
 });
 
@@ -168,7 +169,7 @@ export async function addVaultDoc(projectId: string, files: VaultFile[], categor
   return next;
 }
 
-/** Deletes a project document (RLS: Owner / Admin, or whoever added it); returns the list without it. */
+/** Deletes a project document (RLS: Owner / CEO / Manager, or whoever added it); returns the list without it. */
 export async function removeVaultDoc(projectId: string, files: VaultFile[], id: string): Promise<VaultFile[]> {
   await json(await fetch(`/api/document/${id}?in=project`, { method: "DELETE", headers: authHeaders() }), "Couldn't delete the document.");
   const next = files.filter((f) => f.id !== id);

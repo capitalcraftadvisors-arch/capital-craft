@@ -1,6 +1,6 @@
 // POST /api/epc/quotes/<id>/proposal — a public proposal link for a saved
-// quotation (Partner Portal v2, epc_proposals 0129): the Owner, a Manager or
-// Sales. Builds the PDF (lib/quote-pdf-server), keeps it in private Cloud
+// quotation (Partner Portal v2, epc_proposals 0129): the Owner, a CEO, a Manager
+// or Sales. Builds the PDF (lib/quote-pdf-server), keeps it in private Cloud
 // Storage (proposals/<business>/<token>.pdf) and adds the proposal row with what
 // the customer sees (the snapshot) — with the caller's token, so RLS decides who
 // may. Returns the link to the customer's page (/p/<token>).

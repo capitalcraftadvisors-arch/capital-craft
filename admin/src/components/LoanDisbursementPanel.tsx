@@ -39,7 +39,7 @@ import { askConfirm } from "@/lib/confirm";
 import {
   remainingAmount, DISBURSEMENT_WINDOW_DAYS,
   FIRST_CHARGES, firstCharges, type FirstChargeKey,
-  completionLabel, tranche2Lock,
+  COMPLETION_CATEGORIES, completionLabel, tranche2Lock,
 } from "@/lib/disbursement";
 
 type Loan = Record<string, any>;
@@ -72,9 +72,9 @@ export default function LoanDisbursementPanel({
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [docsUploaded, setDocsUploaded] = useState(0);
-  // Completion set is 5 (invoice + 3 geo photos + report); the docs section
-  // reports the live total via onCountChange, this is just the pre-load default.
-  const [docsTotal, setDocsTotal] = useState(5);
+  // The completion set (COMPLETION_DOCS); the docs section reports the live total
+  // via onCountChange, this is just the pre-load default.
+  const [docsTotal, setDocsTotal] = useState(COMPLETION_CATEGORIES.length);
   // Tranche-1 docs (Feasibility + MMR / Advance receipt) gate the 1st disbursement.
   const [t1Uploaded, setT1Uploaded] = useState(0);
   const [t1Total, setT1Total] = useState(0);

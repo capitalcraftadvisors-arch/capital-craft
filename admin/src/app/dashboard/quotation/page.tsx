@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import AuthGuard from "@/components/AuthGuard";
 import BackHeader from "@/components/PartnerBackHeader";
+import { SectionGate } from "@/components/partner/PartnerShell";
 import { authHeaders } from "@/lib/auth";
 import { fmtDateIST } from "@/lib/dates";
 import { computeCentralSubsidy, stateSubsidyFor } from "@/lib/emi";
@@ -55,7 +56,7 @@ const EMPTY: Form = {
 export default function QuotationBuilderPage() {
   return (
     <AuthGuard allow={["approved"]}>
-      <Builder />
+      <SectionGate section="quotation"><Builder /></SectionGate>
     </AuthGuard>
   );
 }

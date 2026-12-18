@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import AuthGuard from "@/components/AuthGuard";
 import LoginWelcome from "@/components/LoginWelcome";
-import PartnerShell, { PARTNER_SECTIONS, planLockedTab, type PartnerSection } from "@/components/partner/PartnerShell";
+import PartnerShell, { PARTNER_SECTIONS, planLockedTab, sectionAllowed, type PartnerSection } from "@/components/partner/PartnerShell";
 import { PlanLockedPanel } from "@/components/partner/PlanLock";
 import InsightsSection, { INSIGHT_VIEWS, type InsightsView } from "@/components/partner/insights/InsightsSection";
 import { authHeaders, getBusiness, greetingName, loanAccess, loanLocked, insuranceAccess } from "@/lib/auth";
@@ -79,7 +79,9 @@ function DashboardInner() {
   const canInsurance = insuranceAccess(me) && hasModule(me, "insurance");
   const work = canWork(me);
   const v2 = portalV2(me);
-  const [section, setSection] = useState<Section>("home");
+  const [picked, setSection] = useState<Section>("home");
+  // A section this person doesn't have (their features, lib/epc-roles) shows the dashboard.
+  const section: Section = sectionAllowed(me, picked) ? picked : "home";
   // The filter a section opens with (a v2 dashboard tile); the menu opens it unfiltered.
   const [loanFilter, setLoanFilter] = useState<FilterKey>("all");
   const [insFilter, setInsFilter] = useState<InsFilter>("all");
@@ -101,7 +103,9 @@ function DashboardInner() {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     const s = q.get("s") as Section | null;
-    if (s && PARTNER_SECTIONS.includes(s)) setSection(s);
+    if (!s || !PARTNER_SECTIONS.includes(s)) return;
+    if (!sectionAllowed(getBusiness(), s)) { window.history.replaceState(null, "", "/dashboard"); return; }
+    setSection(s);
     if (s === "customers" && (q.has("edit") || q.has("new"))) {
       setCustomerForm({ id: q.get("edit") });
       window.history.replaceState(null, "", "/dashboard?s=customers");
@@ -165,7 +169,7 @@ function DashboardInner() {
             onLoans={(f) => { setLoanFilter(f); show("loans"); }}
             onInsurance={(due) => { setInsFilter(due ? "renewal" : "all"); show("insurance"); }}
             onRenew={() => void startInsurance()} renewing={insBusy}
-            onEmi={planOn(me) ? () => show("emi") : undefined} />
+            onEmi={planOn(me) && sectionAllowed(me, "emi") ? () => show("emi") : undefined} />
         )}
         {section === "home" && !v2 && (
           <HomeSection loans={rows} loading={loading} attnCount={attnCount}
