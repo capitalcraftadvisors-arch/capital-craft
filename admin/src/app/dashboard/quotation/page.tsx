@@ -17,7 +17,7 @@ import { SectionGate } from "@/components/partner/PartnerShell";
 import { authHeaders } from "@/lib/auth";
 import { fmtDateIST } from "@/lib/dates";
 import { computeCentralSubsidy, stateSubsidyFor } from "@/lib/emi";
-import { fetchQuoteTemplate, forgetQuoteTemplate, type QuoteTemplate } from "@/lib/quotation-template";
+import { fetchQuoteTemplate, forgetQuoteTemplate, isFlowV3, type QuoteTemplate } from "@/lib/quotation-template";
 import { customOf, fetchQuote, saveCustomQuote, type CustomQuote } from "@/lib/quotes";
 import { notify } from "@/lib/notify";
 import { customState } from "@/lib/custom-template";
@@ -30,7 +30,7 @@ import {
 } from "@/components/quotation/form-kit";
 import {
   MODULE_BRANDS, INVERTER_BRANDS, ROOF_TYPES, MOUNTS_BY_ROOF,
-  ACDB_DCDB_OPTIONS, CABLE_OPTIONS, BATTERY_OPTIONS, SYSTEM_TYPES, BRAND_FIELDS, BIJLEE, SARVATRA,
+  ACDB_DCDB_OPTIONS, CABLE_OPTIONS, BATTERY_OPTIONS, SYSTEM_TYPES, BRAND_FIELDS, BIJLEE,
   SARVATRA_ENERGY, SARVATRA_ENERGY_BOQ, boqField, sarvatraEnergyBoq, sarvatraEnergyTotals, RVS, RVS_BOM, rvsBom, rvsFigures, rvsNoSubsidy,
   POTALIYA, POTALIYA_BOM, potaliyaBom, potaliyaFigures, BANSHIGOVIND, BANSHIGOVIND_MATERIAL, banshigovindLine, STANDARD,
   type BoqRow, type Segment, type BoqCells, type BoqColumn,
@@ -77,15 +77,14 @@ function Builder() {
       setSaved(c ? { id: row.id, segment: row.segment, state: c.state } : null);
     }, () => setFailed(true));
   }, []);
-  const customers = tpl?.storage_path === SARVATRA.key;
+  const v3 = isFlowV3(tpl); // flow v3 (Sustera) makes its quotations on Quotations
   // No custom template, or it's locked (ready but not unlocked yet) →
   // Quotations, whose "New quotation" says so.
   const locked = !!tpl && customState(tpl) === "locked";
   useEffect(() => {
-    if (customers) router.replace("/dashboard");
-    else if (tpl === null || locked) router.replace("/dashboard/quotes");
+    if (v3 || tpl === null || locked) router.replace("/dashboard/quotes");
     else if (tpl) markCustomTemplateSeen(tpl);
-  }, [customers, tpl, locked, router]);
+  }, [v3, tpl, locked, router]);
   if (failed) {
     return (
       <div className="min-h-screen bg-bg-soft">
@@ -94,7 +93,7 @@ function Builder() {
       </div>
     );
   }
-  if (!tpl || customers || locked || saved === undefined) return null;
+  if (!tpl || v3 || locked || saved === undefined) return null;
   if (tpl.storage_path === BIJLEE.key) return <BijleeForm serialNext={tpl.serial_next} saved={saved} />;
   if (tpl.storage_path === SARVATRA_ENERGY.key) return <SarvatraEnergyForm serialNext={tpl.serial_next} saved={saved} />;
   if (tpl.storage_path === RVS.key) return <RvsForm saved={saved} />;

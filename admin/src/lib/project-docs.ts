@@ -6,14 +6,14 @@
 // papers (the loan's documents, an invoice copy).
 //
 // One database read builds the list (vaultEntries — shared by the server routes:
-// /api/epc/project-docs signs it, /api/epc/project-zip zips it). The portal keeps
-// the list a few minutes in the tab and updates it in place after an upload or a
-// delete — never a re-read.
+// /api/epc/project-docs signs it, /api/epc/project-zip zips it). The project
+// window holds the list and keeps the tab's copy in step after an upload, a
+// delete or a new photo — never a re-read.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { JwtClaims } from "./jwt";
 import { authHeaders, getBusiness } from "./auth";
-import { getCached, setCached } from "./list-cache";
+import { getCached, setCached, updateCached } from "./list-cache";
 import { fmtDateIST } from "./dates";
 import { LOAN_PATH_COLUMNS } from "./loan-doc-checklist";
 import { openWhatsApp } from "./wa-link";
@@ -21,25 +21,58 @@ import type { ProjectRow } from "./projects";
 
 export type VaultGroup = "Site photos" | "Project documents" | "Loan documents";
 export const VAULT_GROUPS: VaultGroup[] = ["Site photos", "Project documents", "Loan documents"];
-/** One file as the portal shows it — url is a 1-hour link; id only for a project document. */
-export type VaultFile = { group: VaultGroup; name: string; url: string; id?: string; deletable: boolean };
+/** One file as the portal shows it — url is a 1-hour link; id and category only for a project document. */
+export type VaultFile = { group: VaultGroup; name: string; url: string; id?: string; category?: string; deletable: boolean };
 
-export type ProjectDocCategory = "agreement" | "net_metering" | "discom_approval" | "invoice_copy" | "other";
+export type ProjectDocCategory = "agreement" | "design" | "net_metering" | "discom_approval" | "commissioning" | "invoice_copy" | "other";
 export const PROJECT_DOC_CATEGORIES: { key: ProjectDocCategory; label: string }[] = [
   { key: "agreement", label: "Agreement" },
+  { key: "design", label: "Design" },
   { key: "net_metering", label: "Net metering" },
   { key: "discom_approval", label: "DISCOM approval" },
+  { key: "commissioning", label: "Commissioning document" },
   { key: "invoice_copy", label: "Invoice copy" },
   { key: "other", label: "Other" },
 ];
 /** Project documents Site staff never see (money). */
 export const MONEY_DOC_CATEGORIES = new Set<string>(["invoice_copy"]);
 export const isProjectDocCategory = (c: string): c is ProjectDocCategory => PROJECT_DOC_CATEGORIES.some((x) => x.key === c);
+/** What a project document may be (the upload route takes these). */
+export const DOC_ACCEPT = "application/pdf,image/jpeg,image/png,image/webp";
 
 /** "Agreement · deed.pdf" — a project document's name in the vault. */
 export function projectDocName(category: string, fileName: string | null | undefined): string {
   const label = PROJECT_DOC_CATEGORIES.find((x) => x.key === category)?.label ?? pretty(category);
   return fileName ? `${label} · ${fileName}` : label;
+}
+
+// ── Photos (epc_projects.photos, 0128; kind 0164) ─────────────────────────────
+/** What a project photo shows (flow v3's stage photos); one without a kind is a site photo. */
+export type PhotoKind = "site" | "inverter" | "panel" | "meter";
+const PHOTO_NAME: Record<PhotoKind, string> = { site: "Site photo", inverter: "Inverter photo", panel: "Panel photo", meter: "Meter photo" };
+export const isPhotoKind = (k: unknown): k is PhotoKind => typeof k === "string" && Object.prototype.hasOwnProperty.call(PHOTO_NAME, k);
+export const photoKindOf = (p: { kind?: string | null }): PhotoKind => (isPhotoKind(p.kind) ? p.kind : "site");
+
+/** The photos oldest first, each with its vault name: "Site photo 2 · <date>", "Inverter photo · <date>". */
+export function namedPhotos<P extends { at?: string | null; kind?: string | null }>(photos: P[]): (P & { name: string })[] {
+  let site = 0;
+  return [...photos].sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? ""))).map((ph) => {
+    const kind = photoKindOf(ph);
+    const name = kind === "site" ? `${PHOTO_NAME.site} ${++site}` : PHOTO_NAME[kind];
+    return { ...ph, name: `${name}${ph.at ? ` · ${fmtDateIST(ph.at)}` : ""}` };
+  });
+}
+
+/** The same name twice in a group ("Rooftop photo") → "Rooftop photo (2)". */
+function numberRepeats<T extends { group: VaultGroup; name: string }>(list: T[]): T[] {
+  const count = new Map<string, number>();
+  for (const e of list) {
+    const k = `${e.group}|${e.name}`;
+    const n = (count.get(k) ?? 0) + 1;
+    count.set(k, n);
+    if (n > 1) e.name = `${e.name} (${n})`;
+  }
+  return list;
 }
 
 // The loan's documents in words: the *_path columns, then the user_application_docs categories.
@@ -77,7 +110,7 @@ export const vaultViewer = (c: Pick<JwtClaims, "business_type" | "member_id" | "
   memberId: c.member_id ?? null,
 });
 
-type Photo = { path: string; at?: string | null };
+type Photo = { path: string; at?: string | null; kind?: string | null };
 type DocRow = { id: string; category: string; storage_path: string; file_name: string | null; mime_type: string | null; created_by_member: string | null; created_at: string };
 type LoanFile = { category: string; storage_path: string; file_name: string | null; mime_type: string | null };
 type Raw = {
@@ -97,15 +130,12 @@ export async function vaultEntries(db: SupabaseClient, projectId: string, who: V
   const p = data as unknown as Raw;
   const out: VaultEntry[] = [];
 
-  const photos = [...(p.photos ?? [])].sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
-  photos.forEach((ph, i) => out.push({
-    group: "Site photos", name: `Site photo ${i + 1}${ph.at ? ` · ${fmtDateIST(ph.at)}` : ""}`, path: ph.path, mime: "image/jpeg", deletable: false,
-  }));
+  for (const ph of namedPhotos(p.photos ?? [])) out.push({ group: "Site photos", name: ph.name, path: ph.path, mime: "image/jpeg", deletable: false });
 
   const docs = [...(p.docs ?? [])].filter((d) => !who.site || !MONEY_DOC_CATEGORIES.has(d.category))
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   for (const d of docs) out.push({
-    group: "Project documents", name: projectDocName(d.category, d.file_name), path: d.storage_path, mime: d.mime_type, id: d.id,
+    group: "Project documents", name: projectDocName(d.category, d.file_name), path: d.storage_path, mime: d.mime_type, id: d.id, category: d.category,
     deletable: who.manager || (!!who.memberId && d.created_by_member === who.memberId),
   });
 
@@ -121,15 +151,7 @@ export async function vaultEntries(db: SupabaseClient, projectId: string, who: V
     for (const f of l.files ?? []) add(LOAN_CATEGORY_LABEL[f.category] ?? pretty(f.category), f.storage_path, f.mime_type);
   }
 
-  // The same name twice in a group ("Rooftop photo") → "Rooftop photo (2)".
-  const count = new Map<string, number>();
-  for (const e of out) {
-    const k = `${e.group}|${e.name}`;
-    const n = (count.get(k) ?? 0) + 1;
-    count.set(k, n);
-    if (n > 1) e.name = `${e.name} (${n})`;
-  }
-  return { customer: p.customer_name ?? "", entries: out };
+  return { customer: p.customer_name ?? "", entries: numberRepeats(out) };
 }
 
 // ── Portal ─────────────────────────────────────────────────────────────────
@@ -152,8 +174,17 @@ export async function fetchVault(projectId: string): Promise<VaultFile[]> {
   return files;
 }
 
-/** Files a document for the project; returns the list with it added. */
-export async function addVaultDoc(projectId: string, files: VaultFile[], category: ProjectDocCategory, file: File): Promise<VaultFile[]> {
+/** The tab's copy follows the window's list (keeping its age: the older links expire first). */
+export const keepVault = (projectId: string, files: VaultFile[]) => updateCached<VaultFile[]>(listKey(projectId), () => files);
+
+/** The list with its photos swapped for `photos` (a photo just added or deleted, with its 1-hour link). */
+export const withPhotos = (files: VaultFile[], photos: { url: string; at?: string | null; kind?: string | null }[]): VaultFile[] => [
+  ...numberRepeats(namedPhotos(photos).map((ph): VaultFile => ({ group: "Site photos", name: ph.name, url: ph.url, deletable: false }))),
+  ...files.filter((f) => f.group !== "Site photos"),
+];
+
+/** Files a document for the project; returns it as the vault lists it. */
+export async function addVaultDoc(projectId: string, category: ProjectDocCategory, file: File): Promise<VaultFile> {
   const fd = new FormData();
   fd.append("file", file);
   fd.append("table", "epc_project_documents");
@@ -164,17 +195,12 @@ export async function addVaultDoc(projectId: string, files: VaultFile[], categor
   if (!r.ok || !j?.ok) {
     throw new Error(j?.error === "unsupported_file_type" ? "Choose a PDF or a photo (JPG or PNG)." : j?.error || "Couldn't upload the document.");
   }
-  const next = [...files, { group: "Project documents" as const, name: projectDocName(category, file.name), url: String(j.url || ""), id: String(j.id), deletable: true }];
-  setCached(listKey(projectId), next);
-  return next;
+  return { group: "Project documents", name: projectDocName(category, file.name), url: String(j.url || ""), id: String(j.id), category, deletable: true };
 }
 
-/** Deletes a project document (RLS: Owner / CEO / Manager, or whoever added it); returns the list without it. */
-export async function removeVaultDoc(projectId: string, files: VaultFile[], id: string): Promise<VaultFile[]> {
+/** Deletes a project document (RLS: Owner / CEO / Manager, or whoever added it). */
+export async function removeVaultDoc(id: string): Promise<void> {
   await json(await fetch(`/api/document/${id}?in=project`, { method: "DELETE", headers: authHeaders() }), "Couldn't delete the document.");
-  const next = files.filter((f) => f.id !== id);
-  setCached(listKey(projectId), next);
-  return next;
 }
 
 /** The whole vault as one ZIP (the caller saves it). */

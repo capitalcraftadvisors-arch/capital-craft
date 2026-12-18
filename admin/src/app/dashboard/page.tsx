@@ -22,10 +22,7 @@ import DashboardV2 from "@/components/partner/DashboardV2";
 import { fetchEpcName, shortEpcName } from "@/lib/epc-name";
 import { supabase } from "@/lib/supabase";
 import { notify } from "@/lib/notify";
-import { fetchQuoteTemplate, type QuoteTemplate } from "@/lib/quotation-template";
-import { SARVATRA } from "@/lib/quotation-brands";
-import CustomerApplications from "@/components/quotation/CustomerApplications";
-import type { CustomerFormOpen } from "@/lib/customer-quotes";
+import { fetchQuoteTemplate, isFlowV3, type QuoteTemplate } from "@/lib/quotation-template";
 import CustomTemplateBanner from "@/components/partner/CustomTemplateBanner";
 import { RMS, lastChangeTs, type AppRow, type FilterKey, type InsFilter, type InsRow } from "./_parts/rows";
 import HomeSection from "./_parts/HomeSection";
@@ -66,10 +63,10 @@ function DashboardInner() {
   const [openCase, setOpenCase] = useState<AppRow | null>(null);
   // Quotations: an EPC with its own builder (an epc_quotation_templates row, RLS
   // scoped) uses it; every other EPC gets the standard saved Quotations.
-  // gozerobils (Sustera Ventures) builds quotations in Customer applications:
-  // "New quotation" opens a new one there (listed in Quotations too, 13/12/2026).
+  // Flow v3 (Sustera Ventures, 19/12/2026): its quotations, PCRs and agreements are
+  // all on Quotations — "New quotation" opens the template choice there.
   const [quoteTpl, setQuoteTpl] = useState<QuoteTemplate | null>(null);
-  const customers = quoteTpl?.storage_path === SARVATRA.key;
+  const v3 = isFlowV3(quoteTpl);
 
   const me = getBusiness();
   // A staff login (0119): its modules narrow the sections; a Viewer only reads.
@@ -85,32 +82,28 @@ function DashboardInner() {
   // The filter a section opens with (a v2 dashboard tile); the menu opens it unfiltered.
   const [loanFilter, setLoanFilter] = useState<FilterKey>("all");
   const [insFilter, setInsFilter] = useState<InsFilter>("all");
-  // Customer applications with a form open (lib/customer-quotes customerFormHref, 13/12/2026):
-  // "New quotation" (?new=1) or a Quotations row (?edit=<id>, whose close returns there).
-  const [customerForm, setCustomerForm] = useState<CustomerFormOpen | null>(null);
   // The section is kept in the address (?s=<section>), so Back from a page opened here returns to it.
-  const show = (s: Section, form: CustomerFormOpen | null = null) => {
-    setSection(s); setCustomerForm(form);
+  const show = (s: Section) => {
+    setSection(s);
     window.history.replaceState(null, "", s === "home" ? "/dashboard" : `/dashboard?s=${s}`);
   };
   const open = (s: Section) => { setLoanFilter("all"); setInsFilter("all"); show(s); };
-  // "New quotation": the company's builder — for Customer applications, a new one open.
-  const newQuotation = () => (customers ? show("customers", { id: null }) : router.push("/dashboard/quotes"));
-  // Closing a Quotations row's form returns to Quotations (the page it came from).
-  const backToQuotes = () => (window.history.length > 1 ? router.back() : router.replace("/dashboard/quotes"));
-  // Opened from another partner page's nav (/dashboard?s=loans). ?new / ?edit are
-  // used once: the address keeps only the section, so Back / refresh don't open the form again.
+  // "New quotation": Quotations — flow v3 with the template choice open (?new=1).
+  const newQuotation = () => router.push(v3 ? "/dashboard/quotes?new=1" : "/dashboard/quotes");
+  // Opened from another partner page's nav (/dashboard?s=loans). The old Customer applications
+  // address (?s=customers, with &new / &edit=<id>) is Quotations now (19/12/2026).
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
+    if (q.get("s") === "customers") {
+      const edit = q.get("edit");
+      router.replace(edit ? `/dashboard/quotes?edit=${encodeURIComponent(edit)}` : q.has("new") ? "/dashboard/quotes?new=1" : "/dashboard/quotes");
+      return;
+    }
     const s = q.get("s") as Section | null;
     if (!s || !PARTNER_SECTIONS.includes(s)) return;
     if (!sectionAllowed(getBusiness(), s)) { window.history.replaceState(null, "", "/dashboard"); return; }
     setSection(s);
-    if (s === "customers" && (q.has("edit") || q.has("new"))) {
-      setCustomerForm({ id: q.get("edit") });
-      window.history.replaceState(null, "", "/dashboard?s=customers");
-    }
-  }, []);
+  }, [router]);
   const [epcName, setEpcName] = useState(() => shortEpcName(me?.contact_name) || greetingName(me));
   useEffect(() => { void fetchEpcName().then(setEpcName); }, []);
 
@@ -157,14 +150,14 @@ function DashboardInner() {
   const lockedTab = planLockedTab(me, section);
 
   return (
-    <PartnerShell active={section} onSection={open} badge={attnCount} quoteTpl={quoteTpl}
+    <PartnerShell active={section} onSection={open} badge={attnCount}
       title={<h1 className="font-display text-[22px] sm:text-[28px] font-bold text-cc-ink">नमस्ते, {epcName}</h1>}>
       <LoginWelcome />
 
       <main className="px-5 sm:px-8 pb-12 pt-3">
         {section === "home" && hasModule(me, "quotes") && <CustomTemplateBanner tpl={quoteTpl} />}
         {section === "home" && v2 && (
-          <DashboardV2 rms={RMS} onCustomers={customers && hasModule(me, "quotes") ? () => show("customers") : undefined}
+          <DashboardV2 rms={RMS} flowV3={v3}
             onQuotation={newQuotation}
             onLoans={(f) => { setLoanFilter(f); show("loans"); }}
             onInsurance={(due) => { setInsFilter(due ? "renewal" : "all"); show("insurance"); }}
@@ -197,10 +190,7 @@ function DashboardInner() {
         {section === "plan" && <PlanSection me={me} />}
         {section === "support" && <SupportSection />}
         {lockedTab && <PlanLockedPanel what={lockedTab.name} need={lockedTab.need} request={lockedTab.built} />}
-        {!lockedTab && planOn(me) && INSIGHT_VIEWS.includes(section as InsightsView) && <InsightsSection view={section as InsightsView} />}
-        {section === "customers" && customers && <CustomerApplications serialNext={quoteTpl.serial_next} whatsapp={!!quoteTpl.unlocked}
-          onSerial={(n) => setQuoteTpl((t) => t && { ...t, serial_next: Math.max(t.serial_next ?? 1, n) })}
-          open={customerForm} onOpenClose={customerForm?.id ? backToQuotes : undefined} />}
+        {!lockedTab && planOn(me) && INSIGHT_VIEWS.includes(section as InsightsView) && <InsightsSection view={section as InsightsView} flowV3={v3} />}
         {section === "documents" && <DocumentsSection loans={rows} insRows={insRows} onOpenMessage={(kind, id) => router.push(`/dashboard/messages/${kind}/${id}`)} />}
       </main>
 

@@ -11,6 +11,8 @@
 // vs loan split and the loan summary are gone (the user, 11/12/2026).
 // One read per period (lib/dashboard-v2 → epc_dashboard, 0130) that the database
 // scopes to the signed-in person's role. Every tile and row opens its list.
+// Flow v3 (Sustera): the lead funnel ends at Quotation sent (no Won); quotations,
+// PCRs and agreements all open Quotations.
 // Also home to the portal's dependency-free Donut (the classic home uses it).
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -116,9 +118,9 @@ function Card({ title, icon, count, onTitle, id, children }: {
 const BTN = "inline-flex items-center gap-2 h-11 px-5 rounded-xl text-[13.5px] font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy focus-visible:ring-offset-2";
 const BTN_SOFT = `${BTN} bg-white border border-navy text-navy hover:bg-navy/[0.06]`;
 
-export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, onInsurance, onRenew, renewing, onEmi }: {
+export default function DashboardV2({ rms, flowV3: v3 = false, onQuotation, onLoans, onInsurance, onRenew, renewing, onEmi }: {
   rms: Rm[];
-  onCustomers?: () => void;              // the company works in Customer applications (gozerobils builder): opens it
+  flowV3?: boolean;                      // flow v3 (lib/quotation-template isFlowV3): Sustera's funnel + its Quotations card
   onQuotation: () => void;               // "New quotation" — the company's quotation builder
   onLoans: (f: LoanFilter) => void;      // the Loans section, filtered
   onInsurance: (due: boolean) => void;   // the Insurance section (due = Due for renewal)
@@ -134,6 +136,7 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
   const lockedLoans = loanLocked(me) && hasModule(me, "loans");
   const seeIns = insuranceAccess(me) && hasModule(me, "insurance");
   const quotes = hasModule(me, "quotes");
+  const toQuotes = () => go("/dashboard/quotes");
 
   const [period, setPeriod] = useState<DashPeriod>(savedPeriod);
   const [data, setData] = useState<Dashboard | null>(null);
@@ -186,8 +189,14 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
     ...(leads ? [{ color: NAVY_ACCENT, rows: [
       { label: "Leads", n: p?.leads ?? 0, open: () => go("/dashboard/leads") },
       { label: LEAD_STATUS_LABEL.contacted, n: p?.contacted ?? 0, open: () => go("/dashboard/leads?f=contacted") },
-      { label: LEAD_STATUS_LABEL.quoted, n: p?.quoted ?? 0, open: () => go("/dashboard/leads?f=quoted") },
-      { label: LEAD_STATUS_LABEL.won, n: p?.won ?? 0, open: () => go("/dashboard/leads?f=won") },
+      // Flow v3: a quoted lead lives in Quotations.
+      ...(v3 ? [
+        { label: LEAD_STATUS_LABEL.follow_up, n: p?.follow_up ?? 0, open: () => go("/dashboard/leads?f=follow_up") },
+        { label: LEAD_STATUS_LABEL.quoted, n: p?.quoted ?? 0, open: toQuotes },
+      ] : [
+        { label: LEAD_STATUS_LABEL.quoted, n: p?.quoted ?? 0, open: () => go("/dashboard/leads?f=quoted") },
+        { label: LEAD_STATUS_LABEL.won, n: p?.won ?? 0, open: () => go("/dashboard/leads?f=won") },
+      ]),
     ] }] : []),
     ...(seeLoans ? [{ color: "#178a5c", rows: [
       { label: "Loans filed", n: p?.loans_filed ?? 0, open: () => onLoans("all") },
@@ -195,11 +204,11 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
       { label: "1st tranche", n: p?.first_tranche ?? 0, open: () => onLoans("approved") },
       { label: "2nd tranche pending", n: p?.second_pending ?? 0, open: () => onLoans("tranche_pending") },
     ] }] : []),
-    // Its quotations are listed in Quotations; PCRs and agreements live in Customer applications (13/12/2026).
-    ...(onCustomers ? [{ color: "#0e7490", rows: [
-      { label: "Customer quotations", n: d?.customer_apps?.quotations ?? 0, amount: d?.customer_apps?.quotations_value ?? 0, open: () => go("/dashboard/quotes") },
-      { label: "PCRs", n: d?.customer_apps?.pcr ?? 0, amount: d?.customer_apps?.pcr_value ?? 0, open: onCustomers },
-      { label: "Agreements", n: d?.customer_apps?.agreements ?? 0, amount: d?.customer_apps?.agreements_value ?? 0, open: onCustomers },
+    // Its quotations, PCRs and agreements are all in Quotations (19/12/2026).
+    ...(v3 && quotes ? [{ color: "#0e7490", rows: [
+      { label: "Customer quotations", n: d?.customer_apps?.quotations ?? 0, amount: d?.customer_apps?.quotations_value ?? 0, open: toQuotes },
+      { label: "PCRs", n: d?.customer_apps?.pcr ?? 0, amount: d?.customer_apps?.pcr_value ?? 0, open: toQuotes },
+      { label: "Agreements", n: d?.customer_apps?.agreements ?? 0, amount: d?.customer_apps?.agreements_value ?? 0, open: toQuotes },
     ] }] : []),
   ];
 
@@ -363,7 +372,7 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
                   <tr className="text-left text-[12px] text-text-muted border-b border-line">
                     <th className="px-3 py-2 font-medium">Owner</th>
                     <th className="px-3 py-2 font-medium text-right">Leads</th>
-                    <th className="px-3 py-2 font-medium text-right">Won</th>
+                    {!v3 && <th className="px-3 py-2 font-medium text-right">Won</th>}
                     <th className="px-3 py-2 font-medium text-right">Follow-ups due</th>
                   </tr>
                 </thead>
@@ -373,7 +382,7 @@ export default function DashboardV2({ rms, onCustomers, onQuotation, onLoans, on
                       className="border-b border-line last:border-0 cursor-pointer hover:bg-bg-soft">
                       <td className="px-3 py-2.5 font-semibold text-navy-ink">{o.name}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{o.leads}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-cc-green font-semibold">{o.won}</td>
+                      {!v3 && <td className="px-3 py-2.5 text-right tabular-nums text-cc-green font-semibold">{o.won}</td>}
                       <td className={`px-3 py-2.5 text-right tabular-nums ${o.due > 0 ? "text-red-600 font-semibold" : "text-text-mid"}`}>{o.due}</td>
                     </tr>
                   ))}

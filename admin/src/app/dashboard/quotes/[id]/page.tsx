@@ -31,6 +31,9 @@ import { fetchSubscription, fetchWhatsAppOn, hasFeature, lockedMsg, PLAN_LOCKED_
 import { showPlanLock } from "@/components/partner/PlanLock";
 import LockedAction from "@/components/partner/LockedAction";
 import { useQuotePrefill, withPrefill } from "@/lib/quote-prefill";
+import { fetchQuoteTemplate, isFlowV3 } from "@/lib/quotation-template";
+import { leadQuoted } from "@/lib/leads";
+import { LeadMoved } from "@/components/partner/NewQuoteChooser";
 import { invoiceStartOfQuote } from "@/lib/invoices";
 import { InvoiceModal } from "@/components/partner/ProjectInvoices";
 import { createProposal, whatsAppProposal } from "@/lib/proposals";
@@ -72,6 +75,10 @@ function QuoteEditor({ params }: { params: { id: string } }) {
   const [invoicing, setInvoicing] = useState<QuoteRow | null>(null);
   useEffect(() => { if (invoices) fetchSubscription().then((s) => setInvOn(hasFeature(s, "invoices")), () => {}); }, [invoices]);
   const pre = useQuotePrefill(); // a new quotation made from a lead or a bill
+  // Flow v3: the lead it is made from, saved with it on the first save (the database
+  // moves the lead to Quotations, 0164), which then says so.
+  const [leadId, setLeadId] = useState<string | null>(null);
+  const [moved, setMoved] = useState<string | null>(null);
   // Undo: earlier versions of the quotation (a burst of typing = one step; a
   // removed or added row always its own). Ctrl+Z outside a text box too.
   const [past, setPast] = useState<QuoteDoc[]>([]);
@@ -111,6 +118,7 @@ function QuoteEditor({ params }: { params: { id: string } }) {
       } else {
         d = newQuoteDoc(sp.get("segment") === "commercial" ? "commercial" : "residential", org);
         if (pre) d = withPrefill(d, pre);
+        if (pre?.lead_id && isFlowV3(await fetchQuoteTemplate().catch(() => null))) setLeadId(pre.lead_id);
         setDirty(true);
       }
       setDoc(d);
@@ -194,9 +202,10 @@ function QuoteEditor({ params }: { params: { id: string } }) {
     if (p) { setError(p); return null; }
     setBusy("save"); setError(null);
     try {
-      const saved = await saveQuote(row?.id ?? null, doc!, row?.status ?? "draft", epcState);
+      const saved = await saveQuote(row?.id ?? null, doc!, row?.status ?? "draft", epcState, row ? null : leadId);
       if (!row) window.history.replaceState(null, "", `/dashboard/quotes/${saved.id}`);
       setRow(saved); setDirty(false);
+      if (!row && leadId) { leadQuoted(leadId); setLeadId(null); setMoved(saved.customer_name); }
       if (announce) notify.success(`Quotation ${saved.quote_no} saved`);
       return saved;
     } catch (e) { setError((e as Error)?.message || "Couldn't save."); return null; }
@@ -328,6 +337,7 @@ function QuoteEditor({ params }: { params: { id: string } }) {
         </div>
       </div>
 
+      {moved !== null && <LeadMoved name={moved} onClose={() => setMoved(null)} />}
       {invoicing && (
         <InvoiceModal projectId={null} quoteId={invoicing.id} kw={invoicing.kw} start={invoiceStartOfQuote(doc, invoicing.total)}
           onIssued={(r) => { setInvoicing(null); notify.success(`Invoice ${r.invoice_no} issued.`); }} onClose={() => setInvoicing(null)} />

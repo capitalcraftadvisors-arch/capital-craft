@@ -21,7 +21,7 @@ type Keyed = { key: string | null; total: number; won: number };
 export type Insights = {
   since: string | null; today: string;
   leads: {
-    total: number; status: Record<LeadStatus, number>;
+    total: number; status: Record<Exclude<LeadStatus, "follow_up">, number> & { follow_up?: number }; // follow_up from 0164
     pipeline_value: number; won_value: number; won_kw: number; followups_due: number;
     by_source: Keyed[]; by_owner: Keyed[]; by_city: Keyed[];
     monthly: { m: string; total: number; won: number }[];

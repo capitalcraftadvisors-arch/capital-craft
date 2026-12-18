@@ -5,8 +5,9 @@
 // its loan's documents, grouped; each opens in a new tab. Whoever may work on the
 // project (canUpload — Site staff too) adds a document and sends the customer a
 // Hindi photo update on WhatsApp (paid); the Owner / Admin or whoever added a
-// document may delete it. "Download all" saves one ZIP. The list is read once,
-// when the editor opens, and updated in place after an upload or a delete.
+// document may delete it. "Download all" saves one ZIP. The project window holds
+// the list (read once, when it opens; its stage slots file documents too) — this
+// updates it in place after an upload or a delete.
 
 import { useEffect, useRef, useState } from "react";
 import WhatsAppButton from "@/components/partner/WhatsAppButton";
@@ -16,22 +17,21 @@ import { saveUrl } from "@/lib/storage";
 import { getBusiness } from "@/lib/auth";
 import { askConfirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
-import { isSiteStaff, portalV2 } from "@/lib/epc-roles";
+import { isSiteStaff } from "@/lib/epc-roles";
 import { fetchEpcName } from "@/lib/epc-name";
 import { fetchWhatsAppOn } from "@/lib/subscription";
 import {
-  addVaultDoc, fetchVault, fetchVaultZip, removeVaultDoc, whatsAppPhotoUpdate,
-  MONEY_DOC_CATEGORIES, PROJECT_DOC_CATEGORIES, VAULT_GROUPS, type ProjectDocCategory, type VaultFile,
+  addVaultDoc, fetchVaultZip, removeVaultDoc, whatsAppPhotoUpdate,
+  DOC_ACCEPT, MONEY_DOC_CATEGORIES, PROJECT_DOC_CATEGORIES, VAULT_GROUPS, type ProjectDocCategory, type VaultFile,
 } from "@/lib/project-docs";
 import type { ProjectRow } from "@/lib/projects";
 
-const ACCEPT = "application/pdf,image/jpeg,image/png,image/webp";
-
-export default function ProjectDocuments({ project, canUpload }: { project: ProjectRow; canUpload: boolean }) {
-  const me = getBusiness();
-  const v2 = portalV2(me), site = isSiteStaff(me);
-  const [files, setFiles] = useState<VaultFile[] | null>(null);
-  const [failed, setFailed] = useState(false);
+export default function ProjectDocuments({ project, canUpload, files, failed, onFiles }: {
+  project: ProjectRow; canUpload: boolean;
+  files: VaultFile[] | null; failed: boolean;                         // the window's list (null = loading)
+  onFiles: (change: (files: VaultFile[]) => VaultFile[]) => void;    // a document added or deleted
+}) {
+  const site = isSiteStaff(getBusiness());
   const [category, setCategory] = useState<ProjectDocCategory>("agreement");
   const [busy, setBusy] = useState(""); // "upload" | "zip" | "wa" | "del:<id>"
   const [error, setError] = useState<string | null>(null);
@@ -40,27 +40,24 @@ export default function ProjectDocuments({ project, canUpload }: { project: Proj
   const fileRef = useRef<HTMLInputElement>(null);
   const categories = PROJECT_DOC_CATEGORIES.filter((c) => !site || !MONEY_DOC_CATEGORIES.has(c.key));
 
-  useEffect(() => {
-    if (!v2) return;
-    setFiles(null); setFailed(false);
-    fetchVault(project.id).then(setFiles, () => setFailed(true));
-  }, [v2, project.id]);
   // WhatsApp (paid) + the company's name for the message — both cached reads.
   useEffect(() => {
-    if (v2 && canUpload) { fetchWhatsAppOn().then(setWa, () => {}); void fetchEpcName().then(setOrg); }
-  }, [v2, canUpload]);
-
-  if (!v2) return null;
+    if (canUpload) { fetchWhatsAppOn().then(setWa, () => {}); void fetchEpcName().then(setOrg); }
+  }, [canUpload]);
 
   async function run(kind: string, fn: () => Promise<void>) {
     setBusy(kind); setError(null);
     try { await fn(); } catch (e) { setError((e as Error).message || "Something went wrong."); } finally { setBusy(""); }
   }
-  const upload = (f: File) => run("upload", async () => { setFiles(await addVaultDoc(project.id, files ?? [], category, f)); notify.success(`${f.name} saved`); });
+  const upload = (f: File) => run("upload", async () => {
+    const added = await addVaultDoc(project.id, category, f);
+    onFiles((all) => [...all, added]);
+    notify.success(`${f.name} saved`);
+  });
   const remove = async (f: VaultFile) => {
     if (!f.id || !(await askConfirm(`Delete ${f.name}? This can't be undone.`, { danger: true }))) return;
     const id = f.id;
-    void run(`del:${id}`, async () => setFiles(await removeVaultDoc(project.id, files ?? [], id)));
+    void run(`del:${id}`, async () => { await removeVaultDoc(id); onFiles((all) => all.filter((x) => x.id !== id)); });
   };
   const zip = () => run("zip", async () => {
     const { blob, name } = await fetchVaultZip(project.id);
@@ -124,7 +121,7 @@ export default function ProjectDocuments({ project, canUpload }: { project: Proj
                 className="px-3.5 py-2 rounded-xl text-white text-[13px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
                 {busy === "upload" ? "Uploading…" : "+ Add document"}
               </button>
-              <input ref={fileRef} type="file" accept={ACCEPT} className="hidden"
+              <input ref={fileRef} type="file" accept={DOC_ACCEPT} className="hidden"
                 onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
             </div>
           )}

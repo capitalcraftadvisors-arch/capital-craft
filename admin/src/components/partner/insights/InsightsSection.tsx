@@ -3,12 +3,14 @@
 // Business Insights — the Partner Portal's analytics pages (Ultra plan): Lead
 // conversion, Quotation, Project and Financing insights. Every page reads the same
 // epc_insights figures (lib/insights, one small read per period, kept in the tab).
+// Flow v3 (Sustera): a lead's last step is Quotation sent, so its conversion is to
+// quotations and there is no Won; its projects walk its own 7 stages.
 
 import { useEffect, useState, type ReactNode } from "react";
 import { fetchInsights, insightsPeriod, monthLabel, pct, setInsightsPeriod, type Insights, type InsightsPeriod } from "@/lib/insights";
-import { LEAD_STATUSES, LEAD_STATUS_LABEL, LEAD_SOURCE_LABEL, type LeadSource } from "@/lib/leads";
+import { LEAD_STATUSES, LEAD_STATUSES_V3, LEAD_STATUS_LABEL, LEAD_SOURCE_LABEL, type LeadSource, type LeadStatus } from "@/lib/leads";
 import { QUOTE_STATUSES, QUOTE_STATUS_LABEL } from "@/lib/quotes";
-import { PROJECT_STAGES, STAGE_LABEL, PAYMENT_MODES, PAYMENT_LABEL } from "@/lib/projects";
+import { PROJECT_STAGES, STAGES_V3, stageLabel, PAYMENT_MODES, PAYMENT_LABEL } from "@/lib/projects";
 import { OUTCOME_LABEL } from "@/lib/loan-status";
 import { DEFAULT_LOAN_LENDERS, lenderLabelIn } from "@/lib/loan-lenders";
 import { inrPlain, rupeesShort } from "@/lib/money";
@@ -28,7 +30,7 @@ const NEUTRAL = "#c5cfd9"; // what's left (outstanding) — not a series
 const n = (v: number) => inrPlain(v);
 const kw = (v: number) => `${inrPlain(Math.round(v * 100) / 100)} kW`;
 
-export default function InsightsSection({ view }: { view: InsightsView }) {
+export default function InsightsSection({ view, flowV3 = false }: { view: InsightsView; flowV3?: boolean }) {
   const [period, setPeriod] = useState<InsightsPeriod>(insightsPeriod);
   const [data, setData] = useState<Insights | null>(null);
   const [busy, setBusy] = useState(true);
@@ -53,9 +55,9 @@ export default function InsightsSection({ view }: { view: InsightsView }) {
       {!data && !error && <Skeleton />}
       {data && (
         <div className={["flex flex-col gap-4 transition-opacity duration-200", busy ? "opacity-60" : ""].join(" ")} aria-busy={busy || undefined}>
-          {view === "lead_insights" && <Leads d={data} />}
+          {view === "lead_insights" && <Leads d={data} v3={flowV3} />}
           {view === "quote_insights" && <Quotes d={data} />}
-          {view === "project_insights" && <Projects d={data} />}
+          {view === "project_insights" && <Projects d={data} v3={flowV3} />}
           {view === "finance_insights" && <Finance d={data} />}
         </div>
       )}
@@ -76,29 +78,34 @@ const Grid = ({ children }: { children: ReactNode }) => <div className="grid gap
 const months = <T extends { m: string }>(rows: T[], today: string) => rows.map((r) => ({ ...r, label: monthLabel(r.m, today) }));
 
 // ── Lead conversion ───────────────────────────────────────────────────────────
-function Leads({ d }: { d: Insights }) {
+function Leads({ d, v3 }: { d: Insights; v3: boolean }) {
   const l = d.leads;
-  const open = l.status.new + l.status.contacted + l.status.quoted;
-  const statusColor: Record<string, string> = { won: SLOT[5], lost: NEUTRAL };
+  const count = (s: LeadStatus) => l.status[s] ?? 0; // follow_up is absent from figures read before 0164
+  const open = count("new") + count("contacted") + count("follow_up") + count("quoted");
+  // The last step: Won, or for flow v3 Quotation sent.
+  const done: LeadStatus = v3 ? "quoted" : "won";
+  const statusColor: Partial<Record<LeadStatus, string>> = { [done]: SLOT[5], lost: NEUTRAL };
   const keyed = (rows: { key: string | null; total: number; won: number }[], name: (k: string | null) => string) =>
-    rows.map((r) => ({ label: name(r.key), value: r.total, figure: n(r.total), note: `${pct(r.won, r.total) ?? "0%"} won` }));
+    rows.map((r) => ({ label: name(r.key), value: r.total, figure: n(r.total), note: v3 ? undefined : `${pct(r.won, r.total) ?? "0%"} won` }));
   return (
     <>
       <KpiRow>
         <KpiTile icon="people" label="Leads" value={n(l.total)} sub={`${n(open)} open`} />
-        <KpiTile icon="trophy" label="Conversion" value={pct(l.status.won, l.total) ?? "—"} sub={`${n(l.status.won)} won · ${rupeesShort(l.won_value)}`} />
+        <KpiTile icon="trophy" label="Conversion" value={pct(count(done), l.total) ?? "—"}
+          sub={v3 ? `${n(count(done))} quoted` : `${n(l.status.won)} won · ${rupeesShort(l.won_value)}`} />
         <KpiTile icon="rupee" label="Open pipeline" value={rupeesShort(l.pipeline_value)} sub={`${n(open)} leads`} />
         <KpiTile icon="bell" label="Follow-ups due" value={n(l.followups_due)} warn={l.followups_due > 0} />
       </KpiRow>
       <Grid>
         <Panel title="Lead pipeline">
-          <RankBars rows={LEAD_STATUSES.map((s) => ({
-            label: LEAD_STATUS_LABEL[s], value: l.status[s], figure: n(l.status[s]), note: pct(l.status[s], l.total) ?? undefined, color: statusColor[s],
+          <RankBars rows={(v3 ? LEAD_STATUSES_V3 : LEAD_STATUSES).map((s) => ({
+            label: LEAD_STATUS_LABEL[s], value: count(s), figure: n(count(s)), note: pct(count(s), l.total) ?? undefined, color: statusColor[s],
           }))} />
         </Panel>
         <Panel title="Leads by month">
           <MonthBars data={months(l.monthly, d.today)} fmt={n}
-            series={[{ key: "total", label: "Leads", color: SLOT[0] }, { key: "won", label: "Won", color: SLOT[1] }]} />
+            series={v3 ? [{ key: "total", label: "Leads", color: SLOT[0] }]
+              : [{ key: "total", label: "Leads", color: SLOT[0] }, { key: "won", label: "Won", color: SLOT[1] }]} />
         </Panel>
         <Panel title="By source">
           <RankBars rows={keyed(l.by_source, (k) => (k && k in LEAD_SOURCE_LABEL ? LEAD_SOURCE_LABEL[k as LeadSource] : "Not set"))} />
@@ -152,7 +159,7 @@ function Quotes({ d }: { d: Insights }) {
 }
 
 // ── Project insights ──────────────────────────────────────────────────────────
-function Projects({ d }: { d: Insights }) {
+function Projects({ d, v3 }: { d: Insights; v3: boolean }) {
   const p = d.projects, inv = d.invoices;
   const done = (p.stages.commissioned ?? 0) + (p.stages.closed ?? 0);
   const fromCustomers = p.by_source.customer ?? 0, fromLenders = p.by_source.lender ?? 0;
@@ -167,7 +174,7 @@ function Projects({ d }: { d: Insights }) {
       </KpiRow>
       <Grid>
         <Panel title="Projects by stage">
-          <RankBars rows={PROJECT_STAGES.map((s) => ({ label: STAGE_LABEL[s], value: p.stages[s] ?? 0, figure: n(p.stages[s] ?? 0) }))} />
+          <RankBars rows={(v3 ? STAGES_V3 : PROJECT_STAGES).map((s) => ({ label: stageLabel(s, v3), value: p.stages[s] ?? 0, figure: n(p.stages[s] ?? 0) }))} />
         </Panel>
         <Panel title="Payments received by month">
           <MonthBars data={months(p.monthly, d.today)} fmt={(v) => `₹${inrPlain(v)}`} axisFmt={rupeeTick}

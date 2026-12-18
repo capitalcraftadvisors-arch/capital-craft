@@ -2,17 +2,21 @@
 // bill (Partner Portal): the customer and the system size. Handed to the page
 // that opens next — the standard editor or the EPC's custom template — through
 // the tab's sessionStorage (one use, a few minutes at most), so no customer
-// detail goes into the address bar.
+// detail goes into the address bar. lead_id (flow v3): the lead it was made from —
+// saved on the quotation, which moves the lead to Quotations (0164).
 
 import { useEffect, useState } from "react";
 import { withAutoItems, type QuoteDoc } from "./quote-calc";
 import { STANDARD } from "./quotation-brands";
 
 export type QuotePrefill = {
-  name: string; mobile?: string | null; address?: string | null; city?: string | null;
+  name: string; mobile?: string | null; email?: string | null;
+  address?: string | null; city?: string | null; pincode?: string | null;
   kw?: number | null;
   cost?: number | null; // the project cost incl. GST (a lead's)
   discom?: string | null; state?: string | null; k_number?: string | null;
+  sanctioned_kw?: number | null; domestic?: boolean | null; // from the bill
+  lead_id?: string | null;
 };
 
 const KEY = "cc.quotePrefill";
@@ -41,14 +45,21 @@ export function useQuotePrefill(): QuotePrefill | null {
   return p;
 }
 
+// The address (else the city), with the PIN code when it isn't in it already.
+function billingOf(p: QuotePrefill): string {
+  const base = (p.address || p.city || "").trim();
+  const pin = p.pincode?.trim();
+  return pin && !base.includes(pin) ? [base, pin].filter(Boolean).join(" - ") : base;
+}
+
 /** A new standard quotation with the details in: the customer, the size (its items follow) and a lead's cost as the price before GST. */
 export function withPrefill(doc: QuoteDoc, p: QuotePrefill): QuoteDoc {
   const c = doc.customer;
   return withAutoItems({
     ...doc,
     customer: {
-      ...c, name: p.name.trim(), mobile: p.mobile ?? c.mobile,
-      billing: (p.address || p.city || "").trim() || c.billing,
+      ...c, name: p.name.trim(), mobile: p.mobile ?? c.mobile, email: p.email?.trim() || c.email,
+      billing: billingOf(p) || c.billing,
       discom: p.discom?.trim() || c.discom, state: p.state || c.state, k_number: p.k_number?.trim() || c.k_number,
     },
     kw: p.kw || doc.kw,

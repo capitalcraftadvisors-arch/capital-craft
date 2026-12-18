@@ -31,8 +31,8 @@ export type InsuranceDueRow = { id: string; name: string; policy_to_date: string
 export type Dashboard = {
   summary: { project_value: number; projects: number; kw: number; received: number; pending: number };
   split: Record<PaymentMode, CountValue>;
-  /** Leads count at every stage they have reached; loans from those filed in the period. */
-  pipeline: { leads: number; contacted: number; quoted: number; won: number;
+  /** Leads count at every stage they have reached (follow_up: the ones at Follow up now, 0164); loans from those filed in the period. */
+  pipeline: { leads: number; contacted: number; follow_up?: number; quoted: number; won: number;
               loans_filed: number; approved: number; first_tranche: number; second_pending: number };
   attention: AttentionItem[];
   followups_today: FollowUpRow[];

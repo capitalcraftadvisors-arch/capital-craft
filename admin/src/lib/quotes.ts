@@ -10,6 +10,7 @@ import { getCached, invalidate, setCached } from "./list-cache";
 import { quoteTotals, type QuoteDoc } from "./quote-calc";
 import type { Segment } from "./quotation-brands";
 import { saveDownload } from "./storage";
+import { simpleQuoteDeleted, simpleQuoteSaved } from "./customer-quotes";
 
 export type QuoteStatus = "draft" | "sent" | "accepted" | "declined";
 export const QUOTE_STATUSES: QuoteStatus[] = ["draft", "sent", "accepted", "declined"];
@@ -36,9 +37,12 @@ const LIST_TTL = 5 * 60_000;
 type Raw = Omit<QuoteRow, "created_by"> & { created_by: { name: string } | { name: string }[] | null };
 const row = (r: Raw): QuoteRow => ({ ...r, created_by: Array.isArray(r.created_by) ? r.created_by[0] ?? null : r.created_by });
 
+/** The list as this tab keeps it, with no read (null = not kept). */
+export const cachedQuotes = () => getCached<QuoteRow[]>(listKey(), LIST_TTL);
+
 /** The company's quotations, newest first (the latest 200). */
 export async function fetchQuotes(): Promise<QuoteRow[]> {
-  const hit = getCached<QuoteRow[]>(listKey(), LIST_TTL);
+  const hit = cachedQuotes();
   if (hit) return hit;
   const { data, error } = await supabase().from("epc_quotes").select(LIST_COLS).order("created_at", { ascending: false }).limit(200);
   if (error) throw error;
@@ -54,8 +58,9 @@ export async function fetchQuote(id: string): Promise<{ row: QuoteRow; doc: Quot
   return { row: row(rest), doc: payload };
 }
 
-/** Saves a quotation (a new one gets its number from the series) → the saved row. */
-export async function saveQuote(id: string | null, doc: QuoteDoc, status: QuoteStatus, epcState: string): Promise<QuoteRow> {
+/** Saves a quotation (a new one gets its number from the series) → the saved row.
+ *  leadId: a new one made from that lead (flow v3: the database moves the lead to Quotations, 0164). */
+export async function saveQuote(id: string | null, doc: QuoteDoc, status: QuoteStatus, epcState: string, leadId: string | null = null): Promise<QuoteRow> {
   const t = quoteTotals(doc, epcState);
   const cols = {
     status, segment: doc.segment, customer_name: doc.customer.name.trim(), customer_mobile: doc.customer.mobile || null,
@@ -65,11 +70,13 @@ export async function saveQuote(id: string | null, doc: QuoteDoc, status: QuoteS
   };
   const q = id
     ? supabase().from("epc_quotes").update(cols).eq("id", id).select(LIST_COLS).single()
-    : supabase().from("epc_quotes").insert(cols).select(LIST_COLS).single();
+    : supabase().from("epc_quotes").insert({ ...cols, lead_id: leadId ?? undefined }).select(LIST_COLS).single();
   const { data, error } = await q;
   if (error) throw error;
   invalidate(listKey());
-  return row(data as unknown as Raw);
+  const saved = row(data as unknown as Raw);
+  simpleQuoteSaved(saved.id); // flow v3: its Quotations row follows
+  return saved;
 }
 
 /** A custom-template quotation as saved: its form as it was, the request its PDF is made from, and the customer. */
@@ -108,6 +115,7 @@ export async function deleteQuote(id: string) {
   if (error) throw error;
   if (!data?.length) throw new Error("You can't delete this quotation.");
   invalidate(listKey());
+  simpleQuoteDeleted(id);
 }
 
 /** Builds the PDF on the server and saves it. */

@@ -1,11 +1,15 @@
 "use client";
 
 // Projects — the company's confirmed jobs and the stage each is at (epc_projects,
-// 0128): Live / Completed tabs (13/12/2026), filter by stage, search, add / open one. A project shows its stages
-// (the loan stage only for loan / part-loan jobs), days in the current stage,
-// site photos (Installation done needs 2) and every stage move. Site staff see
-// only the projects given to them and change only the stage, photos and notes.
-// Partner Portal v2 — the demo EPC only for now (portalV2).
+// 0128): Live / Completed tabs (13/12/2026), filter by stage, search, add / open one.
+// A project opens full window: its stages, days in the current stage, site photos,
+// money, documents, invoices, details and every stage move. Site staff see only
+// the projects given to them and change only the stage, photos and notes.
+//   Every other EPC: the stages by payment mode (the loan stage only for loan /
+//   part-loan jobs); Installation done needs 2 site photos.
+//   Flow v3 (Sustera, 0164): one fixed ladder walked one stage at a time, each left
+//   only with its uploads (StageFlow); the details it came with (from the
+//   customer's quotation) show as a summary with "Edit".
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -14,10 +18,13 @@ import ProjectMoney from "@/components/partner/ProjectMoney";
 import ProjectDocuments from "@/components/partner/ProjectDocuments";
 import ProjectInvoices from "@/components/partner/ProjectInvoices";
 import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
-import Modal, { OVERLAY } from "@/components/ui/Modal";
-import { input, decimal, digits, Field } from "@/components/quotation/form-kit";
+import Modal, { FULL_PANEL, OVERLAY } from "@/components/ui/Modal";
+import { input, decimal, digits, downloadQuotation, Field } from "@/components/quotation/form-kit";
 import SearchableSelect from "@/components/quotation/SearchableSelect";
 import { DISCOMS } from "@/lib/quotation-brands";
+import { fetchQuoteTemplate, isFlowV3 } from "@/lib/quotation-template";
+import { customerDocBody, fetchCustomerRecord, type CustomerDoc } from "@/lib/customer-quotes";
+import { downloadQuotePdf } from "@/lib/quotes";
 import { getBusiness } from "@/lib/auth";
 import { canManageOrg, canRemoveAny, canWork, hasModule, isSiteStaff, portalV2, seesAll } from "@/lib/epc-roles";
 import { fetchMembers, type MemberRow } from "@/lib/members";
@@ -27,16 +34,20 @@ import { MOBILE_RE } from "@/lib/validators";
 import { askConfirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
 import {
-  fetchProjects, fetchHistory, saveProject, saveNotes, setStage, deleteProject, fetchPhotos, addPhoto, removePhoto,
-  stagesFor, needsPhotos, daysInStage, phaseOf, projectName, PROJECT_STAGES, STAGE_LABEL, PAYMENT_MODES, PAYMENT_LABEL, PHOTOS_NEEDED,
+  addVaultDoc, fetchVault, keepVault, removeVaultDoc, withPhotos, type PhotoKind, type ProjectDocCategory, type VaultFile,
+} from "@/lib/project-docs";
+import {
+  fetchProjects, fetchHistory, saveProject, saveSiteFields, setStage, deleteProject, fetchPhotos, addPhoto, removePhoto,
+  stagesOf, needsPhotos, daysInStage, phaseOf, projectName, stageLabel, PROJECT_STAGES, STAGES_V3, STAGE_LABEL, PAYMENT_MODES, PAYMENT_LABEL, PHOTOS_NEEDED,
   type ProjectRow, type ProjectStage, type ProjectPhase, type PaymentMode, type Photo, type StageMove,
 } from "@/lib/projects";
+import StageFlow from "./_parts/StageFlow";
 
 type Filter = "all" | ProjectStage;
 const PHASES: [ProjectPhase, string][] = [["live", "Live"], ["completed", "Completed"]];
-const STAGE_PILL = (s: ProjectStage) =>
+const STAGE_PILL = (s: ProjectStage, v3: boolean) =>
   s === "closed" ? "bg-grey-chip text-[#475569]" : s === "commissioned" ? "bg-cc-tint text-cc-green"
-  : needsPhotos(s) ? "bg-[#efedff] text-[#5b3fc4]" : "bg-navy-tint text-navy";
+  : !v3 && needsPhotos(s) ? "bg-[#efedff] text-[#5b3fc4]" : "bg-navy-tint text-navy";
 const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
 
 export default function ProjectsPage() {
@@ -49,6 +60,7 @@ function Projects() {
   const v2 = portalV2(me), site = isSiteStaff(me);
   const work = canWork(me), assign = canManageOrg(me);
   const [rows, setRows] = useState<ProjectRow[] | null>(null);
+  const [v3, setV3] = useState(false); // flow v3 (Sustera) — from the quotation template (a cached read)
   const [failed, setFailed] = useState(false);
   const [phase, setPhase] = useState<ProjectPhase>("live");
   const [filter, setFilter] = useState<Filter>("all");
@@ -59,14 +71,16 @@ function Projects() {
 
   useEffect(() => { if (!v2) router.replace("/dashboard"); }, [v2, router]);
   useEffect(() => {
-    fetchProjects().then((r) => {
+    Promise.all([fetchProjects(), fetchQuoteTemplate().catch(() => null)]).then(([r, tpl]) => {
+      const flow = isFlowV3(tpl);
+      setV3(flow);
       setRows(r);
       // ?open=<id> — a project just made from a lead (or a dashboard row); ?stage=<stage> — a dashboard tile.
       const u = new URLSearchParams(window.location.search);
       const id = u.get("open"), stage = u.get("stage") as ProjectStage | null;
       const hit = id && r.find((p) => p.id === id);
       if (hit) { setOpen(hit); setPhase(phaseOf(hit.stage)); }
-      if (stage && PROJECT_STAGES.includes(stage)) { setPhase(phaseOf(stage)); setFilter(stage); }
+      if (stage && (flow ? STAGES_V3 : PROJECT_STAGES).includes(stage)) { setPhase(phaseOf(stage)); setFilter(stage); }
     }, () => setFailed(true));
   }, []);
   useEffect(() => {
@@ -85,6 +99,7 @@ function Projects() {
       && (!s || [r.customer_name, r.mobile, r.k_number, r.discom, r.city].some((v) => String(v ?? "").toLowerCase().includes(s))));
   }, [inPhase, filter, q]);
   const seeCrew = seesAll(me) && !site;
+  const ladder = v3 ? STAGES_V3 : PROJECT_STAGES;
 
   const replace = (r: ProjectRow) => setRows((all) => (all ?? []).map((x) => (x.id === r.id ? r : x)));
   // The project opened from ?open=<id> is closed → out of the address, so Back doesn't reopen it.
@@ -128,7 +143,7 @@ function Projects() {
         <p className="text-[13px] text-text-muted">Loading…</p>
       ) : (
         <ListCard tabs={<FilterTabs label="Stage" active={filter} onPick={setFilter}
-          tabs={(["all", ...PROJECT_STAGES.filter((s) => phaseOf(s) === phase)] as Filter[]).map((k) => ({ key: k, label: k === "all" ? "All" : STAGE_LABEL[k], count: count(k) }))} />}>
+          tabs={(["all", ...ladder.filter((s) => phaseOf(s) === phase)] as Filter[]).map((k) => ({ key: k, label: k === "all" ? "All" : stageLabel(k, v3), count: count(k) }))} />}>
             <table className="w-full text-[13.5px] min-w-[1060px]">
               <thead className={LIST_THEAD}>
                 <tr className={LIST_HEAD_ROW}>
@@ -157,7 +172,7 @@ function Projects() {
                     <td className="px-4 py-3.5 text-right whitespace-nowrap">{r.kw ? `${+Number(r.kw).toFixed(2)} kW` : "—"}</td>
                     {!site && <td className="px-4 py-3.5 text-right whitespace-nowrap font-semibold text-cc-ink">{r.project_cost ? fmtRupees(r.project_cost) : "—"}</td>}
                     <td className="px-4 py-3.5 text-text-mid whitespace-nowrap">{PAYMENT_LABEL[r.payment_mode]}</td>
-                    <td className="px-4 py-3.5"><span className={`px-2.5 py-1 rounded-full text-[12px] font-semibold whitespace-nowrap ${STAGE_PILL(r.stage)}`}>{STAGE_LABEL[r.stage]}</span></td>
+                    <td className="px-4 py-3.5"><span className={`px-2.5 py-1 rounded-full text-[12px] font-semibold whitespace-nowrap ${STAGE_PILL(r.stage, v3)}`}>{stageLabel(r.stage, v3)}</span></td>
                     <td className="px-4 py-3.5 text-text-mid whitespace-nowrap">{r.stage === "closed" ? "—" : days(daysInStage(r.stage_at))}</td>
                     {seeCrew && <td className="pl-4 pr-5 py-3.5 text-text-mid whitespace-nowrap">{r.site?.name || "—"}</td>}
                   </tr>
@@ -171,8 +186,8 @@ function Projects() {
       )}
 
       {open && rows && (
-        <ProjectEditor project={open === "new" ? null : open} discoms={discoms} crew={crew} assign={assign} site={site}
-          canEdit={work} canDelete={canRemoveAny(me)} loans={hasModule(me, "loans")} onGo={(href) => router.push(href)}
+        <ProjectEditor project={open === "new" ? null : open} v3={v3} discoms={discoms} crew={crew} assign={assign} site={site}
+          canEdit={work} canDelete={canRemoveAny(me)} loans={hasModule(me, "loans")} quotes={hasModule(me, "quotes")} onGo={(href) => router.push(href)}
           onSaved={(r, isNew) => { if (isNew) setRows([r, ...rows]); else replace(r); setOpen(r); }}
           onDeleted={(id) => { setRows(rows.filter((x) => x.id !== id)); setOpen(null); dropOpen(); }}
           onClose={() => { setOpen(null); dropOpen(); }} />
@@ -181,13 +196,30 @@ function Projects() {
   );
 }
 
-type Draft = { customer_name: string; mobile: string; k_number: string; discom: string; city: string; kw: string; project_cost: string; payment_mode: PaymentMode; site_member_id: string; notes: string };
+type Draft = {
+  customer_name: string; mobile: string; k_number: string; discom: string; city: string; kw: string; project_cost: string;
+  payment_mode: PaymentMode; site_member_id: string; notes: string; design_url: string;
+};
+// The details that come with a project (flow v3: a summary once known), in order; [field label, summary label].
+type DetailKey = "customer_name" | "mobile" | "k_number" | "discom" | "city" | "kw" | "project_cost";
+const DETAIL: [DetailKey, string, string][] = [
+  ["customer_name", "Customer name", "Customer name"], ["mobile", "Mobile", "Mobile"], ["k_number", "K No.", "K No."],
+  ["discom", "DISCOM", "DISCOM"], ["city", "City", "City"], ["kw", "System size (kW)", "System size"], ["project_cost", "Project cost ₹", "Project cost"],
+];
+/** A detail as the summary shows it ("" = not known yet). */
+function detailText(p: ProjectRow, k: DetailKey): string {
+  if (k === "mobile") return p.mobile ? `+91 ${p.mobile}` : "";
+  if (k === "kw") return p.kw ? `${+Number(p.kw).toFixed(2)} kW` : "";
+  if (k === "project_cost") return p.project_cost ? fmtRupees(p.project_cost) : "";
+  return p[k]?.trim() ?? "";
+}
 
-function ProjectEditor({ project, discoms, crew, assign, site, canEdit, canDelete, loans, onGo, onSaved, onDeleted, onClose }: {
-  project: ProjectRow | null; discoms: string[]; crew: MemberRow[]; assign: boolean; site: boolean;
+function ProjectEditor({ project, v3, discoms, crew, assign, site, canEdit, canDelete, loans, quotes, onGo, onSaved, onDeleted, onClose }: {
+  project: ProjectRow | null; v3: boolean; discoms: string[]; crew: MemberRow[]; assign: boolean; site: boolean;
   canEdit: boolean;   // details (Owner / Admin / Sales)
   canDelete: boolean; // Owner / Admin
   loans: boolean;     // "Open loan" (the Loans feature)
+  quotes: boolean;    // the customer's quotation documents (the Quotations feature)
   onGo: (href: string) => void;
   onSaved: (r: ProjectRow, isNew: boolean) => void; onDeleted: (id: string) => void; onClose: () => void;
 }) {
@@ -195,187 +227,292 @@ function ProjectEditor({ project, discoms, crew, assign, site, canEdit, canDelet
   const [d, setD] = useState<Draft>(() => ({
     customer_name: p?.customer_name ?? "", mobile: p?.mobile ?? "", k_number: p?.k_number ?? "", discom: p?.discom ?? "", city: p?.city ?? "",
     kw: p?.kw != null ? String(p.kw) : "", project_cost: p?.project_cost != null ? String(p.project_cost) : "",
-    payment_mode: p?.payment_mode ?? "cash", site_member_id: p?.site_member_id ?? "", notes: p?.notes ?? "",
+    payment_mode: p?.payment_mode ?? "cash", site_member_id: p?.site_member_id ?? "", notes: p?.notes ?? "", design_url: p?.design_url ?? "",
   }));
   const [photos, setPhotos] = useState<Photo[] | null>(null);
+  const [photosFailed, setPhotosFailed] = useState(false);
+  const [vault, setVault] = useState<VaultFile[] | null>(null); // the document vault (ProjectDocuments + the stage slots)
+  const [vaultFailed, setVaultFailed] = useState(false);
   const [history, setHistory] = useState<StageMove[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false); // flow v3: the known details as fields
+  const [busy, setBusy] = useState<string | null>(null); // what is saving: "save" | "move" | "photo:<kind>" | "doc:<category>" | "dl:<doc>" | …
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
-  const work = canEdit || site; // may move the stage, add photos, write notes
+  const work = canEdit || site; // may move the stage, add photos and documents, write notes
+  const working = busy !== null;
+  const id = p?.id;
 
+  // One read each when it opens: photos, documents (the vault), stage moves.
   useEffect(() => {
-    if (!p) return;
-    fetchPhotos(p.id).then(setPhotos, () => setPhotos([]));
-    void fetchHistory(p.id).then(setHistory);
-  }, [p?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!id) return;
+    fetchPhotos(id).then(setPhotos, () => setPhotosFailed(true));
+    fetchVault(id).then(setVault, () => setVaultFailed(true));
+    void fetchHistory(id).then(setHistory);
+  }, [id]);
+  // The tab's copy of the vault follows every change made here.
+  useEffect(() => { if (id && vault) keepVault(id, vault); }, [id, vault]);
+  const changeVault = (change: (files: VaultFile[]) => VaultFile[]) => setVault((all) => (all ? change(all) : all));
 
-  const stages = stagesFor(p?.payment_mode ?? d.payment_mode);
+  const stages = stagesOf(v3, p?.payment_mode ?? d.payment_mode);
   const at = p ? stages.indexOf(p.stage) : -1;
   const next = p && at >= 0 && at < stages.length - 1 ? stages[at + 1] : null;
+  const label = (s: ProjectStage) => stageLabel(s, v3);
 
-  async function run(fn: () => Promise<void>) {
-    setBusy(true); setError(null);
-    try { await fn(); } catch (e) { setError((e as Error).message || "Something went wrong."); } finally { setBusy(false); }
+  async function run(key: string, fn: () => Promise<void>) {
+    setBusy(key); setError(null);
+    try { await fn(); } catch (e) { setError((e as Error).message || "Something went wrong."); } finally { setBusy(null); }
   }
 
-  const save = () => run(async () => {
-    if (site && p) { onSaved(await saveNotes(p.id, d.notes), false); notify.success("Notes saved"); return; }
+  const save = () => run("save", async () => {
+    if (site && p) { onSaved(await saveSiteFields(p.id, { notes: d.notes, ...(v3 ? { design_url: d.design_url } : {}) }), false); notify.success(v3 ? "Project saved" : "Notes saved"); return; }
     if (d.mobile && !MOBILE_RE.test(d.mobile)) throw new Error("Enter a valid 10-digit mobile.");
     const saved = await saveProject(p?.id ?? null, {
       customer_name: d.customer_name || null, mobile: d.mobile || null, k_number: d.k_number || null, discom: d.discom || null, city: d.city || null,
       kw: d.kw ? Number(d.kw) : null, project_cost: d.project_cost ? Number(d.project_cost) : null,
       payment_mode: d.payment_mode, notes: d.notes || null,
       site_member_id: assign ? d.site_member_id || null : p?.site_member_id ?? null,
+      ...(v3 && p ? { design_url: d.design_url } : {}),
     }, p);
     onSaved(saved, !p);
+    setEditing(false);
     notify.success(p ? "Project saved" : "Project added");
   });
 
-  const move = (s: ProjectStage) => run(async () => {
+  // A stage move: the history gets it here (no re-read); leaving Design takes the typed link along.
+  const move = (s: ProjectStage) => run("move", async () => {
     if (!p) return;
-    const saved = await setStage(p.id, s);
+    const link = v3 && p.stage === "design" && d.design_url.trim() !== (p.design_url ?? "") ? { design_url: d.design_url } : {};
+    const saved = await setStage(p.id, s, link);
     onSaved(saved, false);
-    notify.success(`Project moved to ${STAGE_LABEL[s]}`);
-    setHistory(await fetchHistory(p.id));
+    setHistory((h) => [...h, { stage: saved.stage, at: saved.stage_at, by: getBusiness()?.member?.id ?? null }]);
+    notify.success(`Project moved to ${label(s)}`);
   });
 
-  const upload = (f: File) => run(async () => { if (p) { setPhotos(await addPhoto(p.id, f)); notify.success("Photo saved"); } });
+  // Photos and documents: the vault's list follows, so Documents shows them straight away.
+  const photosChanged = (list: Photo[]) => { setPhotos(list); setPhotosFailed(false); changeVault((all) => withPhotos(all, list)); };
+  const upload = (f: File, kind?: PhotoKind) => run(`photo:${kind ?? "site"}`, async () => {
+    if (p) { photosChanged(await addPhoto(p.id, f, kind)); notify.success("Photo saved"); }
+  });
   const unphoto = async (path: string) => {
     if (!p || !(await askConfirm("Delete this photo? This can't be undone.", { danger: true }))) return;
-    void run(async () => setPhotos(await removePhoto(p.id, path)));
+    void run("photo", async () => photosChanged(await removePhoto(p.id, path)));
   };
+  const addDoc = (f: File, category: ProjectDocCategory) => run(`doc:${category}`, async () => {
+    if (!p) return;
+    const added = await addVaultDoc(p.id, category, f);
+    changeVault((all) => [...all, added]);
+    notify.success(`${f.name} saved`);
+  });
+  const removeDoc = async (f: VaultFile) => {
+    const docId = f.id;
+    if (!docId || !(await askConfirm(`Delete ${f.name}? This can't be undone.`, { danger: true }))) return;
+    void run("doc", async () => { await removeVaultDoc(docId); changeVault((all) => all.filter((x) => x.id !== docId)); });
+  };
+  // The customer's quotation documents, read only when one is downloaded (a Simple quotation: its own PDF).
+  const download = (doc: CustomerDoc) => run(`dl:${doc}`, async () => {
+    if (!p?.customer_quotation_id) return;
+    const record = await fetchCustomerRecord(p.customer_quotation_id);
+    if (doc === "quotation" && record.epc_quote_id) await downloadQuotePdf(record.epc_quote_id);
+    else await downloadQuotation(customerDocBody(record, doc));
+  });
   const remove = async () => {
     if (!p || !(await askConfirm(`Delete the project ${projectName(p)}? This can't be undone.`, { danger: true }))) return;
-    void run(async () => { await deleteProject(p.id); onDeleted(p.id); notify.success("Project deleted"); });
+    void run("delete", async () => { await deleteProject(p.id); onDeleted(p.id); notify.success("Project deleted"); });
   };
 
+  // ── Details ──
+  const keys = DETAIL.filter(([k]) => k !== "project_cost" || !site);
+  const known = (k: DetailKey) => !!p && detailText(p, k) !== "";
+  const control = (k: DetailKey) => {
+    switch (k) {
+      case "mobile": return <input className={input} inputMode="numeric" value={d.mobile} onChange={(e) => set("mobile", digits(e.target.value).slice(0, 10))} placeholder="10-digit mobile" />;
+      case "k_number": return <input className={input} value={d.k_number} maxLength={30} onChange={(e) => set("k_number", e.target.value)} />;
+      case "discom": return (
+        <SearchableSelect label="" value={d.discom} onChange={(v) => set("discom", v)} clearable triggerClass={input}
+          options={Array.from(new Set([d.discom, ...discoms, ...DISCOMS].filter(Boolean)))} />
+      );
+      case "kw": return <input className={input} inputMode="decimal" value={d.kw} onChange={(e) => set("kw", decimal(e.target.value))} />;
+      case "project_cost": return <input className={input} inputMode="decimal" value={d.project_cost} onChange={(e) => set("project_cost", decimal(e.target.value))} />;
+      default: return <input className={input} value={d[k]} onChange={(e) => set(k, e.target.value)} />;
+    }
+  };
+  const paymentSelect = (
+    <select className={input} value={d.payment_mode} onChange={(e) => set("payment_mode", e.target.value as PaymentMode)}>
+      {PAYMENT_MODES.map((m) => <option key={m} value={m}>{PAYMENT_LABEL[m]}</option>)}
+    </select>
+  );
+  const crewSelect = (
+    <select className={input} value={d.site_member_id} onChange={(e) => set("site_member_id", e.target.value)}>
+      <option value="">—</option>
+      {crew.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+      {p?.site_member_id && p.site && !crew.some((m) => m.id === p.site_member_id) && <option value={p.site_member_id}>{p.site.name}</option>}
+    </select>
+  );
+  // Flow v3: what is known shows as a summary (fields again with "Edit"); blank ones are fields for whoever may edit.
+  const asField = (k: DetailKey) => canEdit && (editing || !known(k));
+  const crewKnown = !!p?.site_member_id && !editing;
+  const summary: [string, string][] = !p ? [] : [
+    ...keys.filter(([k]) => known(k) && !asField(k)).map(([k, , short]): [string, string] => [short, detailText(p, k)]),
+    ...(!canEdit ? [["Mode of payment", PAYMENT_LABEL[p.payment_mode]] as [string, string]] : []),
+    ...(assign && crewKnown ? [["Site staff", p.site?.name ?? "—"] as [string, string]] : []),
+  ];
+
+  const details = v3 ? (
+    <fieldset disabled={working} className="grid sm:grid-cols-2 gap-3">
+      {summary.length > 0 && (
+        <dl className="sm:col-span-2 rounded-xl border border-line divide-y divide-line">
+          {summary.map(([l, v]) => (
+            <div key={l} className="flex items-baseline justify-between gap-3 px-3.5 py-2 text-[13px]">
+              <dt className="text-text-muted">{l}</dt>
+              <dd className="font-medium text-text text-right break-words min-w-0">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {keys.filter(([k]) => asField(k)).map(([k, l]) => <Field key={k} l={l}>{control(k)}</Field>)}
+      {canEdit && <Field l="Mode of payment">{paymentSelect}</Field>}
+      {assign && !crewKnown && <Field l="Site staff">{crewSelect}</Field>}
+      {work && <div className="sm:col-span-2"><Field l="Notes"><textarea className={input + " min-h-[70px]"} value={d.notes} onChange={(e) => set("notes", e.target.value)} /></Field></div>}
+      {!work && p?.notes && <p className="sm:col-span-2 text-[13px] text-text whitespace-pre-line">{p.notes}</p>}
+    </fieldset>
+  ) : (
+    <fieldset disabled={working} className="grid sm:grid-cols-2 gap-3">
+      <fieldset disabled={!canEdit} className="contents">
+        {keys.map(([k, l]) => <Field key={k} l={l}>{control(k)}</Field>)}
+        <Field l="Payment">{paymentSelect}</Field>
+        {assign && <Field l="Site staff">{crewSelect}</Field>}
+      </fieldset>
+      <div className="sm:col-span-2">
+        <Field l="Notes"><textarea className={input + " min-h-[70px]"} value={d.notes} disabled={!work} onChange={(e) => set("notes", e.target.value)} /></Field>
+      </div>
+    </fieldset>
+  );
+
   return (
-    <Modal onClose={onClose} closeOnBackdrop="mousedown" busy={busy} overlayClassName={OVERLAY.soft} className="bg-white rounded-2xl shadow-xl w-full max-w-[760px] max-h-[92vh] overflow-y-auto p-6" aria-labelledby={titleId}>
-      <div className="flex items-start justify-between gap-3 mb-4">
-        <div id={titleId} className="text-[17px] font-display font-bold text-cc-ink">{p ? projectName(p) : "New project"}</div>
-        {p?.application_id && loans && (
-          <button type="button" onClick={() => onGo(`/dashboard/${p.application_id}`)} className="text-[13px] font-semibold text-navy hover:underline">Open loan</button>
+    <Modal onClose={onClose} closeOnBackdrop="mousedown" busy={working} overlayClassName={OVERLAY.full} className={FULL_PANEL + " flex flex-col"} aria-labelledby={titleId}>
+      <div className="sticky top-0 z-10 bg-white border-b border-line px-4 sm:px-6 py-3 flex items-center gap-3">
+        <div id={titleId} className="text-[17px] font-display font-bold text-cc-ink truncate min-w-0">{p ? projectName(p) : "New project"}</div>
+        <div className="ml-auto flex items-center gap-3 shrink-0">
+          {p?.application_id && loans && (
+            <button type="button" onClick={() => onGo(`/dashboard/${p.application_id}`)} className="text-[13px] font-semibold text-navy hover:underline">Open loan</button>
+          )}
+          <button type="button" onClick={onClose} disabled={working} aria-label="Close"
+            className="w-9 h-9 -mr-2 rounded-full grid place-items-center text-[24px] leading-none text-text-mid hover:bg-bg-soft disabled:opacity-60">×</button>
+        </div>
+      </div>
+
+      <div className={p ? "flex-1 w-full px-4 sm:px-6 py-5 grid gap-x-8 gap-y-2 items-start lg:grid-cols-[minmax(0,1fr)_400px] lg:grid-rows-[auto_1fr]"
+        : "flex-1 w-full max-w-[760px] mx-auto px-4 sm:px-6 py-5"}>
+        {/* Stages */}
+        {p && (
+          <div className="min-w-0 lg:col-start-1 lg:row-start-1">
+            {v3 ? (
+              <StageFlow project={p} photos={photos} photosFailed={photosFailed} vault={vault} vaultFailed={vaultFailed} designUrl={d.design_url} onDesignUrl={(v) => set("design_url", v)}
+                work={work} quotes={quotes} busy={busy} onAddPhoto={(f, kind) => void upload(f, kind)} onRemovePhoto={(path) => void unphoto(path)}
+                onAddDoc={(f, c) => void addDoc(f, c)} onRemoveDoc={(f) => void removeDoc(f)} onMove={(s) => void move(s)} onDownload={(doc) => void download(doc)} />
+            ) : (
+              <>
+                <div className="mb-5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {stages.map((s, i) => (
+                      <span key={s} className={["px-2.5 py-1 rounded-full text-[12px] font-semibold border",
+                        i < at ? "bg-cc-tint text-cc-green border-transparent" : i === at ? "text-white border-transparent" : "bg-white text-text-muted border-line"].join(" ")}
+                        style={i === at ? { background: NAVY } : undefined}>
+                        {i < at ? "✓ " : ""}{STAGE_LABEL[s]}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-3 flex-wrap mt-3 text-[13px]">
+                    <span className="text-text-mid">{p.stage === "closed" ? STAGE_LABEL.closed : `${STAGE_LABEL[p.stage]} · ${days(daysInStage(p.stage_at))}`}</span>
+                    {work && next && (
+                      <button type="button" onClick={() => void move(next)} disabled={working}
+                        className="px-3.5 py-1.5 rounded-xl text-white text-[13px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
+                        Move to {STAGE_LABEL[next]}
+                      </button>
+                    )}
+                    {work && (
+                      <select className={input + " max-w-[220px]"} value={p.stage} disabled={working} onChange={(e) => void move(e.target.value as ProjectStage)}>
+                        {stages.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}
+                      </select>
+                    )}
+                  </div>
+                </div>
+
+                {/* Site photos */}
+                <div className="mb-5">
+                  <div className="text-[12.5px] font-medium text-text-mid mb-2">Site photos {photos ? `${photos.length}/${PHOTOS_NEEDED}` : ""}</div>
+                  <div className="flex flex-wrap gap-2">
+                    {(photos ?? []).map((ph) => (
+                      <div key={ph.path} className="relative w-24 h-24 rounded-xl overflow-hidden border border-line bg-bg-soft">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <a href={ph.url} target="_blank" rel="noreferrer"><img src={ph.url} alt="" className="w-full h-full object-cover" /></a>
+                        {work && (
+                          <button type="button" onClick={() => void unphoto(ph.path)} disabled={working} aria-label="Delete photo"
+                            className="absolute top-1 right-1 w-6 h-6 rounded-full bg-white/90 text-red-600 text-[13px] font-bold grid place-items-center">×</button>
+                        )}
+                      </div>
+                    ))}
+                    {work && (
+                      <button type="button" onClick={() => fileRef.current?.click()} disabled={working} aria-label="Add photo"
+                        className="w-24 h-24 rounded-xl border-2 border-dashed border-line text-text-muted text-[22px] grid place-items-center hover:border-navy hover:text-navy disabled:opacity-60">+</button>
+                    )}
+                    <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden"
+                      onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Details, then the stage moves */}
+        <div className="min-w-0 lg:col-start-2 lg:row-start-1 lg:row-span-2 mb-6">
+          {p && (
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <h3 className="text-[12.5px] font-medium text-text-mid">Details</h3>
+              {v3 && canEdit && !editing && (keys.some(([k]) => known(k)) || (assign && crewKnown)) && (
+                <button type="button" onClick={() => setEditing(true)} className="text-[13px] font-semibold text-navy hover:underline">Edit</button>
+              )}
+            </div>
+          )}
+          {details}
+          {history.length > 0 && (
+            <div className="mt-5">
+              <div className="text-[12.5px] font-medium text-text-mid mb-1.5">History</div>
+              <div className="flex flex-col gap-1 text-[13px]">
+                {[...history].reverse().map((h, i) => (
+                  <div key={i} className="flex justify-between gap-3"><span className="text-text">{label(h.stage)}</span><span className="text-text-muted">{fmtDate(h.at)}</span></div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Money, documents, invoices (Site staff: documents only) */}
+        {p && (
+          <div className="min-w-0 lg:col-start-1 lg:row-start-2">
+            {!site && <ProjectMoney project={p} canEdit={canEdit} onChanged={(r) => onSaved(r, false)} />}
+            <ProjectDocuments project={p} canUpload={work} files={vault} failed={vaultFailed} onFiles={changeVault} />
+            {!site && <ProjectInvoices project={p} canIssue={canEdit} />}
+          </div>
         )}
       </div>
 
-      {/* Stages */}
-      {p && (
-        <div className="mb-5">
-          <div className="flex flex-wrap gap-1.5">
-            {stages.map((s, i) => (
-              <span key={s} className={["px-2.5 py-1 rounded-full text-[12px] font-semibold border",
-                i < at ? "bg-cc-tint text-cc-green border-transparent" : i === at ? "text-white border-transparent" : "bg-white text-text-muted border-line"].join(" ")}
-                style={i === at ? { background: NAVY } : undefined}>
-                {i < at ? "✓ " : ""}{STAGE_LABEL[s]}
-              </span>
-            ))}
-          </div>
-          <div className="flex items-center gap-3 flex-wrap mt-3 text-[13px]">
-            <span className="text-text-mid">{p.stage === "closed" ? STAGE_LABEL.closed : `${STAGE_LABEL[p.stage]} · ${days(daysInStage(p.stage_at))}`}</span>
-            {work && next && (
-              <button type="button" onClick={() => void move(next)} disabled={busy}
-                className="px-3.5 py-1.5 rounded-xl text-white text-[13px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
-                Move to {STAGE_LABEL[next]}
-              </button>
-            )}
-            {work && (
-              <select className={input + " max-w-[220px]"} value={p.stage} disabled={busy} onChange={(e) => void move(e.target.value as ProjectStage)}>
-                {stages.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}
-              </select>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Site photos */}
-      {p && (
-        <div className="mb-5">
-          <div className="text-[12.5px] font-medium text-text-mid mb-2">Site photos {photos ? `${photos.length}/${PHOTOS_NEEDED}` : ""}</div>
-          <div className="flex flex-wrap gap-2">
-            {(photos ?? []).map((ph) => (
-              <div key={ph.path} className="relative w-24 h-24 rounded-xl overflow-hidden border border-line bg-bg-soft">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <a href={ph.url} target="_blank" rel="noreferrer"><img src={ph.url} alt="" className="w-full h-full object-cover" /></a>
-                {work && (
-                  <button type="button" onClick={() => void unphoto(ph.path)} disabled={busy} aria-label="Delete photo"
-                    className="absolute top-1 right-1 w-6 h-6 rounded-full bg-white/90 text-red-600 text-[13px] font-bold grid place-items-center">×</button>
-                )}
-              </div>
-            ))}
-            {work && (
-              <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} aria-label="Add photo"
-                className="w-24 h-24 rounded-xl border-2 border-dashed border-line text-text-muted text-[22px] grid place-items-center hover:border-navy hover:text-navy disabled:opacity-60">+</button>
-            )}
-            <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden"
-              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
-          </div>
-        </div>
-      )}
-
-      {/* Money, documents, invoices (Site staff: documents only) */}
-      {p && !site && <ProjectMoney project={p} canEdit={canEdit} onChanged={(r) => onSaved(r, false)} />}
-      {p && <ProjectDocuments project={p} canUpload={work} />}
-      {p && !site && <ProjectInvoices project={p} canIssue={canEdit} />}
-
-      {/* Details */}
-      <fieldset disabled={busy} className="grid sm:grid-cols-2 gap-3">
-        <fieldset disabled={!canEdit} className="contents">
-          <Field l="Customer name"><input className={input} value={d.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
-          <Field l="Mobile"><input className={input} inputMode="numeric" value={d.mobile} onChange={(e) => set("mobile", digits(e.target.value).slice(0, 10))} placeholder="10-digit mobile" /></Field>
-          <Field l="K No."><input className={input} value={d.k_number} maxLength={30} onChange={(e) => set("k_number", e.target.value)} /></Field>
-          <Field l="DISCOM">
-            <SearchableSelect label="" value={d.discom} onChange={(v) => set("discom", v)} clearable triggerClass={input}
-              options={Array.from(new Set([d.discom, ...discoms, ...DISCOMS].filter(Boolean)))} />
-          </Field>
-          <Field l="City"><input className={input} value={d.city} onChange={(e) => set("city", e.target.value)} /></Field>
-          <Field l="System size (kW)"><input className={input} inputMode="decimal" value={d.kw} onChange={(e) => set("kw", decimal(e.target.value))} /></Field>
-          {!site && <Field l="Project cost ₹"><input className={input} inputMode="decimal" value={d.project_cost} onChange={(e) => set("project_cost", decimal(e.target.value))} /></Field>}
-          <Field l="Payment">
-            <select className={input} value={d.payment_mode} onChange={(e) => set("payment_mode", e.target.value as PaymentMode)}>
-              {PAYMENT_MODES.map((m) => <option key={m} value={m}>{PAYMENT_LABEL[m]}</option>)}
-            </select>
-          </Field>
-          {assign && (
-            <Field l="Site staff">
-              <select className={input} value={d.site_member_id} onChange={(e) => set("site_member_id", e.target.value)}>
-                <option value="">—</option>
-                {crew.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                {p?.site_member_id && p.site && !crew.some((m) => m.id === p.site_member_id) && <option value={p.site_member_id}>{p.site.name}</option>}
-              </select>
-            </Field>
+      <div className="sticky bottom-0 z-10 bg-white border-t border-line px-4 sm:px-6 py-3">
+        {error && <p className="text-[13px] text-red-600 mb-2">{error}</p>}
+        <div className="flex items-center gap-2">
+          {canDelete && p && (
+            <button type="button" onClick={() => void remove()} disabled={working} className="px-3 py-2 rounded-xl text-[13.5px] font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60">Delete</button>
           )}
-        </fieldset>
-        <div className="sm:col-span-2">
-          <Field l="Notes"><textarea className={input + " min-h-[70px]"} value={d.notes} disabled={!work} onChange={(e) => set("notes", e.target.value)} /></Field>
+          <button type="button" onClick={onClose} disabled={working} className="ml-auto px-4 py-2.5 rounded-xl text-[13.5px] font-semibold text-text-mid hover:bg-bg-soft disabled:opacity-60">{work ? "Cancel" : "Close"}</button>
+          {work && (
+            <button type="button" onClick={() => void save()} disabled={working} className="px-5 py-2.5 rounded-xl text-white text-[13.5px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
+              {busy === "save" ? "Saving…" : "Save"}
+            </button>
+          )}
         </div>
-      </fieldset>
-
-      {/* Stage moves */}
-      {history.length > 0 && (
-        <div className="mt-5">
-          <div className="text-[12.5px] font-medium text-text-mid mb-1.5">History</div>
-          <div className="flex flex-col gap-1 text-[13px]">
-            {[...history].reverse().map((h, i) => (
-              <div key={i} className="flex justify-between gap-3"><span className="text-text">{STAGE_LABEL[h.stage] ?? h.stage}</span><span className="text-text-muted">{fmtDate(h.at)}</span></div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {error && <p className="text-[13px] text-red-600 mt-3">{error}</p>}
-      <div className="flex items-center gap-2 mt-5">
-        {canDelete && p && (
-          <button type="button" onClick={() => void remove()} disabled={busy} className="px-3 py-2 rounded-xl text-[13.5px] font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60">Delete</button>
-        )}
-        <button type="button" onClick={onClose} disabled={busy} className="ml-auto px-4 py-2.5 rounded-xl text-[13.5px] font-semibold text-text-mid hover:bg-bg-soft disabled:opacity-60">{work ? "Cancel" : "Close"}</button>
-        {work && (
-          <button type="button" onClick={() => void save()} disabled={busy} className="px-5 py-2.5 rounded-xl text-white text-[13.5px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
-            {busy ? "Saving…" : "Save"}
-          </button>
-        )}
       </div>
     </Modal>
   );

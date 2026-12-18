@@ -1,11 +1,7 @@
-// gozerobils.com enquiries (gozerobils_leads, 0123 / 0132) — shared by CC's
-// gozerobils page (/admin/gozerobils, where they are worked) and Sustera Ventures'
-// Partner Portal Leads → Meta tab (read only, 0141): the row, its columns, the call
-// outcomes and the small display helpers.
-
-import { supabase } from "./supabase";
-import { getBusiness } from "./auth";
-import { getCached, setCached } from "./list-cache";
+// gozerobils.com enquiries (gozerobils_leads, 0123 / 0132) — CC's gozerobils page
+// (/admin/gozerobils, where they are worked): the row, its columns, the call
+// outcomes and the small display helpers (also used by Sustera Ventures' Leads,
+// where the database mirrors each enquiry in as a Meta lead, 0164).
 
 export type GzbLead = {
   id: string; created_at: string;
@@ -30,15 +26,3 @@ export const OUTCOME_LABEL: Record<Outcome, string> = {
 // The form's choice keys as words: "premium_solar_system_with_expert_installation" → "Premium solar system with expert installation".
 export const words = (v: string | null) => (v ? v.replace(/_+/g, " ").trim().replace(/^./, (c) => c.toUpperCase()) : v);
 export const tel = (m: string) => `tel:+91${m}`;
-
-/** Sustera's Meta tab: every enquiry, newest first (the latest 500) — one read, kept a few minutes. */
-export async function fetchMetaLeads(): Promise<GzbLead[]> {
-  const key = `gzbMeta.${getBusiness()?.id ?? ""}`;
-  const hit = getCached<GzbLead[]>(key, 5 * 60_000);
-  if (hit) return hit;
-  const { data, error } = await supabase().from("gozerobils_leads").select(GZB_LEAD_COLS).order("created_at", { ascending: false }).limit(500);
-  if (error) throw error;
-  const rows = (data ?? []) as unknown as GzbLead[];
-  setCached(key, rows);
-  return rows;
-}

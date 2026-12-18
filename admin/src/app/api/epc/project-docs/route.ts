@@ -1,5 +1,5 @@
 // A project's document vault (Partner Portal v2, lib/project-docs).
-//   GET  ?project=<id>              → { ok, files: [{ group, name, url, id?, deletable }] }
+//   GET  ?project=<id>              → { ok, files: [{ group, name, url, id?, category?, deletable }] }
 //        its site photos, its documents (epc_project_documents) and — not for Site
 //        staff — its loan's documents from both stores; 1-hour links. One read.
 //   POST ?project=<id>&share=photos → { ok, links } 90-day portal links (lib/file-links)
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
     const v = await vaultEntries(dbAs(who.token), id, vaultViewer(who.claims));
     if (!v) return err("not_found", 404);
     const files = await Promise.all(v.entries.map(async (e) => ({
-      group: e.group, name: e.name, ...(e.id ? { id: e.id } : {}), deletable: e.deletable,
+      group: e.group, name: e.name, ...(e.id ? { id: e.id } : {}), ...(e.category ? { category: e.category } : {}), deletable: e.deletable,
       url: await getSignedReadUrl(e.path, 3600).catch(() => ""),
     })));
     return NextResponse.json({ ok: true, files });

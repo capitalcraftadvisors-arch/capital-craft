@@ -92,7 +92,9 @@ export const SARVATRA = {
   siteReadiness: ["Ready for installation", "Under development (60 days)", "Under development (90 days)"],
   billCorrections: ["Name change", "Phase change", "Load change"],
   paymentMethods: ["UPI", "Cash", "Cheque", "NEFT / RTGS", "Card"],
-  paymentModes: ["Direct", "Financing"],
+  // Mode of payment = the project's payment mode (lib/projects PAYMENT_MODES; 0164 copies it):
+  // part_loan / loan / cash. Older records say Direct (= cash) or Financing (= loan).
+  paymentModeOf: (v: unknown): "part_loan" | "loan" | "cash" => (v === "part_loan" || v === "loan" ? v : v === "Financing" ? "loan" : "cash"),
   serial: (n: number, month = new Date().getMonth() + 1) => `Quote_GZB_${String(month).padStart(2, "0")}-${String(n).padStart(3, "0")}`,
   serialNo: (s: string) => Number(/(\d+)\D*$/.exec(s)?.[1]),
 };

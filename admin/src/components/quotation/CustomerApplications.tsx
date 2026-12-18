@@ -1,31 +1,48 @@
 "use client";
 
-// Customer applications — the gozerobils builder (Sustera Ventures). Every
-// customer gets a quotation; the PCR and the customer agreement are made later,
-// only for those who go ahead, each from a form pre-filled with what is already
-// known. One saved record per customer (customer_quotations, migration 0102) —
-// every form edits it, and each PDF is generated from it on download, dated
-// when that document was first made. Tools → Edit (the forms, one tab per made
-// document), Email (each made document, from Sustera's own Gmail) and WhatsApp
-// (a ready message with the document's link; on phones the PDF itself via Share).
-// The quotations are listed in Quotations too (lib/customer-quotes, 13/12/2026):
-// its rows open their form here (?edit=<id>), and "New quotation" a new one (?new=1).
+// Quotations for flow v3 — the gozerobils builder (Sustera Ventures, 19/12/2026).
+// One row per customer: its Quotation, PCR and Customer agreement. Every customer
+// gets a quotation; the PCR and the agreement are made later, only for those who go
+// ahead, each from a form pre-filled with what is already known. One saved record
+// per customer (customer_quotations, migration 0102) — every form edits it, and
+// each PDF is generated from it on download, dated when that document was first
+// made. With all three made, the database makes the customer's project (0164).
+// "+ New quotation" asks the template every time (NewQuoteChooser): Custom = this
+// form; Simple = the standard editor, whose quotation the database lists here
+// (epc_quote_id) with the PCR and agreement made the same way. A quotation made
+// from a lead moves the lead to Quotations (0164) and says so.
+// Tools → Edit (the forms, one tab per made document), Email (each made document,
+// from Sustera's own Gmail) and WhatsApp (a ready message with the document's link;
+// on phones the PDF itself via Share).
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { getBusiness, authHeaders } from "@/lib/auth";
-import { canWork } from "@/lib/epc-roles";
+import { canWork, portalV2 } from "@/lib/epc-roles";
 import { fmtDateTime } from "@/lib/dates";
+import { fmtRupees } from "@/lib/money";
 import {
-  CUSTOMER_COLS, customerDocAt, customerDocBody, keepCustomerRecords, keptCustomerRecords,
-  type CustomerDoc, type CustomerFormOpen, type CustomerRecord,
+  CUSTOMER_COLS, customerDocAt, customerDocBody, customerFullName, fetchCustomerRecords, keepCustomerRecords, keptCustomerRecords,
+  type CustomerDoc, type CustomerRecord,
 } from "@/lib/customer-quotes";
 import { INDIA_STATES } from "@/lib/india-states";
 import { MODULE_BRANDS, INVERTER_BRANDS, BRAND_FIELDS, SARVATRA, sarvatraTerms } from "@/lib/quotation-brands";
+import type { QuoteTemplate } from "@/lib/quotation-template";
+import { useQuotePrefill, type QuotePrefill } from "@/lib/quote-prefill";
+import { downloadQuotePdf } from "@/lib/quotes";
+import { PAYMENT_LABEL, PAYMENT_MODES, projectsChanged } from "@/lib/projects";
+import { dashboardChanged } from "@/lib/dashboard-v2";
+import { leadQuoted } from "@/lib/leads";
+import { notify } from "@/lib/notify";
 import { EMAIL_RE } from "@/lib/validators";
 import { waTel, waUrl, WA_LANGS, type WaLang } from "@/lib/wa-link";
 import { ChipField } from "@/components/EmailComposerModal";
-import Modal, { OVERLAY, BACKDROP } from "@/components/ui/Modal";
+import Modal, { OVERLAY, BACKDROP, FULL_PANEL } from "@/components/ui/Modal";
+import { NAVY as PAGE_NAVY } from "@/components/partner/PartnerShell";
+import NewQuoteChooser, { LeadMoved } from "@/components/partner/NewQuoteChooser";
+import { BillButton } from "@/components/partner/BillToQuote";
+import { ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_THEAD } from "@/components/partner/ListKit";
 import { SUBSCRIPTION_MSG } from "@/lib/custom-template";
 import SearchableSelect from "./SearchableSelect";
 import {
@@ -55,9 +72,24 @@ const blank = (quote_no: string): Fields => ({
   connection_type: SARVATRA.connectionTypes[0], floors: "", solar_care: false,
   roof_type: SARVATRA.roofTypes[0], structure_type: SARVATRA.structureTypes[0],
   price: "", state_subsidy: "", central_subsidy: "", booking: "", design_payment: "",
-  finance_by: "", payment_method: SARVATRA.paymentMethods[0], payment_mode: SARVATRA.paymentModes[0],
+  finance_by: "", payment_method: SARVATRA.paymentMethods[0], payment_mode: "cash",
   maintenance_plan: "", maintenance_others: "NA", site_readiness: SARVATRA.siteReadiness[0], bill_correction: [],
 });
+
+// A new quotation from a lead or a bill (lib/quote-prefill) in the form's keys; what it
+// doesn't say keeps the form's own value.
+function fieldsOf(p: QuotePrefill): Partial<Fields> {
+  const name = p.name.trim();
+  const v: Partial<Record<keyof Fields, string | undefined>> = {
+    customer_name: name, ebill_name: name, contact: digits(p.mobile ?? "").slice(-10), email: p.email?.trim(),
+    city: p.city?.trim(), address: p.address?.trim(), pincode: digits(p.pincode ?? "").slice(0, 6),
+    state: p.state && INDIA_STATES.includes(p.state) ? p.state : undefined, k_number: p.k_number?.trim(),
+    kw: p.kw ? String(p.kw) : undefined, price: p.cost ? String(Math.round(p.cost)) : undefined,
+    sanctioned_load: p.sanctioned_kw ? String(p.sanctioned_kw) : undefined,
+    connection_type: p.domestic == null ? undefined : SARVATRA.connectionTypes[p.domestic ? 0 : 1],
+  };
+  return Object.fromEntries(Object.entries(v).filter(([, x]) => x)) as Partial<Fields>;
+}
 
 // The three documents (each dated when first made — lib/customer-quotes customerDocAt).
 // `save` names it on the form's save button.
@@ -88,7 +120,7 @@ const FORMS: Record<Doc, { sections: [string, Key[]][]; required: (keyof Fields)
       ["Project", ["kw", "panel_brand", "panel_type", "panels", "cell_type", "dcr_type", "wp", "inverter_brand",
         "inverter_kw", "phase", "inverter_type", "structure_type", "floors"]],
       ["Booking", ["maintenance_plan", "maintenance_others", "site_readiness", "bill_correction"]],
-      ["Payment", ["price", "booking", "finance_by", "payment_method", "payment_mode"]],
+      ["Payment", ["price", "booking", "payment_mode", "finance_by", "payment_method"]],
     ],
     required: ["customer_name", "contact", "ebill_name", "k_number", "address", "pincode", "city", "kw", "price"],
   },
@@ -113,8 +145,8 @@ const LABEL: Record<Key, string> = {
   connection_type: "Connection type", floors: "No. of floors", solar_care: "GoZeroBils SolarCare™",
   roof_type: "Roof type", structure_type: "Structure type", price: "System price (GST incl.) ₹",
   state_subsidy: "State subsidy ₹", central_subsidy: "Central subsidy ₹", booking: "Booking amount ₹",
-  design_payment: "On design approval ₹", dispatch: "Before material dispatch ₹", net: "Net effective price ₹", finance_by: "Finance by (bank / NBFC)", payment_method: "Mode of payment",
-  payment_mode: "Payment mode", maintenance_plan: "Maintenance plan", maintenance_others: "Maintenance — others",
+  design_payment: "On design approval ₹", dispatch: "Before material dispatch ₹", net: "Net effective price ₹", finance_by: "Finance by (bank / NBFC)",
+  payment_method: "Payment method", payment_mode: "Mode of payment", maintenance_plan: "Maintenance plan", maintenance_others: "Maintenance — others",
   site_readiness: "Site readiness", bill_correction: "Bill correction",
 };
 const PLACEHOLDER: Partial<Record<Key, string>> = {
@@ -124,7 +156,7 @@ const PLACEHOLDER: Partial<Record<Key, string>> = {
 const SELECTS: Partial<Record<Key, string[]>> = {
   title: SARVATRA.titles, state: INDIA_STATES, dcr_type: SARVATRA.dcrTypes, phase: SARVATRA.phases,
   inverter_type: SARVATRA.inverterTypes, site_readiness: SARVATRA.siteReadiness,
-  payment_method: SARVATRA.paymentMethods, payment_mode: SARVATRA.paymentModes,
+  payment_method: SARVATRA.paymentMethods,
 };
 // Searchable dropdowns with "add custom": default options + saved-values key
 // (no key = the custom value is used for this customer only).
@@ -149,24 +181,24 @@ const DIGITS: Partial<Record<Key, number>> = {
 const DECIMALS = new Set<Key>(["inverter_kw", "sanctioned_load"]);
 const short = (k: Key) => LABEL[k].replace(/\s*(₹|\().*$/, "");
 
-const fullName = (d: Fields) => `${d.title} ${d.customer_name}`.trim();
 const TOOL = "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-line text-[12px] font-semibold text-text-mid hover:border-navy hover:text-navy";
 // A document's tab is open once that document is made (the quotation always is).
 const made = (r: Row, doc: Doc) => !!customerDocAt(r, doc);
+// What Email / WhatsApp send: the made documents (a Simple quotation's own quotation goes from its editor).
+const shareDocs = (r: Row) => DOCS.map((d) => d.key).filter((d) => made(r, d) && !(d === "quotation" && r.epc_quote_id));
+const quoteHref = (r: Row) => `/dashboard/quotes/${r.epc_quote_id}`;
 
-// Rows read once per page load and kept current from this page's own saves
-// (kept in lib/customer-quotes, so Quotations lists them without a read).
-// serialNext = the next suggested quote no.; onSerial moves it on (kept by the
-// dashboard, so leaving and coming back keeps it).
-// whatsapp = the EPC has the subscription (CC's On switch, 0122) — until then
-// the WhatsApp button stays closed; Email is always open.
-// open = a form to open once the rows are in (the dashboard's ?new / ?edit);
-// onOpenClose = where closing that form without saving goes (Quotations, for its rows).
-export default function CustomerApplications({ serialNext, onSerial, whatsapp, open = null, onOpenClose }: {
-  serialNext: number | null; onSerial: (n: number) => void; whatsapp: boolean;
-  open?: CustomerFormOpen | null; onOpenClose?: () => void;
-}) {
-  const work = canWork(getBusiness()); // a Viewer reads only (0139): no making or editing
+// The rows: read once per page load, kept in lib/customer-quotes and current from
+// this page's saves. tpl: serial_next = the next suggested quote no. (onSerial moves
+// it on, with no read); unlocked = WhatsApp open (CC's On switch, 0122 — Email is
+// always open). The address may ask (once) for: ?edit=<id> that customer's form,
+// ?new=custom a new one in the Custom template (its details handed through
+// lib/quote-prefill), ?new=1 the template choice.
+export default function CustomerApplications({ tpl, onSerial }: { tpl: QuoteTemplate; onSerial: (n: number) => void }) {
+  const router = useRouter();
+  const me = getBusiness();
+  const work = canWork(me); // a Viewer reads only (0139): no making or editing
+  const whatsapp = !!tpl.unlocked;
   const [rows, setRowsState] = useState<Row[] | null>(() => keptCustomerRecords<Fields>());
   const setRows = (fn: (r: Row[]) => Row[]) =>
     setRowsState((old) => { const next = fn(old ?? []); keepCustomerRecords(next); return next; });
@@ -174,160 +206,182 @@ export default function CustomerApplications({ serialNext, onSerial, whatsapp, o
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(""); // row id + doc being downloaded
   const [ask, setAsk] = useState<{ row: Row; doc: Doc } | null>(null);
-  const [form, setForm] = useState<{ doc: Doc; row: Row | null } | null>(null);
+  const [form, setForm] = useState<{ doc: Doc; row: Row | null; prefill?: QuotePrefill | null } | null>(null);
+  const [choose, setChoose] = useState<"new" | "bill" | null>(null); // the template choice, then the details or the bill
+  const [moved, setMoved] = useState<string | null>(null);           // a lead's name, moved here
   const [mail, setMail] = useState<Row | null>(null);
   const [wa, setWa] = useState<Row | null>(null);
+  const handed = useQuotePrefill();
 
   useEffect(() => {
-    if (rows) return;
-    void supabase().from("customer_quotations").select(CUSTOMER_COLS).order("created_at", { ascending: false })
-      .then(({ data, error: e }) => { if (e) setError(e.message); else setRows(() => (data ?? []) as unknown as Row[]); });
+    fetchCustomerRecords<Fields>().then(setRowsState, (e) => setError((e as Error)?.message || "Couldn't load your quotations."));
+  }, []);
+
+  const asked = useRef<string | null>(null); // ?edit=<id>: opened once the rows are in
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    if (!sp.has("new") && !sp.has("edit")) return;
+    window.history.replaceState(null, "", "/dashboard/quotes"); // Back / refresh don't ask again
+    if (!work) return;
+    if (sp.get("new") === "custom") setForm({ doc: "quotation", row: null, prefill: handed });
+    else if (sp.has("new")) setChoose("new");
+    else asked.current = sp.get("edit");
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // The form asked for from outside, once the rows are in; each ask opens once.
-  // A Viewer stays on the list.
-  const asked = useRef<CustomerFormOpen | null>(null);
-  const [linked, setLinked] = useState(false); // the open form is that one
   useEffect(() => {
-    if (!open || !rows || asked.current === open) return;
-    asked.current = open;
-    const row = open.id ? rows.find((x) => x.id === open.id) : null;
-    if (!work || row === undefined) return;
-    setForm({ doc: "quotation", row });
-    setLinked(true);
-  }, [open, rows, work]);
+    const id = asked.current;
+    if (!id || !rows) return;
+    asked.current = null;
+    const row = rows.find((x) => x.id === id);
+    if (row) edit(row);
+  }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function closeForm() {
-    setForm(null);
-    if (linked) { setLinked(false); onOpenClose?.(); }
+  // Edit: a Simple quotation's quotation opens its own editor; its PCR / agreement open here once made.
+  function edit(r: Row) {
+    if (r.epc_quote_id && !r.pcr_at && !r.agreement_at) router.push(quoteHref(r));
+    else setForm({ doc: !r.epc_quote_id ? "quotation" : r.pcr_at ? "pcr" : "agreement", row: r });
   }
 
   async function download(r: Row, doc: Doc) {
     setBusy(r.id + doc); setError(null);
-    try { await downloadQuotation(customerDocBody(r, doc)); }
+    try { await (doc === "quotation" && r.epc_quote_id ? downloadQuotePdf(r.epc_quote_id) : downloadQuotation(customerDocBody(r, doc))); }
     catch (e) { setError((e as Error)?.message || "Network error."); }
     finally { setBusy(""); }
   }
 
   function saved(r: Row, doc: Doc) {
+    const before = form?.row ?? null;
+    const lead = before ? null : form?.prefill?.lead_id;
     setRows((old) => (old.some((x) => x.id === r.id) ? old.map((x) => (x.id === r.id ? r : x)) : [r, ...old]));
     const used = SARVATRA.serialNo(r.data.quote_no);
-    if (!form?.row && used > 0) onSerial(used + 1); // the insert trigger moved it on
+    if (!before && used > 0) onSerial(used + 1); // the insert trigger moved it on
+    const name = (r.data.customer_name || "").trim();
+    if (before && r.pcr_at && r.agreement_at && !(before.pcr_at && before.agreement_at)) {
+      projectsChanged(); // all three made: the database made the project (0164); the dashboard follows too
+      notify.success(`${name} moved to Projects and Invoices`);
+    } else if (!before || r.pcr_at !== before.pcr_at || r.agreement_at !== before.agreement_at) {
+      dashboardChanged(); // a document made: the dashboard's counts
+    }
+    if (lead) { leadQuoted(lead); setMoved(name); }
     setForm(null);
-    setLinked(false); // saved: stays here, by the customer's PCR / agreement / email / WhatsApp
     void download(r, doc);
   }
 
   const needle = q.trim().toLowerCase();
   const filtered = useMemo(() => (rows ?? []).filter((r) => !needle ||
-    [fullName(r.data), r.data.contact, r.data.quote_no, r.data.city, r.data.address, r.data.k_number]
+    [customerFullName(r.data), r.data.contact, r.data.quote_no, r.data.city, r.data.address, r.data.k_number]
       .some((v) => (v || "").toLowerCase().includes(needle))), [rows, needle]);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <h2 className="font-display text-[20px] font-bold text-cc-ink">Customer applications</h2>
+    <div>
+      <ListToolbar>
+        <SearchBox q={q} onQ={setQ} placeholder="Search name, mobile, quote no. or site" />
+        {work && portalV2(me) && <BillButton label="From e-bill" onClick={() => setChoose("bill")} />}
         {work && (
-          <button onClick={() => setForm({ doc: "quotation", row: null })} disabled={!rows}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-white text-[13px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>
-            Quotation builder
+          <button type="button" onClick={() => setChoose("new")} className={LIST_BTN} style={{ background: PAGE_NAVY }}>
+            + New quotation
           </button>
         )}
-      </div>
+      </ListToolbar>
 
-      <div className="flex items-center gap-2 max-w-[420px] bg-white border border-line rounded-xl px-3.5 h-11 focus-within:border-navy focus-within:ring-2 focus-within:ring-navy/15 transition">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name, mobile, quote no. or site…" className="flex-1 min-w-0 bg-transparent text-[14px] text-text outline-none placeholder:text-text-muted" />
-        {q && <button onClick={() => setQ("")} className="text-text-muted hover:text-text text-[15px] leading-none" aria-label="Clear">✕</button>}
-      </div>
+      {error && <p className="text-[13px] text-red-600 mb-3">{error}</p>}
 
-      {error && <p className="text-[13px] text-red-600">{error}</p>}
-
-      <div className="bg-white rounded-2xl border border-line overflow-x-auto">
+      <ListCard>
         <table className="w-full text-[13.5px] min-w-[1000px]">
-          <thead className="bg-bg-soft border-b border-line">
-            <tr className="text-left text-text-muted text-[12px]">
-              <th className="px-4 py-3 font-medium">Name</th><th className="px-3 py-3 font-medium">Project</th>
-              <th className="px-3 py-3 font-medium">Installation site</th><th className="px-3 py-3 font-medium">Created on</th>
-              <th className="px-3 py-3 font-medium">Action</th><th className="px-3 py-3 font-medium">Tools</th>
+          <thead className={LIST_THEAD}>
+            <tr className={LIST_HEAD_ROW}>
+              <th className="px-4 py-3 font-semibold">Name</th><th className="px-3 py-3 font-semibold">Project</th>
+              <th className="px-3 py-3 font-semibold">Installation site</th><th className="px-3 py-3 font-semibold">Created on</th>
+              <th className="px-3 py-3 font-semibold">Action</th><th className="px-3 py-3 font-semibold">Tools</th>
             </tr>
           </thead>
           <tbody>
             {!rows ? <tr><td colSpan={6} className="px-5 py-8 text-center text-text-muted">{error ? "—" : "Loading…"}</td></tr>
-              : rows.length === 0 ? <tr><td colSpan={6} className="px-5 py-12 text-center text-text-muted">No quotations yet.{work && <> Click <span className="text-text font-semibold">Quotation builder</span> to make one.</>}</td></tr>
+              : rows.length === 0 ? <tr><td colSpan={6} className="px-5 py-12 text-center text-text-muted">No quotations yet.</td></tr>
               : filtered.length === 0 ? <tr><td colSpan={6} className="px-5 py-12 text-center text-text-muted">No customers match your search.</td></tr>
-              : filtered.map((r) => (
-                <tr key={r.id} className="border-b border-line last:border-0 align-top">
-                  <td className="px-4 py-3.5">
-                    <div className="font-semibold text-text">{fullName(r.data)}</div>
-                    {r.data.contact && <div className="text-[11.5px] text-text-muted mt-0.5">+91 {r.data.contact}</div>}
-                  </td>
-                  <td className="px-3 py-3.5 whitespace-nowrap">
-                    <div className="font-semibold text-cc-ink">{r.data.kw} kW · ₹{inr(Number(r.data.price))}</div>
-                    {r.data.quote_no && <div className="text-[11px] font-mono text-cc-blue mt-0.5">{r.data.quote_no}</div>}
-                  </td>
-                  <td className="px-3 py-3.5">
-                    <div className="text-text">{[r.data.city, r.data.state].filter(Boolean).join(", ") || "—"}</div>
-                    {r.data.address && <div className="text-[11.5px] text-text-muted mt-0.5 max-w-[220px] truncate" title={r.data.address}>{r.data.address}</div>}
-                  </td>
-                  <td className="px-3 py-3.5 whitespace-nowrap text-text-mid">{fmtDateTime(r.created_at)}</td>
-                  <td className="px-3 py-2.5">
-                    {DOCS.map((d) => {
-                      const done = made(r, d.key);
-                      return (
-                        <div key={d.key} className="flex items-center gap-2 py-0.5">
-                          <button type="button" role="checkbox" aria-checked={done} aria-label={d.label} disabled={done || !work}
-                            onClick={() => setAsk({ row: r, doc: d.key })}
-                            className={["w-[17px] h-[17px] rounded-[5px] grid place-items-center border shrink-0", done ? "border-transparent" : "border-[#b6bfc9] bg-white hover:border-navy"].join(" ")}
-                            style={done ? { background: NAVY } : undefined}>
-                            {done && <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5 9-10" /></svg>}
+              : filtered.map((r) => {
+                const share = shareDocs(r);
+                return (
+                  <tr key={r.id} className="border-t border-line align-top">
+                    <td className="px-4 py-3.5">
+                      <div className="font-semibold text-text">{customerFullName(r.data)}</div>
+                      {r.data.contact && <div className="text-[11.5px] text-text-muted mt-0.5">+91 {r.data.contact}</div>}
+                    </td>
+                    <td className="px-3 py-3.5 whitespace-nowrap">
+                      <div className="font-semibold text-cc-ink">{r.data.kw} kW · {fmtRupees(Number(r.data.price) || 0)}</div>
+                      {r.data.quote_no && <div className="text-[11px] font-mono text-cc-blue mt-0.5">{r.data.quote_no}</div>}
+                    </td>
+                    <td className="px-3 py-3.5">
+                      <div className="text-text">{[r.data.city, r.data.state].filter(Boolean).join(", ") || "—"}</div>
+                      {r.data.address && <div className="text-[11.5px] text-text-muted mt-0.5 max-w-[220px] truncate" title={r.data.address}>{r.data.address}</div>}
+                    </td>
+                    <td className="px-3 py-3.5 whitespace-nowrap text-text-mid">{fmtDateTime(r.created_at)}</td>
+                    <td className="px-3 py-2.5">
+                      {DOCS.map((d) => {
+                        const done = made(r, d.key);
+                        return (
+                          <div key={d.key} className="flex items-center gap-2 py-0.5">
+                            <button type="button" role="checkbox" aria-checked={done} aria-label={d.label} disabled={done || !work}
+                              onClick={() => setAsk({ row: r, doc: d.key })}
+                              className={["w-[17px] h-[17px] rounded-[5px] grid place-items-center border shrink-0", done ? "border-transparent" : "border-[#b6bfc9] bg-white hover:border-navy"].join(" ")}
+                              style={done ? { background: NAVY } : undefined}>
+                              {done && <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5 9-10" /></svg>}
+                            </button>
+                            <span className={["text-[12.5px] w-[128px]", done ? "text-text font-medium" : "text-text-muted"].join(" ")}>{d.label}</span>
+                            <button type="button" onClick={() => void download(r, d.key)} disabled={!done || !!busy}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[12px] font-semibold border-navy text-navy hover:bg-navy/[0.06] disabled:border-line disabled:text-text-muted disabled:hover:bg-transparent">
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14" /></svg>
+                              {busy === r.id + d.key ? "Downloading…" : "Download"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="flex flex-col items-start gap-1.5">
+                        {work && (
+                          <button type="button" onClick={() => edit(r)} className={TOOL}>
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                            Edit
                           </button>
-                          <span className={["text-[12.5px] w-[128px]", done ? "text-text font-medium" : "text-text-muted"].join(" ")}>{d.label}</span>
-                          <button type="button" onClick={() => void download(r, d.key)} disabled={!done || !!busy}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[12px] font-semibold border-navy text-navy hover:bg-navy/[0.06] disabled:border-line disabled:text-text-muted disabled:hover:bg-transparent">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14" /></svg>
-                            {busy === r.id + d.key ? "Downloading…" : "Download"}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <div className="flex flex-col items-start gap-1.5">
-                      {work && (
-                        <button type="button" onClick={() => setForm({ doc: "quotation", row: r })} className={TOOL}>
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
-                          Edit
-                        </button>
-                      )}
-                      <button type="button" onClick={() => setMail(r)} className={TOOL}>
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></svg>
-                        Email
-                      </button>
-                      <button type="button" onClick={() => setWa(r)} disabled={!whatsapp} title={whatsapp ? undefined : SUBSCRIPTION_MSG}
-                        className={TOOL + " disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-line disabled:hover:text-text-mid"}>
-                        {whatsapp
-                          ? <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 21l1.7-5A8.5 8.5 0 1 1 8 19.3z" /></svg>
-                          : <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>}
-                        WhatsApp
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                        )}
+                        {share.length > 0 && (
+                          <>
+                            <button type="button" onClick={() => setMail(r)} className={TOOL}>
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></svg>
+                              Email
+                            </button>
+                            <button type="button" onClick={() => setWa(r)} disabled={!whatsapp} title={whatsapp ? undefined : SUBSCRIPTION_MSG}
+                              className={TOOL + " disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-line disabled:hover:text-text-mid"}>
+                              {whatsapp
+                                ? <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 21l1.7-5A8.5 8.5 0 1 1 8 19.3z" /></svg>
+                                : <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>}
+                              WhatsApp
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
           </tbody>
         </table>
-      </div>
+      </ListCard>
 
+      {choose && (
+        <NewQuoteChooser segment="residential" tpl={tpl} fromBill={choose === "bill"} onClose={() => setChoose(null)}
+          onCustom={(prefill) => { setChoose(null); setForm({ doc: "quotation", row: null, prefill }); }} />
+      )}
       {ask && (
-        <Confirm text={`Make the ${ask.doc === "pcr" ? "PCR" : "customer agreement"} for ${fullName(ask.row.data)}?`}
+        <Confirm text={`Make the ${ask.doc === "pcr" ? "PCR" : "customer agreement"} for ${customerFullName(ask.row.data)}?`}
           onNo={() => setAsk(null)} onYes={() => { setForm({ doc: ask.doc, row: ask.row }); setAsk(null); }} />
       )}
       {form && (
-        <CustomerForm doc={form.doc} row={form.row} quoteNo={serialNext ? SARVATRA.serial(serialNext) : ""}
-          onClose={closeForm} onSaved={saved} />
+        <CustomerForm doc={form.doc} row={form.row} prefill={form.prefill} quoteNo={tpl.serial_next ? SARVATRA.serial(tpl.serial_next) : ""}
+          onQuote={form.row?.epc_quote_id ? () => router.push(quoteHref(form.row!)) : undefined}
+          onClose={() => setForm(null)} onSaved={saved} />
       )}
+      {moved !== null && <LeadMoved name={moved} onClose={() => setMoved(null)} />}
       {mail && <QuotationEmail row={mail} onClose={() => setMail(null)} />}
       {wa && <QuotationWhatsApp row={wa} onClose={() => setWa(null)} />}
     </div>
@@ -347,14 +401,21 @@ function Confirm({ text, onYes, onNo }: { text: string; onYes: () => void; onNo:
   );
 }
 
-// One form for all three documents, over the customer's saved record (or a new
-// one for a new quotation). An existing customer gets a tab per made document
-// (plus the one being made). Saving stores every field, then downloads the PDF.
-function CustomerForm({ doc: start, row, quoteNo, onClose, onSaved }: {
-  doc: Doc; row: Row | null; quoteNo: string; onClose: () => void; onSaved: (r: Row, doc: Doc) => void;
+// One form for all three documents, over the customer's saved record (or a new one
+// for a new quotation, from a lead's or a bill's details when handed). An existing
+// customer gets a tab per made document (plus the one being made); a Simple
+// quotation's Quotation tab opens its own editor (onQuote). Full window: the name
+// and tabs stay at the top, the save at the bottom. Saving stores every field, then
+// downloads the PDF.
+function CustomerForm({ doc: start, row, quoteNo, prefill, onQuote, onClose, onSaved }: {
+  doc: Doc; row: Row | null; quoteNo: string; prefill?: QuotePrefill | null;
+  onQuote?: () => void; onClose: () => void; onSaved: (r: Row, doc: Doc) => void;
 }) {
   const [doc, setDoc] = useState<Doc>(start);
-  const [f, setF] = useState<Fields>(() => ({ ...blank(quoteNo), ...row?.data }));
+  const [f, setF] = useState<Fields>(() => {
+    const v: Fields = { ...blank(quoteNo), ...(row ? row.data : prefill ? fieldsOf(prefill) : {}) };
+    return { ...v, payment_mode: SARVATRA.paymentModeOf(v.payment_mode) }; // an older Direct / Financing as its mode
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const merge = useBrandOptions();
@@ -363,6 +424,8 @@ function CustomerForm({ doc: start, row, quoteNo, onClose, onSaved }: {
   const spec = FORMS[doc];
   const isNew = !row;
   const titleId = useId();
+  // Finance by: only when a loan pays some of it.
+  const shown = (k: Key) => k !== "finance_by" || f.payment_mode !== "cash";
 
   const t = sarvatraTerms(f);
   const { kw, price } = t;
@@ -384,20 +447,29 @@ function CustomerForm({ doc: start, row, quoteNo, onClose, onSaved }: {
           ...(doc === "pcr" && !row.pcr_at ? { pcr_at: now } : {}),
           ...(doc === "agreement" && !row.agreement_at ? { agreement_at: now } : {}),
         }).eq("id", row.id).select(CUSTOMER_COLS).single()
-      : await table.insert({ data: f }).select(CUSTOMER_COLS).single();
+      // From a lead: its id goes with it (the database moves the lead to Quotations, 0164).
+      : await table.insert(prefill?.lead_id ? { data: f, lead_id: prefill.lead_id } : { data: f }).select(CUSTOMER_COLS).single();
     setBusy(false);
     if (e || !data) { setError(e?.message || "Couldn't save."); return; }
     onSaved(data as unknown as Row, doc);
   }
 
   function control(k: Key) {
-    const req = (spec.required as Key[]).includes(k);
     if (k === "net" || k === "dispatch") {
       return <Field key={k} l={LABEL[k]}><input className={input + " bg-bg-soft font-semibold"} readOnly value={inr(t[k])} /></Field>;
     }
     if (k === "solar_care") return <Field key={k} l={LABEL[k]}><YesNo value={f.solar_care} onChange={(v) => set("solar_care", v)} /></Field>;
     if (k === "bill_correction") {
       return <Field key={k} l={LABEL[k]}><Chips options={SARVATRA.billCorrections} value={f.bill_correction} onChange={(v) => set("bill_correction", v)} /></Field>;
+    }
+    if (k === "payment_mode") {
+      return (
+        <Field key={k} l={LABEL[k]}>
+          <select className={input} value={f.payment_mode} onChange={(e) => set("payment_mode", e.target.value)}>
+            {PAYMENT_MODES.map((m) => <option key={m} value={m}>{PAYMENT_LABEL[m]}</option>)}
+          </select>
+        </Field>
+      );
     }
     const value = f[k] as string;
     const brands = BRANDS[k];
@@ -411,13 +483,13 @@ function CustomerForm({ doc: start, row, quoteNo, onClose, onSaved }: {
         ? (v: string) => { const w = SARVATRA.wattsOf(v); setF((p) => ({ ...p, panel_type: v, ...(w ? { wp: `${w}+Wp` } : {}) })); }
         : k === "kw" ? (v: string) => set("kw", v.replace(/[^\d.+]/g, ""))
         : (v: string) => set(k, v);
-      return <SearchableSelect key={k} label={LABEL[k]} value={value} onChange={pick} required={req} clearable={k === "floors"}
+      return <SearchableSelect key={k} label={LABEL[k]} value={value} onChange={pick} clearable={k === "floors"}
         options={search[1] ? merge(search[0], search[1]) : search[0]} field={search[1]} />;
     }
     const options = SELECTS[k];
     if (options || k === "maintenance_plan") {
       return (
-        <Field key={k} l={LABEL[k]} req={req}>
+        <Field key={k} l={LABEL[k]}>
           <select className={input} value={value} onChange={(e) => set(k, e.target.value)}>
             {k === "maintenance_plan" && <option value="">None</option>}
             {(options ?? SARVATRA.maintenancePlans).map((o) => <option key={o} value={o}>{o}</option>)}
@@ -434,7 +506,7 @@ function CustomerForm({ doc: start, row, quoteNo, onClose, onSaved }: {
       : k === "design_payment" ? inr(auto.design)
       : PLACEHOLDER[k];
     return (
-      <Field key={k} l={LABEL[k]} req={req}>
+      <Field key={k} l={LABEL[k]}>
         <input className={input} value={value} onChange={(e) => set(k, clean(e.target.value))} placeholder={placeholder}
           inputMode={max !== undefined ? "numeric" : DECIMALS.has(k) ? "decimal" : k === "email" ? "email" : undefined} />
       </Field>
@@ -442,25 +514,38 @@ function CustomerForm({ doc: start, row, quoteNo, onClose, onSaved }: {
   }
 
   return (
-    <Modal onClose={onClose} closeOnBackdrop={false} overlayClassName={OVERLAY.scroll} className="max-w-[900px] mx-auto my-4 sm:my-10 px-4" aria-labelledby={titleId}>
-      <div className="bg-bg-soft rounded-2xl shadow-xl p-5 sm:p-7" ref={formRef} onKeyDown={onFormKey}>
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 id={titleId} className="font-display text-[22px] sm:text-[26px] font-bold text-text">{isNew ? "Quotation builder" : fullName(row.data)}</h2>
-          </div>
-          <button onClick={onClose} aria-label="Close" className="w-9 h-9 grid place-items-center rounded-xl text-text-muted hover:text-text hover:bg-white text-[18px]">✕</button>
+    <Modal onClose={onClose} closeOnBackdrop={false} overlayClassName={OVERLAY.full} className={FULL_PANEL} aria-labelledby={titleId}>
+      <div className="min-h-full flex flex-col bg-bg-soft" ref={formRef} onKeyDown={onFormKey}>
+        <div className="sticky top-0 z-40 bg-white border-b border-line px-4 sm:px-6 py-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <h2 id={titleId} className="mr-auto min-w-0 truncate font-display text-[19px] sm:text-[22px] font-bold text-text">
+            {isNew ? "New quotation" : customerFullName(row.data)}
+          </h2>
+          {row && (
+            <div className="order-last basis-full sm:order-none sm:basis-auto">
+              <DocTabs className="" active={doc} onPick={(d) => (d === "quotation" && onQuote ? onQuote() : setDoc(d))}
+                open={(d) => (d === "quotation" && !!onQuote) || made(row, d) || d === start} />
+            </div>
+          )}
+          <button onClick={onClose} aria-label="Close" className="w-9 h-9 grid place-items-center rounded-xl text-text-muted hover:text-text hover:bg-bg-soft text-[18px]">✕</button>
         </div>
-        {row && <DocTabs active={doc} onPick={setDoc} open={(d) => made(row, d) || d === start} />}
 
-        {spec.sections.map(([title, keys]) => <Section key={title} title={title}>{keys.map(control)}</Section>)}
+        <div className="flex-1 px-4 sm:px-6 pb-6">
+          {/* Two columns on a wide screen, a section never split between them. */}
+          <div className="lg:columns-2 lg:gap-x-5">
+            {spec.sections.map(([title, keys]) => (
+              // flow-root keeps the section's top margin at a column's top (a margin at a break is dropped).
+              <div key={title} className="flow-root break-inside-avoid"><Section title={title}>{keys.filter(shown).map(control)}</Section></div>
+            ))}
+          </div>
+        </div>
 
-        {error && <p className="text-[13px] text-red-600 mt-4">{error}</p>}
-        <div className="mt-6 flex items-center gap-3">
+        <div className="sticky bottom-0 z-40 bg-white border-t border-line px-4 sm:px-6 py-3 flex flex-wrap items-center justify-end gap-3">
+          {error && <p className="mr-auto text-[13px] text-red-600">{error}</p>}
+          <button onClick={onClose} className="px-4 py-2.5 rounded-xl border border-line bg-white text-[13.5px] font-semibold text-text-mid">Cancel</button>
           <button onClick={() => void save()} disabled={busy}
             className="px-5 py-2.5 rounded-xl text-white text-[14px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
             {busy ? "Saving…" : isNew ? "Build quotation" : `Save & download ${docOf(doc).save}`}
           </button>
-          <button onClick={onClose} className="px-4 py-2.5 rounded-xl border border-line bg-white text-[13.5px] font-semibold text-text-mid">Cancel</button>
         </div>
       </div>
     </Modal>
@@ -495,9 +580,9 @@ function BrandList({ label, value, onChange, options, field }: {
 }
 
 // Quotation / PCR / Customer agreement tabs; a document not made yet is locked.
-function DocTabs({ active, onPick, open }: { active: Doc; onPick: (d: Doc) => void; open: (d: Doc) => boolean }) {
+function DocTabs({ active, onPick, open, className = "mt-4" }: { active: Doc; onPick: (d: Doc) => void; open: (d: Doc) => boolean; className?: string }) {
   return (
-    <div className="mt-4 inline-flex rounded-xl border border-line bg-white p-1 gap-1">
+    <div className={className + " inline-flex rounded-xl border border-line bg-white p-1 gap-1"}>
       {DOCS.map((d) => {
         const on = active === d.key;
         return (
@@ -524,8 +609,8 @@ function emailDraft(doc: Doc, d: Fields) {
   const subject: Record<Doc, string> = { quotation: "Quotation", pcr: "Project Confirmation Receipt", agreement: "Customer agreement" };
   return {
     to: d.email || "", cc: [] as string[], bcc: [] as string[],
-    subject: `${subject[doc]} — ${d.quote_no || fullName(d)}`,
-    message: `Dear ${fullName(d)},\n\n${body[doc]}\n\nRegards,\n${SARVATRA.senderName}`,
+    subject: `${subject[doc]} — ${d.quote_no || customerFullName(d)}`,
+    message: `Dear ${customerFullName(d)},\n\n${body[doc]}\n\nRegards,\n${SARVATRA.senderName}`,
   };
 }
 type Draft = ReturnType<typeof emailDraft>;
@@ -533,7 +618,8 @@ type Draft = ReturnType<typeof emailDraft>;
 // Email a customer's documents from Sustera's own Gmail: one tab per made
 // document, each with its own ready-written (editable) email and the PDF attached.
 function QuotationEmail({ row, onClose }: { row: Row; onClose: () => void }) {
-  const [doc, setDoc] = useState<Doc>("quotation");
+  const docs = shareDocs(row);
+  const [doc, setDoc] = useState<Doc>(docs[0]);
   const [drafts, setDrafts] = useState<Partial<Record<Doc, Draft>>>({});
   const [sent, setSent] = useState<Partial<Record<Doc, string>>>({});
   const [busy, setBusy] = useState(false);
@@ -566,11 +652,11 @@ function QuotationEmail({ row, onClose }: { row: Row; onClose: () => void }) {
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 id={titleId} className="font-display text-[20px] font-bold text-text">Email</h2>
-            <div className="text-[13px] text-text-muted mt-0.5">{fullName(row.data)} · From {SARVATRA.sender}</div>
+            <div className="text-[13px] text-text-muted mt-0.5">{customerFullName(row.data)} · From {SARVATRA.sender}</div>
           </div>
           <button onClick={onClose} disabled={busy} aria-label="Close" className="w-9 h-9 grid place-items-center rounded-xl text-text-muted hover:text-text hover:bg-bg-soft text-[18px]">✕</button>
         </div>
-        <DocTabs active={doc} onPick={(d) => { setDoc(d); setError(null); }} open={(d) => made(row, d)} />
+        <DocTabs active={doc} onPick={(d) => { setDoc(d); setError(null); }} open={(d) => docs.includes(d)} />
 
         {sent[doc] ? (
           <div className="mt-5 space-y-4">
@@ -606,7 +692,7 @@ function QuotationEmail({ row, onClose }: { row: Row; onClose: () => void }) {
 // The ready-written WhatsApp message for a document, in English / Hinglish / Hindi.
 function waDraft(doc: Doc, d: Fields, lang: WaLang): string {
   const kw = `${d.kw} kWp`;
-  const name = d.customer_name || fullName(d);
+  const name = d.customer_name || customerFullName(d);
   const body: Record<WaLang, Record<Doc, string>> = {
     en: {
       quotation: `Thank you for your interest in rooftop solar. Here is our quotation for your ${kw} system.`,
@@ -624,7 +710,7 @@ function waDraft(doc: Doc, d: Fields, lang: WaLang): string {
       agreement: `आपके ${kw} रूफटॉप सोलर प्रोजेक्ट का कस्टमर एग्रीमेंट यह रहा। कृपया पढ़कर साइन करें और एक कॉपी हमें भेज दें।`,
     },
   };
-  const greet: Record<WaLang, string> = { en: `Hello ${fullName(d)},`, hinglish: `Namaste ${name} ji,`, hi: `नमस्ते ${name} जी,` };
+  const greet: Record<WaLang, string> = { en: `Hello ${customerFullName(d)},`, hinglish: `Namaste ${name} ji,`, hi: `नमस्ते ${name} जी,` };
   return `${greet[lang]}\n\n${body[lang][doc]}\n\n— ${SARVATRA.senderName}`;
 }
 
@@ -637,7 +723,8 @@ const canSharePdf = () => {
 // one tab per made document, a ready message (English / Hinglish / Hindi) — Send
 // adds the PDF's link; on a phone, Share PDF attaches the file itself.
 function QuotationWhatsApp({ row, onClose }: { row: Row; onClose: () => void }) {
-  const [doc, setDoc] = useState<Doc>("quotation");
+  const docs = shareDocs(row);
+  const [doc, setDoc] = useState<Doc>(docs[0]);
   const [lang, setLang] = useState<WaLang>("hi");
   const [to, setTo] = useState(waTel(row.data.contact));
   const [msg, setMsg] = useState("");
@@ -699,11 +786,11 @@ function QuotationWhatsApp({ row, onClose }: { row: Row; onClose: () => void }) 
       <div className="flex items-start justify-between gap-2">
         <div>
           <div id={titleId} className="text-[15px] font-bold text-text">Send WhatsApp</div>
-          <div className="text-[12px] text-text-muted">{fullName(row.data)}</div>
+          <div className="text-[12px] text-text-muted">{customerFullName(row.data)}</div>
         </div>
         <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="text-[18px] text-text-muted hover:text-text leading-none p-1">✕</button>
       </div>
-      <DocTabs active={doc} onPick={setDoc} open={(d) => made(row, d)} />
+      <DocTabs active={doc} onPick={setDoc} open={(d) => docs.includes(d)} />
 
       <div className="flex items-center gap-2 mt-4 mb-3">
         <span className="text-[11px] font-semibold uppercase tracking-wide text-text-mid">Language</span>
@@ -749,4 +836,3 @@ function QuotationWhatsApp({ row, onClose }: { row: Row; onClose: () => void }) 
     </Modal>
   );
 }
-

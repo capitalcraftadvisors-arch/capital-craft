@@ -2,7 +2,8 @@
 // (Invoices subscription). Owner / Admin / Sales issue, Owner / Admin cancel,
 // Viewers read and download; Site staff never see them (RLS). The database holds
 // the rules: only with the subscription, a project's only once it is at Installation
-// done or later (one from an approved quotation, or on its own, has no project — 0145), numbered <prefix><FY>/<001> per financial year, and an issued
+// done or later (a flow-v3 company's — Sustera — at any stage, 0164; one from an approved
+// quotation, or on its own, has no project — 0145), numbered <prefix><FY>/<001> per financial year, and an issued
 // invoice is never changed or deleted — only cancelled (with a reason) and
 // re-issued as a new invoice that replaces it. Old invoices stay readable and
 // downloadable after the subscription ends. Each carries a Ship to — the delivery
@@ -18,6 +19,10 @@ import { getCached, setCached } from "./list-cache";
 import { invoiceFigures, INVOICE_TERMS } from "./invoice-calc";
 import type { QuoteDoc } from "./quote-calc";
 import { customOf } from "./quotes";
+import { customerAddressLine, customerFullName, fetchCustomerRecord } from "./customer-quotes";
+import { sarvatraTerms } from "./quotation-brands";
+import { hasModule } from "./epc-roles";
+import type { ProjectRow } from "./projects";
 import { lockedMsg } from "./subscription";
 import { saveDownload } from "./storage";
 
@@ -127,6 +132,41 @@ export function invoiceStartOfQuote(doc: QuoteDoc, total: number): InvoiceStart 
     customer_name: c.name, customer_address: c.billing, customer_gstin: c.gstin, customer_state: c.state,
     ship_address: c.shipping.trim(), terms_days: 0, amount: total,
   };
+}
+
+/** A customer's quotation record (customer_quotations.data, flow v3): its full name, address line,
+ *  state, price (GST incl.) and size — where its project's invoice starts. */
+export function invoiceStartOfCustomer(data: Record<string, unknown>): InvoiceStart & { kw: number | null } {
+  const { kw, price } = sarvatraTerms(data);
+  return {
+    customer_name: customerFullName(data), customer_address: customerAddressLine(data), customer_gstin: "",
+    customer_state: String(data.state ?? "").trim(), ship_address: "", terms_days: 0, amount: price, kw: kw || null,
+  };
+}
+
+/** Where a project's invoice pop-up starts: the customer, the size, and whether the Bill to and amount are known. */
+export type InvoicePrefill = { start: Partial<InvoiceStart>; kw: number | null; known: boolean };
+
+/** Where a project's invoice starts: the customer's quotation when the project was made from one (read
+ *  on open — the kept copy when there is one; `known` = it gives the whole Bill to and the amount), else
+ *  (or without Quotations) the project's own name, city, cost and size. */
+export async function invoiceStartOfProject(p: ProjectRow): Promise<InvoicePrefill> {
+  const own = { customer_name: p.customer_name ?? "", customer_address: p.city ?? "", amount: p.project_cost ?? 0 };
+  const rec = p.customer_quotation_id && hasModule(getBusiness(), "quotes")
+    ? await fetchCustomerRecord(p.customer_quotation_id).catch(() => null) : null;
+  if (!rec) return { start: own, kw: p.kw, known: false };
+  const { kw, ...q } = invoiceStartOfCustomer(rec.data);
+  return {
+    start: { ...q, customer_name: q.customer_name || own.customer_name, customer_address: q.customer_address || own.customer_address, amount: q.amount || own.amount },
+    kw: kw ?? p.kw, known: !!(q.customer_name && q.customer_address && q.amount > 0),
+  };
+}
+
+/** The Invoices page's "To invoice" (flow v3): projects made from a customer's quotation with no
+ *  issued invoice yet — from the two cached lists, no read of its own. */
+export function projectsToInvoice(projects: ProjectRow[], invoices: InvoiceRow[]): ProjectRow[] {
+  const issued = new Set(invoices.filter((r) => r.status === "issued").map((r) => r.project_id));
+  return projects.filter((p) => p.customer_quotation_id && !issued.has(p.id));
 }
 
 /** A loan project's site address (its loan's), read when an invoice form opens; null when there is none. */

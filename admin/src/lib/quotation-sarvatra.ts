@@ -72,7 +72,7 @@ export type SarvatraInput = {
   bill_correction: string[];  // subset of SARVATRA.billCorrections; empty = NA
   finance_by: string;
   payment_method: string;     // UPI / Cash / …
-  payment_mode: string;       // Direct / Financing
+  payment_mode: "part_loan" | "loan" | "cash"; // SARVATRA.paymentModeOf (older Direct / Financing read as cash / loan)
   // Agreement
   aen: string;                // DISCOM sub-division (AEN) office
 };
@@ -119,7 +119,7 @@ export function sarvatraInput(b: Record<string, unknown>, date: string | Date): 
     site_readiness: s("site_readiness") || SARVATRA.siteReadiness[0],
     bill_correction: Array.isArray(b.bill_correction) ? b.bill_correction.map(String) : [],
     finance_by: s("finance_by"), payment_method: s("payment_method"),
-    payment_mode: s("payment_mode") || SARVATRA.paymentModes[0], aen: s("aen"),
+    payment_mode: SARVATRA.paymentModeOf(s("payment_mode")), aen: s("aen"),
   };
 }
 
@@ -243,7 +243,7 @@ const PCR_BOXES = {
   readiness: [[125.3, 391.9], [226.5, 391.9], [360.8, 391.9]],
   billCorrection: [[125.3, 373.2], [197.3, 373.2], [270.8, 373.2]], // + NA below
   billNa: [339, 373.2],
-  paymentMode: [[481.5, 257.7], [523.5, 257.7]],
+  paymentMode: [[481.5, 257.7], [523.5, 257.7]], // Direct (full cash), Financing (any loan)
 } satisfies Record<string, At[] | At>;
 
 /** Fills the Sarvatra Project Confirmation Receipt (readBundledTemplate("bundled:sarvatra-pcr")) → PDF bytes. */
@@ -294,7 +294,8 @@ export async function buildSarvatraPcr(i: SarvatraInput, template: Buffer): Prom
     v([137.6, 280.2], 170.4, `${inr(i.booking)}/-`, 150),
     v([476.2, 280.2], 523.8, i.date, 80),
     v([126.7, 259.2], 141, i.payment_method, 280),
-    ...group(PCR_BOXES.paymentMode, SARVATRA.paymentModes, (o) => o === i.payment_mode),
+    { kind: "check", at: PCR_BOXES.paymentMode[0], on: i.payment_mode === "cash" },
+    { kind: "check", at: PCR_BOXES.paymentMode[1], on: i.payment_mode !== "cash" },
   ], fonts);
 
   return doc.save();

@@ -20,28 +20,26 @@ import { PlanLockHost } from "@/components/partner/PlanLock";
 import { I } from "@/components/view/ViewKit";
 import { fetchEpcName, fetchEpcLogo, shortEpcName } from "@/lib/epc-name";
 import { orgImageUrl } from "@/lib/org-profile";
-import { fetchQuoteTemplate, type QuoteTemplate } from "@/lib/quotation-template";
-import { SARVATRA } from "@/lib/quotation-brands";
 import { canManageOrg, epcRole, hasModule, isSiteStaff, personName, portalV2, roleLabel, type EpcModule } from "@/lib/epc-roles";
 import { watchDue } from "@/lib/leads";
 import { useCloseOnOutsideClick } from "@/lib/use-close-on-outside-click";
 
 export const NAVY = "#14235c", NAVY_ACCENT = "#1e3a8a";
 
-export type PartnerSection = "home" | "loans" | "insurance" | "emi" | "documents" | "quotation" | "customers" | "leads" | "projects" | "invoices" | "settings"
+export type PartnerSection = "home" | "loans" | "insurance" | "emi" | "documents" | "quotation" | "leads" | "projects" | "invoices" | "settings"
   // The plan's grouped sidebar: its in-place tabs on /dashboard …
   | "tracking" | "plan" | "support"
   // … and its Business Insights pages (locked panels until built; "team" is the Users page).
   | "lead_insights" | "quote_insights" | "project_insights" | "finance_insights" | "team";
 export const PARTNER_SECTIONS: PartnerSection[] = [
-  "home", "loans", "insurance", "emi", "documents", "customers",
+  "home", "loans", "insurance", "emi", "documents",
   "tracking", "plan", "support",
   "lead_insights", "quote_insights", "project_insights", "finance_insights",
 ];
 
 // The feature (lib/epc-roles) each page needs; Dashboard, Subscription & Billing and Help & Support are everyone's.
 const SECTION_MODULE: Partial<Record<PartnerSection, EpcModule>> = {
-  leads: "leads", quotation: "quotes", customers: "quotes", projects: "projects", invoices: "invoices",
+  leads: "leads", quotation: "quotes", projects: "projects", invoices: "invoices",
   loans: "loans", tracking: "loans", documents: "documents", insurance: "insurance", emi: "emi",
   lead_insights: "insights", quote_insights: "insights", project_insights: "insights", finance_insights: "insights",
 };
@@ -68,7 +66,6 @@ export const ICON: Partial<Record<PartnerSection, ReactNode>> = {
   emi: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M8 7h8M8 11h3M8 15h3" /></>,
   documents: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   quotation: <><path d="M3 11V4a1 1 0 0 1 1-1h7l9 9-8 8-9-9Z" /><circle cx="7.5" cy="7.5" r="1.5" /></>,
-  customers: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6" /></>,
   leads: <><path d="M3 5h18l-7 8v6l-4 2v-8z" /></>,
   projects: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M8 4v16" /></>,
   invoices: <><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" /><path d="M9 8h6M9 12h6" /></>,
@@ -146,11 +143,10 @@ export function planLockedTab(me: Business | null, key: PartnerSection): { name:
   return null;
 }
 
-export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, title, children }: {
+export default function PartnerShell({ active, onSection, badge = 0, title, children }: {
   active: PartnerSection | null;
   onSection?: (s: PartnerSection) => void; // the dashboard: switch sections in place
   badge?: number;                          // open "Document pending" count
-  quoteTpl?: QuoteTemplate | null;         // the dashboard's own read; omitted → the cached one
   title?: ReactNode;
   children: ReactNode;
 }) {
@@ -158,14 +154,8 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
   const me = getBusiness();
   const [name, setName] = useState(() => shortEpcName(me?.contact_name) || greetingName(me));
   const [logo, setLogo] = useState<string | null>(null);
-  const [tpl, setTpl] = useState<QuoteTemplate | null>(quoteTpl ?? null);
   useEffect(() => { void fetchEpcName().then(setName); void fetchEpcLogo().then(setLogo); }, []);
-  useEffect(() => {
-    if (quoteTpl !== undefined) { setTpl(quoteTpl); return; }
-    fetchQuoteTemplate().then(setTpl, () => setTpl(null));
-  }, [quoteTpl]);
 
-  const customers = tpl?.storage_path === SARVATRA.key;
   const manage = canManageOrg(me), v2 = portalV2(me), site = isSiteStaff(me);
   const can = (k: PartnerSection) => sectionAllowed(me, k);
   // Leads: follow-ups due today or earlier (lib/leads — this browser's copy, no read of its own).
@@ -184,10 +174,9 @@ export default function PartnerShell({ active, onSection, badge = 0, quoteTpl, t
     { key: "insurance", label: "Insurance", show: insuranceAccess(me) && can("insurance") },
     { key: "documents", label: "Document pending", show: can("documents") },
     { key: "emi", label: "EMI calculator", show: can("emi") },
-    { key: "customers", label: "Customer applications", show: customers && can("customers") },
-    // Quotations — "New quotation" there picks the Simple or the Custom template. A
-    // Customer-applications company gets it on the new portal (bill photo, proposal link).
-    { key: "quotation", label: "Quotations", show: can("quotation") && (!customers || v2), href: "/dashboard/quotes" },
+    // Quotations — "New quotation" there picks the Simple or the Custom template
+    // (flow v3, Sustera: the three documents, 19/12/2026).
+    { key: "quotation", label: "Quotations", show: can("quotation"), href: "/dashboard/quotes" },
     { key: "settings", label: "Settings", show: manage, href: SETTINGS_HREF },
   ];
   const items = nav.filter((n) => n.show);

@@ -1,8 +1,12 @@
-// An EPC's projects (epc_projects, 0128) â€” Partner Portal v2. A project is a
+// An EPC's projects (epc_projects, 0128) — Partner Portal v2. A project is a
 // confirmed job: customer, size, cost, payment mode, the stage it is at and its
 // site photos. RLS scopes the reads (Sales: the ones they made; Site staff: the
 // ones given to them). The list is one narrow read (no history / photos) kept for
 // a few minutes in the tab and dropped on every change.
+//
+// Flow v3 (Sustera, 0164): a project comes from a customer's 3 documents
+// (customer_quotation_id), walks STAGES_V3 one stage at a time, and leaves a stage
+// only with its uploads (stillNeeded — the database checks the same).
 
 import { supabase } from "./supabase";
 import { authHeaders, getBusiness } from "./auth";
@@ -10,18 +14,28 @@ import { getCached, invalidate, setCached } from "./list-cache";
 import type { LeadRow } from "./leads";
 import { dashboardChanged } from "./dashboard-v2";
 import { seesAll } from "./epc-roles";
+import type { PhotoKind } from "./project-docs";
 
-export type ProjectStage = "quote_won" | "site_survey" | "loan_in_process" | "material_dispatched"
+export type ProjectStage = "quote_won" | "site_survey" | "loan_in_process" | "design" | "material_dispatched"
   | "installation_done" | "net_metering_applied" | "commissioned" | "closed";
+/** Every other EPC's stages, in order (0128). */
 export const PROJECT_STAGES: ProjectStage[] = ["quote_won", "site_survey", "loan_in_process", "material_dispatched",
   "installation_done", "net_metering_applied", "commissioned", "closed"];
+/** Flow v3's stages, in order: no loan stage, no jumping (0164). */
+export const STAGES_V3: ProjectStage[] = ["site_survey", "quote_won", "design", "material_dispatched",
+  "installation_done", "net_metering_applied", "commissioned"];
 export const STAGE_LABEL: Record<ProjectStage, string> = {
-  quote_won: "Quote won", site_survey: "Site survey", loan_in_process: "Loan in process", material_dispatched: "Material dispatched",
+  quote_won: "Quote won", site_survey: "Site survey", loan_in_process: "Loan in process", design: "Design", material_dispatched: "Material dispatched",
   installation_done: "Installation done", net_metering_applied: "Net metering applied", commissioned: "Commissioned", closed: "Closed",
 };
+// Flow v3's own wording, where it differs.
+const STAGE_LABEL_V3: Partial<Record<ProjectStage, string>> = {
+  material_dispatched: "Material dispatch", installation_done: "Installation", net_metering_applied: "Net metering",
+};
+export const stageLabel = (s: ProjectStage, v3: boolean) => (v3 && STAGE_LABEL_V3[s]) || STAGE_LABEL[s] || s;
 export type PaymentMode = "cash" | "loan" | "part_loan";
-export const PAYMENT_MODES: PaymentMode[] = ["cash", "loan", "part_loan"];
-export const PAYMENT_LABEL: Record<PaymentMode, string> = { cash: "Cash", loan: "Loan", part_loan: "Part loan" };
+export const PAYMENT_MODES: PaymentMode[] = ["part_loan", "loan", "cash"];
+export const PAYMENT_LABEL: Record<PaymentMode, string> = { part_loan: "Loan + cash", loan: "Full loan", cash: "Full cash" };
 /** Live = the EPC is still working on it; Completed = commissioned or closed (the
  *  user, 13/12/2026: two tabs on Projects). */
 export type ProjectPhase = "live" | "completed";
@@ -29,29 +43,49 @@ export const phaseOf = (s: ProjectStage): ProjectPhase => (s === "commissioned" 
 /** What a project is called on screen: the customer's name, else their mobile or K No. (all optional, 18/12/2026). */
 export const projectName = (p: { customer_name: string | null; mobile?: string | null; k_number?: string | null }) =>
   p.customer_name || (p.mobile ? `+91 ${p.mobile}` : p.k_number ? `K No. ${p.k_number}` : "Project");
-/** Installation done and every stage after it need this many site photos. */
+/** Installation done and every stage after it need this many site photos (not flow v3). */
 export const PHOTOS_NEEDED = 2;
 
-/** The stages a project goes through â€” the loan stage only for loan / part loan. */
+/** The stages a project goes through — the loan stage only for loan / part loan. */
 export const stagesFor = (mode: PaymentMode) => PROJECT_STAGES.filter((s) => s !== "loan_in_process" || mode !== "cash");
+/** A company's ladder: flow v3's fixed one, else by payment mode. */
+export const stagesOf = (v3: boolean, mode: PaymentMode) => (v3 ? STAGES_V3 : stagesFor(mode));
 export const needsPhotos = (s: ProjectStage) => PROJECT_STAGES.indexOf(s) >= PROJECT_STAGES.indexOf("installation_done");
+/** A project invoice: flow v3 at any stage, else from Installation done (epc_invoices_issue, 0164). */
+export const canInvoiceAt = (s: ProjectStage, v3: boolean) =>
+  v3 || PROJECT_STAGES.indexOf(s) >= PROJECT_STAGES.indexOf("installation_done");
 /** Whole days since the project reached its stage. */
 export const daysInStage = (stageAt: string) => Math.max(0, Math.floor((Date.now() - new Date(stageAt).getTime()) / 86_400_000));
 
+/** What leaving a flow-v3 stage still needs, in words ([] = ready to move on) — the 0164 rules,
+ *  checked on what the project window already holds (its photos and documents). */
+export function stillNeeded(stage: ProjectStage, have: { photos: PhotoKind[]; docs: string[]; designUrl: string }): string[] {
+  const photo = (k: PhotoKind, words: string) => (have.photos.includes(k) ? [] : [words]);
+  const doc = (category: string, words: string) => (have.docs.includes(category) ? [] : [words]);
+  switch (stage) {
+    case "site_survey": return photo("site", "a site photo");
+    case "design": return [...doc("design", "the design PDF"), ...(have.designUrl.trim() ? [] : ["the design link"])];
+    case "installation_done": return [...photo("inverter", "the inverter photo"), ...photo("panel", "the panel photo")];
+    case "net_metering_applied": return [...doc("commissioning", "the commissioning document"), ...photo("meter", "the meter photo")];
+    default: return [];
+  }
+}
+
 export type ProjectRow = {
   id: string; lead_id: string | null; application_id: string | null; insurance_application_id: string | null;
+  customer_quotation_id: string | null; // flow v3: the customer's quotation it was made from (0164)
   customer_name: string | null; mobile: string | null; k_number: string | null; discom: string | null; city: string | null; kw: number | null;
-  payment_mode: PaymentMode; stage: ProjectStage; stage_at: string; notes: string | null;
+  payment_mode: PaymentMode; stage: ProjectStage; stage_at: string; notes: string | null; design_url: string | null;
   site_member_id: string | null; site: { name: string } | null; created_at: string;
-  // The money (epc_project_finance, 0128) â€” null for Site staff, who never read it.
+  // The money (epc_project_finance, 0128) — null for Site staff, who never read it.
   project_cost: number | null; payment_due_on: string | null;
 };
 export type ProjectInput = Pick<ProjectRow, "customer_name" | "mobile" | "k_number" | "discom" | "city" | "kw" | "project_cost" | "payment_mode" | "site_member_id" | "notes">
-  & { payment_due_on?: string | null };
+  & Partial<Pick<ProjectRow, "design_url" | "customer_quotation_id">> & { payment_due_on?: string | null };
 export type StageMove = { stage: ProjectStage; at: string; by: string | null };
-export type Photo = { path: string; at: string; url: string };
+export type Photo = { path: string; at: string; url: string; kind?: PhotoKind | null };
 
-const COLS = "id, lead_id, application_id, insurance_application_id, customer_name, mobile, k_number, discom, city, kw, payment_mode, stage, stage_at, notes, site_member_id, created_at, " +
+const COLS = "id, lead_id, application_id, insurance_application_id, customer_quotation_id, customer_name, mobile, k_number, discom, city, kw, payment_mode, stage, stage_at, notes, design_url, site_member_id, created_at, " +
   "site:epc_members!epc_projects_site_member_id_fkey(name), finance:epc_project_finance(project_cost, payment_due_on)";
 const listKey = () => `projects.${getBusiness()?.id ?? ""}.${getBusiness()?.member?.id ?? ""}`;
 const LIST_TTL = 5 * 60_000;
@@ -67,11 +101,16 @@ const row = ({ finance, site, ...r }: Raw): ProjectRow => {
 /** Drop the cached list and the dashboard's figures (a project or its money changed). */
 export const projectsChanged = () => { invalidate(listKey()); dashboardChanged(); };
 
-// The database's refusals (0128) in plain words.
+// The database's refusals (0128, 0164) in plain words.
 function friendly(e: { message?: string } | null): Error {
   const m = e?.message || "";
   if (/two_photos_needed/.test(m)) return new Error(`Add ${PHOTOS_NEEDED} site photos first.`);
   if (/loan_stage_cash/.test(m)) return new Error("A cash project has no loan stage.");
+  if (/stage_order/.test(m)) return new Error("Move one stage at a time.");
+  if (/needs_site_photo/.test(m)) return new Error("Add a site photo to move on.");
+  if (/needs_design/.test(m)) return new Error("Upload the design PDF and add the design link to move on.");
+  if (/needs_install_photos/.test(m)) return new Error("Add the inverter and panel photos to move on.");
+  if (/needs_commissioning/.test(m)) return new Error("Upload the commissioning document and the meter photo to finish.");
   if (/site_staff_limit|row-level|42501/.test(m)) return new Error("You don't have access to change this project.");
   return new Error(m || "Something went wrong.");
 }
@@ -101,13 +140,18 @@ export async function fetchHistory(id: string): Promise<StageMove[]> {
   return ((data as { history?: StageMove[] } | null)?.history ?? []);
 }
 
+const text = (v: string | null | undefined) => v?.trim() || null;
+
 /** Saves the project, then its money (a second write, only when it changed).
  *  `created_by_member`: whose project a new one is (a new one only; the database keeps it for whoever sees everyone's work, 0162). */
 export async function saveProject(id: string | null,
   v: ProjectInput & { lead_id?: string | null; application_id?: string | null; created_by_member?: string | null },
   before?: ProjectRow | null): Promise<ProjectRow> {
   const { project_cost, payment_due_on, created_by_member, ...rest } = v;
-  const cols = { ...rest, customer_name: v.customer_name?.trim() || null, mobile: v.mobile || null, k_number: v.k_number?.trim() || null, discom: v.discom?.trim() || null, city: v.city?.trim() || null, notes: v.notes?.trim() || null };
+  const cols = {
+    ...rest, customer_name: text(v.customer_name), mobile: v.mobile || null, k_number: text(v.k_number), discom: text(v.discom), city: text(v.city), notes: text(v.notes),
+    ...(v.design_url !== undefined ? { design_url: text(v.design_url) } : {}),
+  };
   const q = id
     ? supabase().from("epc_projects").update(cols).eq("id", id).select(COLS).single()
     : supabase().from("epc_projects").insert({ ...cols, business_id: getBusiness()?.id, ...(created_by_member !== undefined ? { created_by_member } : {}) })
@@ -126,20 +170,21 @@ export async function saveProject(id: string | null,
   return saved;
 }
 
-export async function setStage(id: string, stage: ProjectStage): Promise<ProjectRow> {
-  const { data, error } = await supabase().from("epc_projects").update({ stage }).eq("id", id).select(COLS).single();
+/** One update of the project, read back as the list shows it. */
+async function update(id: string, cols: Record<string, unknown>): Promise<ProjectRow> {
+  const { data, error } = await supabase().from("epc_projects").update(cols).eq("id", id).select(COLS).single();
   if (error) throw friendly(error);
   projectsChanged();
   return row(data as unknown as Raw);
 }
 
-/** Notes only â€” what Site staff may change besides the stage and photos. */
-export async function saveNotes(id: string, notes: string): Promise<ProjectRow> {
-  const { data, error } = await supabase().from("epc_projects").update({ notes: notes.trim() || null }).eq("id", id).select(COLS).single();
-  if (error) throw friendly(error);
-  projectsChanged();
-  return row(data as unknown as Raw);
-}
+/** Moves the project to `stage` — with the design link in the same write when it is leaving Design (flow v3). */
+export const setStage = (id: string, stage: ProjectStage, also: { design_url?: string | null } = {}) =>
+  update(id, { ...(also.design_url !== undefined ? { design_url: text(also.design_url) } : {}), stage });
+
+/** Notes and the design link — what Site staff may change besides the stage and photos. */
+export const saveSiteFields = (id: string, v: { notes: string; design_url?: string | null }) =>
+  update(id, { notes: text(v.notes), ...(v.design_url !== undefined ? { design_url: text(v.design_url) } : {}) });
 
 export async function deleteProject(id: string) {
   const { data, error } = await supabase().from("epc_projects").delete().eq("id", id).select("id");
@@ -157,7 +202,7 @@ export const projectFromLead = (l: LeadRow) => saveProject(null, {
   ...(seesAll(getBusiness()) ? { created_by_member: l.owner_member_id } : {}),
 });
 
-// â”€â”€ Site photos (/api/epc/project-photo) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Site photos (/api/epc/project-photo) ───────────────────────────────────────
 async function photoCall(res: Promise<Response>): Promise<Photo[]> {
   const r = await res;
   const j = await r.json().catch(() => ({}));
@@ -165,10 +210,12 @@ async function photoCall(res: Promise<Response>): Promise<Photo[]> {
   return j.photos as Photo[];
 }
 export const fetchPhotos = (id: string) => photoCall(fetch(`/api/epc/project-photo?project=${id}`, { headers: authHeaders() }));
-export function addPhoto(id: string, file: File) {
+/** Adds a photo; `kind` = what it shows (flow v3's stage photos), none = a site photo. */
+export function addPhoto(id: string, file: File, kind?: PhotoKind) {
   const fd = new FormData();
   fd.append("project", id);
   fd.append("file", file);
+  if (kind) fd.append("kind", kind);
   return photoCall(fetch("/api/epc/project-photo", { method: "POST", headers: authHeaders(), body: fd }));
 }
 export const removePhoto = (id: string, path: string) =>
