@@ -55,6 +55,10 @@ app/
     cron/followups    daily reminders (Cloud Scheduler, x-cron-key)
     gozerobils/leads  leads from gozerobils (x-api-key)
     mcp/[key]         read-only Claude connector: portal data (lib/mcp-tools) + the live code from GitHub (lib/mcp-code)
+    webhooks/creditfair/[env]/[token]   Credit Fair events, stored only (lib/creditfair-webhook; UAT into TEST, live into PROD)
+    creditfair/uat-relay/[...path]      a laptop's Credit Fair UAT calls, sent on from the PROD server (x-relay-key; lib/creditfair-relay)
+    admin/loan-app/[id]/creditfair/[action]   the team's Credit Fair calls, one step per request (preview, create … consent,
+                                        refresh, offers, offer, da, references, clear; _lib/actions, migration 0167)
     leads             public customer form
 components/
   ui/          Button, Card, Input, Select, DateField, Modal, ConfirmHost
@@ -72,7 +76,12 @@ Big pages keep their pieces in a `_parts/` folder next to `page.tsx`.
 
 | Need | Use |
 |---|---|
-| An `/api` route: login check, error reply, DB client | `lib/api`: `requireLogin`, `err`, `dbAs`, `publicDb`, `strOrNull`, `numOrNull`, `loadLoanRow` |
+| An `/api` route: login check, error reply, DB client | `lib/api`: `requireLogin`, `err`, `emptyReply`, `dbAs`, `publicDb`, `strOrNull`, `numOrNull`, `loadLoanRow` |
+| Credit Fair (mConnect V2) | `lib/creditfair` (settings, `cfFetch`, `cfCall`, `CF_ENDPOINTS`), `lib/creditfair-fields` (the loan chats' details and checks), `lib/creditfair-map` (loan → Credit Fair values, the profile's Credit Fair card), `lib/creditfair-requests` (each call's body, DA rules), `lib/creditfair-docs` (documents to send), `lib/creditfair-steps` (the Send steps), `lib/creditfair-events` (webhook events, the box's summary and suggestions) |
+| A long choice list in a chat (search box) | `components/chat/ChoiceSearch` |
+| Same person? (names off IDs and bills: titles and W/O, S/O parts dropped) | `lib/name-match`: `namesLikelySame`, `personNameOnly`; the bill owner: `lib/loan-roles` `isBillOwner` |
+| A PAN card's signature, the e-bill name tick (0166) | `lib/id-checks` |
+| A loan's customer details (the 7 profile sections, admin and Partner Portal) | `components/view/loan-profile`: `loanProfileCards` |
 | Calling `/api` from a page | `authHeaders()` from `lib/auth` |
 | Error text from a caught value | `errText(e)` from `lib/errors` |
 | A message to the user | `notify.error / success / info` from `lib/notify` (never `alert`) |

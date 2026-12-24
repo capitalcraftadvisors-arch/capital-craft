@@ -6,8 +6,19 @@ export const SYSTEM_LABEL: Record<string, string> = { on_grid: "On-Grid", off_gr
 /** Plant use → label. */
 export const PLANT_USE_LABEL: Record<string, string> = { residential: "Residential", commercial: "Commercial" };
 
-/** Employment type → label. */
-export const EMPLOYMENT_LABEL: Record<string, string> = { salaried: "Salaried", self_employed: "Self-employed" };
+/** The bank document a loan asks for: any of the three is read for the bank
+ *  details (pointer 5, 23/12/2026). */
+export const BANK_DOC_LABEL = "Bank statement / cheque / passbook photo";
+
+/** Employment type → label (the 6 values of lib/creditfair-fields EMPLOYMENT_TYPES). */
+export const EMPLOYMENT_LABEL: Record<string, string> = {
+  salaried: "Salaried",
+  self_employed: "Self-employed",
+  professional: "Professional (Doctor / CA / Lawyer)",
+  pensioner: "Pensioner",
+  housewife: "Homemaker",
+  unemployed: "Not working",
+};
 
 /** The policies a customer's consent records — the SAME full list on every entry
  *  path (classic Step 1, the team's chat, the Partner Portal), since the consent

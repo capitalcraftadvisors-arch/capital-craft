@@ -6,7 +6,9 @@ import type { Dispatch, SetStateAction } from "react";
 import type { Form } from "@/components/chat/types";
 import { hasCoapp } from "./form-rules";
 import type { DocUnit } from "./doc-slots";
-import { SYSTEM_LABEL, PLANT_USE_LABEL } from "@/lib/loan-labels";
+import { BRAND_TURNS } from "./script";
+import { SYSTEM_LABEL, PLANT_USE_LABEL, EMPLOYMENT_LABEL } from "@/lib/loan-labels";
+import { ADDRESS_STATUS_LABEL, MARITAL_LABEL } from "@/lib/creditfair-fields";
 
 // ── Edit table (grouped "what to edit" picker — mirrors the EPC portal chatbot) ──
 // Each row maps to the turn(s) re-asked when it's ticked; document rows also carry
@@ -18,6 +20,8 @@ export function editTableGroups(f: Form): EditGroup[] {
   const fv = (k: string) => (f[k] || "").trim();
   const on = (k: string) => !!fv(k);
   const rupee = (k: string) => (fv(k) ? "₹" + Number(f[k]).toLocaleString("en-IN") : "");
+  const named = (labels: Record<string, string>, k: string) => labels[fv(k)] || fv(k);
+  const linked = f.mobile_aadhaar_linked === "true" ? "Yes" : f.mobile_aadhaar_linked === "false" ? ["No", fv("aadhaar_linked_mobile")].filter(Boolean).join(" · ") : "";
   const groups: EditGroup[] = [
     { title: "Documents", rows: [
       { key: "aadhaar", label: "Aadhaar (front & back)", doc: true, on: on("aadhaar_front_path"), turns: ["doc_table"], units: ["aadhaar"] },
@@ -26,15 +30,18 @@ export function editTableGroups(f: Form): EditGroup[] {
       { key: "rooftop", label: "Rooftop photo", doc: true, on: on("rooftop_photo_path"), turns: ["doc_table"], units: ["rooftop"] },
       { key: "selfie", label: "Applicant photo", doc: true, on: on("customer_photo_path"), turns: ["doc_table"], units: ["selfie"] },
       { key: "bank", label: "Bank statement", doc: true, on: on("bank_statement_path"), turns: ["bank"] },
-      { key: "quotation", label: "Quotation / proforma invoice", doc: true, on: on("proforma_invoice_path"), turns: ["quotation"] },
+      { key: "quotation", label: "Quotation / proforma invoice", doc: true, on: on("proforma_invoice_path"), turns: ["quotation", ...BRAND_TURNS] },
       { key: "additional", label: "Additional documents", doc: true, on: false, turns: ["additional_docs"] },
     ] },
     { title: "Applicant details", rows: [
       { key: "name", label: "Name & father's name", value: fv("borrower_name") || "—", turns: ["doc_table"], units: ["applicant_pan"] },
       { key: "mobile", label: "Mobile", value: fv("borrower_mobile") || "—", turns: ["borrower_mobile"] },
+      { key: "aadhaar_mobile", label: "Aadhaar-linked mobile", value: linked || "—", turns: ["mobile_aadhaar_linked", "aadhaar_linked_mobile"] },
       { key: "email", label: "Email", value: fv("borrower_email") || "—", turns: ["edit_borrower_email"] },
       { key: "aadhaar_fields", label: "DOB · gender · address", value: "from Aadhaar", turns: ["doc_table"], units: ["aadhaar"] },
+      { key: "marital_status", label: "Marital status", value: named(MARITAL_LABEL, "marital_status") || "—", turns: ["marital_status"] },
       { key: "pincode", label: "Installation pincode", value: fv("install_pincode") || "—", turns: ["install_pincode"] },
+      { key: "home", label: "House", value: named(ADDRESS_STATUS_LABEL, "install_address_status") || "—", turns: ["install_address_status", "lives_at_install", "home_address_status"] },
       { key: "system_type", label: "System type", value: SYSTEM_LABEL[f.system_type] || "—", turns: ["edit_system_type"] },
       { key: "use", label: "Property use", value: PLANT_USE_LABEL[f.plant_use_type] || "—", turns: ["plant_use_type"] },
       { key: "lead_owner", label: "Lead owner", value: fv("lead_owner_name") || "—", turns: ["lead_owner_name"] },
@@ -47,15 +54,19 @@ export function editTableGroups(f: Form): EditGroup[] {
     { key: "coapp_relation", label: "Relation", value: fv("coapp_relation") || "—", turns: ["coapp_relation"] },
     { key: "coapp_mobile", label: "Mobile", value: fv("coapp_mobile") || "—", turns: ["coapp_mobile"] },
     { key: "coapp_email", label: "Email", value: fv("coapp_email") || "—", turns: ["coapp_email"] },
+    { key: "coapp_marital", label: "Marital status", value: named(MARITAL_LABEL, "coapp_marital_status") || "—", turns: ["coapp_marital_status"] },
+    { key: "coapp_work", label: "Work & income", value: [named(EMPLOYMENT_LABEL, "coapp_employment_type"), rupee("coapp_monthly_income")].filter(Boolean).join(" · ") || "—",
+      turns: ["coapp_employment_type", "coapp_organization_name", "coapp_monthly_income"] },
   ] });
   groups.push({ title: "Project & bill", rows: [
-    { key: "project", label: "Project size & total cost", value: [fv("project_size") && fv("project_size") + " " + (f.project_size_unit || "kw"), rupee("total_project_cost")].filter(Boolean).join(" · ") || "—", turns: ["quotation"] },
+    { key: "project", label: "Project size & total cost", value: [fv("project_size") && fv("project_size") + " " + (f.project_size_unit || "kw"), rupee("total_project_cost")].filter(Boolean).join(" · ") || "—", turns: ["quotation", ...BRAND_TURNS] },
+    { key: "brands", label: "Panel & inverter brand", value: [fv("panel_brand"), fv("inverter_brand")].filter(Boolean).join(" · ") || "—", turns: BRAND_TURNS },
     { key: "bill", label: "Monthly bill · DISCOM", value: [rupee("monthly_bill_amount"), fv("discom_name")].filter(Boolean).join(" · ") || "—", turns: ["doc_table"], units: ["ebill"] },
   ] });
   groups.push({ title: "Employment & bank", rows: [
     { key: "employment", label: "Employment & profession", value: [f.employment_type, f.profession].filter(Boolean).join(" · ") || "—", turns: ["employment_type", "profession"] },
-    { key: "org_income", label: "Organization & annual income", value: [f.organization_name, rupee("annual_income")].filter(Boolean).join(" · ") || "—", turns: ["organization_name", "annual_income"] },
-    { key: "bank_details", label: "Bank a/c · IFSC · name · type", value: [f.bank_name, f.bank_ifsc].filter(Boolean).join(" · ") || "—", turns: ["bank"] },
+    { key: "org_income", label: "Organization & monthly income", value: [f.organization_name, rupee("monthly_income")].filter(Boolean).join(" · ") || "—", turns: ["organization_name", "monthly_income"] },
+    { key: "bank_details", label: "Bank a/c · IFSC · name · type", value: [f.bank_name, f.bank_branch, f.bank_ifsc].filter(Boolean).join(" · ") || "—", turns: ["bank"] },
   ] });
   groups.push({ title: "Loan configuration", rows: [
     { key: "loan_amount", label: "Loan amount", value: rupee("loan_amount_required") || "—", turns: ["loan_amount"] },

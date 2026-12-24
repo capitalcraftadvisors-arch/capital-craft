@@ -3,6 +3,7 @@
 // share the same shapes; `kind` selects the table/route.
 
 import { completionLabel } from "@/lib/disbursement";
+import { BANK_DOC_LABEL } from "@/lib/loan-labels";
 
 export type MsgKind = "loan" | "insurance";
 export type MsgSender = "admin" | "epc";
@@ -40,7 +41,7 @@ export const DOC_TAGS: { value: string; label: string }[] = [
   { value: "ebill", label: "Electricity bill" },
   { value: "rooftop", label: "Rooftop photo" },
   { value: "selfie", label: "Applicant photo" },
-  { value: "bank", label: "Bank statement" },
+  { value: "bank", label: BANK_DOC_LABEL },
   { value: "other_docs", label: "Other documents" },
   { value: "extra_bills", label: "More electricity bills" },
   { value: "extra_rooftops", label: "More rooftop photos" },
@@ -57,6 +58,8 @@ const EDIT_KEY_LABELS: Record<string, string> = {
   coapp_aadhaar_front: "Co-applicant Aadhaar — front", coapp_aadhaar_back: "Co-applicant Aadhaar — back",
   coapp_mobile: "Co-applicant mobile", coapp_email: "Co-applicant email",
   borrower_email: "Email", system_type: "System type", plant_use_type: "Property use", connection_category: "Category", loan_config: "Loan configuration",
+  aadhaar_mobile: "Aadhaar-linked mobile", marital_status: "Marital status", work: "Work & monthly income", home: "House status",
+  brands: "Panel & inverter brand",
 };
 
 // The epc_applications columns a Partner Portal edit re-submit may write for
@@ -67,29 +70,40 @@ const EDIT_KEY_LABELS: Record<string, string> = {
 // mobile. Aadhaar front + back are read as a pair, so either side opens both.
 // "pan" also files the borrower_pan doc row (no column).
 // Copied in migration 0157 guard_epc_loan_columns() grant_map — change both.
+// An ID or bill re-uploaded may change the e-bill name tick, and a re-read PAN
+// carries its signature, so those keys open them too.
+// pan_signed / coapp_pan_signed / ebill_name_confirmed(_by): migration 0166.
+const BILL_TICK = ["ebill_name_confirmed", "ebill_name_confirmed_by"];
 const AADHAAR_COLS = [
   "aadhaar_name", "aadhaar_dob", "aadhaar_gender", "aadhaar_number", "aadhaar_number_masked",
   "aadhaar_care_of", "aadhaar_address", "aadhaar_front_path", "aadhaar_back_path", "aadhaar_face_path", "kyc_extracted_at",
+  ...BILL_TICK,
 ];
 // A co-applicant's documents can add the co-applicant, so they carry its name + the flag.
 const COAPP_AADHAAR_COLS = [
   "coapp_aadhaar_name", "coapp_aadhaar_dob", "coapp_aadhaar_gender", "coapp_aadhaar_number", "coapp_aadhaar_number_masked",
   "coapp_aadhaar_care_of", "coapp_aadhaar_address", "coapp_aadhaar_front_path", "coapp_aadhaar_back_path", "coapp_aadhaar_face_path",
-  "coapp_name", "bill_on_applicant_name",
+  "coapp_name", "bill_on_applicant_name", ...BILL_TICK,
 ];
 export const EDIT_GRANT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   aadhaar: AADHAAR_COLS, aadhaar_front: AADHAAR_COLS, aadhaar_back: AADHAAR_COLS,
-  pan: ["borrower_pan", "borrower_father_name", "borrower_dob"],
-  ebill: ["ebill_path", "ebill_uploaded_at", "monthly_bill_amount", "discom_name", "ca_number", "ebill_address_line", "ebill_name"],
+  pan: ["borrower_pan", "borrower_father_name", "borrower_dob", "pan_signed", ...BILL_TICK],
+  ebill: [
+    "ebill_path", "ebill_uploaded_at", "monthly_bill_amount", "discom_name", "ca_number", "ebill_address_line", "ebill_name",
+    ...BILL_TICK,
+  ],
   rooftop: ["rooftop_photo_path", "rooftop_photo_uploaded_at", "rooftop_photo_gps"],
   selfie: [],
   bank: [
     "bank_statement_path", "bank_statement_method", "bank_statement_uploaded_at", "bank_account_holder", "bank_name",
-    "bank_account_no", "bank_account_type", "bank_ifsc", "bank_mobile", "bank_email",
+    "bank_account_no", "bank_account_type", "bank_ifsc", "bank_mobile", "bank_email", "bank_branch",
   ],
   other_docs: [], extra_bills: [], extra_rooftops: [],
   coapp_aadhaar: COAPP_AADHAAR_COLS, coapp_aadhaar_front: COAPP_AADHAAR_COLS, coapp_aadhaar_back: COAPP_AADHAAR_COLS,
-  coapp_pan: ["coapp_pan", "coapp_pan_path", "coapp_father_name", "coapp_dob", "coapp_name", "bill_on_applicant_name"],
+  coapp_pan: [
+    "coapp_pan", "coapp_pan_path", "coapp_father_name", "coapp_dob", "coapp_name", "bill_on_applicant_name",
+    "coapp_pan_signed", ...BILL_TICK,
+  ],
   coapp_mobile: ["coapp_mobile"],
   coapp_email: ["coapp_email"],
   borrower_email: ["borrower_email"],
@@ -98,11 +112,30 @@ export const EDIT_GRANT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   // Commercial has no central subsidy, so the subsidy (and its EMI) follow the use.
   plant_use_type: ["plant_use_type", "central_subsidy", "selected_subsidy_emi"],
   connection_category: ["connection_category"],
-  quotation: ["proforma_invoice_path", "proforma_uploaded_at", "project_size", "project_size_unit", "total_project_cost"],
+  // The brands: read from the quotation and corrected in the loan chats; left empty
+  // with "Add later", a quotation uploaded later fills an empty brand. So a new
+  // quotation opens them too.
+  quotation: [
+    "proforma_invoice_path", "proforma_uploaded_at", "project_size", "project_size_unit", "total_project_cost",
+    "panel_brand", "inverter_brand",
+  ],
   loan_amount: ["loan_amount_required", "selected_monthly_emi", "selected_subsidy_emi"],
   loan_config: ["selected_tenure_years", "selected_monthly_emi", "selected_subsidy_emi", "central_subsidy"],
   lead_owner_name: ["lead_owner_name"],
   lead_owner_phone: ["lead_owner_phone"],
+  // The Credit Fair details (0165). "work" also opens profession / profession_other
+  // so a work change can clear them (the Partner Portal never sets them).
+  aadhaar_mobile: ["mobile_aadhaar_linked", "aadhaar_linked_mobile"],
+  marital_status: ["marital_status", "coapp_marital_status"],
+  work: [
+    "employment_type", "profession", "profession_other", "organization_name", "monthly_income",
+    "coapp_employment_type", "coapp_organization_name", "coapp_monthly_income",
+  ],
+  home: ["install_address_status", "lives_at_install", "home_address_status"],
+  // Read from the quotation and corrected in the loan chats; left empty with "Add
+  // later", a quotation uploaded later fills an empty brand. This row asks the brand
+  // turns again in the loan chat.
+  brands: ["panel_brand", "inverter_brand"],
 };
 
 /** Every column a grant opens (unknown keys open nothing). */

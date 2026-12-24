@@ -20,6 +20,10 @@
 // approve, send back, edit, undo). Each stage opens for the team only once the
 // one before it is approved: approval details → 1st disbursement → completion
 // documents + 2nd disbursement.
+//
+// `suggestFirst` (the loan profile's Credit Fair box, "Fill 1st disbursement"): the
+// amount and date Credit Fair disbursed, filled into an unsaved 1st disbursement;
+// the team enters the charges and saves as always.
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -55,12 +59,14 @@ function LockNote({ what }: { what: string }) {
 }
 
 export default function LoanDisbursementPanel({
-  loan, part, onChanged,
+  loan, part, onChanged, suggestFirst,
 }: {
   loan: Loan;
   part: "first" | "second" | "all";
   /** Re-read the loan row after a save. */
   onChanged: () => Promise<void> | void;
+  /** Credit Fair's 1st disbursement (amount, YYYY-MM-DD) for an unsaved one. */
+  suggestFirst?: { amount: number; date: string } | null;
 }) {
   const [firstAmt, setFirstAmt]   = useState("");
   const [firstDate, setFirstDate] = useState(localIsoDate(new Date()));
@@ -98,6 +104,14 @@ export default function LoanDisbursementPanel({
     });
   }, [loan.first_disbursement_amount, loan.first_disbursement_date, loan.second_disbursement_amount, loan.second_disbursement_date,
       loan.first_processing_fee, loan.first_legal_charges, loan.first_cersai_charges]);
+
+  // Credit Fair's 1st disbursement, once per suggestion, while none is saved.
+  const firstUnsaved = loan.first_disbursement_amount == null;
+  useEffect(() => {
+    if (!suggestFirst || !firstUnsaved) return;
+    setFirstAmt(amountInput(String(suggestFirst.amount)));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(suggestFirst.date)) setFirstDate(suggestFirst.date);
+  }, [suggestFirst, firstUnsaved]);
 
   async function saveFirst() {
     if (busy) return;

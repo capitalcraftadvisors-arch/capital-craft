@@ -11,8 +11,8 @@
 // vs loan split and the loan summary are gone (the user, 11/12/2026).
 // One read per period (lib/dashboard-v2 → epc_dashboard, 0130) that the database
 // scopes to the signed-in person's role. Every tile and row opens its list.
-// Flow v3 (Sustera): the lead funnel ends at Quotation sent (no Won); quotations,
-// PCRs and agreements all open Quotations.
+// Flow v3 (Sustera): the lead funnel adds Follow up; Quotation sent opens Leads and
+// Quotation won (in Quotations) ends it; quotations, PCRs and agreements all open Quotations.
 // Also home to the portal's dependency-free Donut (the classic home uses it).
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -27,7 +27,7 @@ import { remindPayment } from "@/lib/project-payments";
 import { notify } from "@/lib/notify";
 import { fmtDate, localIsoDate } from "@/lib/dates";
 import { fmtRupees, inrPlain, rupeesShort } from "@/lib/money";
-import { LEAD_STATUS_LABEL } from "@/lib/leads";
+import { LEAD_STATUS_LABEL, leadStatusLabel } from "@/lib/leads";
 import { fetchDashboard, DASH_PERIODS, type Dashboard, type DashPeriod, type InsuranceDueRow, type PaymentDueRow } from "@/lib/dashboard-v2";
 
 /** The Loans section filters a dashboard row opens. */
@@ -189,10 +189,11 @@ export default function DashboardV2({ rms, flowV3: v3 = false, onQuotation, onLo
     ...(leads ? [{ color: NAVY_ACCENT, rows: [
       { label: "Leads", n: p?.leads ?? 0, open: () => go("/dashboard/leads") },
       { label: LEAD_STATUS_LABEL.contacted, n: p?.contacted ?? 0, open: () => go("/dashboard/leads?f=contacted") },
-      // Flow v3: a quoted lead lives in Quotations.
+      // Flow v3: a Quotation sent lead stays in Leads; a Quotation won one moves to Quotations.
       ...(v3 ? [
         { label: LEAD_STATUS_LABEL.follow_up, n: p?.follow_up ?? 0, open: () => go("/dashboard/leads?f=follow_up") },
-        { label: LEAD_STATUS_LABEL.quoted, n: p?.quoted ?? 0, open: toQuotes },
+        { label: LEAD_STATUS_LABEL.quoted, n: p?.quoted ?? 0, open: () => go("/dashboard/leads?f=quoted") },
+        { label: leadStatusLabel("won", true), n: p?.won ?? 0, open: toQuotes },
       ] : [
         { label: LEAD_STATUS_LABEL.quoted, n: p?.quoted ?? 0, open: () => go("/dashboard/leads?f=quoted") },
         { label: LEAD_STATUS_LABEL.won, n: p?.won ?? 0, open: () => go("/dashboard/leads?f=won") },

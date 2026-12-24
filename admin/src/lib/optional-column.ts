@@ -16,6 +16,12 @@ export function isUndefinedColumn(err: PgErr, col?: string): boolean {
   return col ? String(err.message ?? "").includes(col) : true;
 }
 
+// The same for a whole table a migration adds: Postgres 42P01 (undefined_table), or
+// PostgREST's PGRST205 ("Could not find the table … in the schema cache").
+export function isUndefinedTable(err: PgErr): boolean {
+  return !!err && (err.code === "42P01" || err.code === "PGRST205");
+}
+
 // Shallow copy of `obj` without the given keys.
 export function omitKeys<T extends Record<string, unknown>>(obj: T, keys: string[]): Partial<T> {
   const out: Record<string, unknown> = { ...obj };

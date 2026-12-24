@@ -32,6 +32,8 @@ export type ChatTheme = {
   headBorder: string;        // its bottom border                      border-cc-line-soft
   cardBorder: string;        // read card / file chip outline          border-cc-line
   tintBg: string;            // attached slot / file chip fill         bg-cc-mist
+  focusBorder: string;       // text input focus border                focus:border-cc-green
+  focusRing: string;         // text input focus ring                  focus:ring-cc-green/15
   canvas: CSSProperties;     // page background (style={THEME.canvas})
 };
 
@@ -47,8 +49,6 @@ export type AdminChatTheme = ChatTheme & {
   inkFaint: string;          // name · time line under a user bubble   text-cc-ink/60
   accentBorderHalf: string;  // empty document slot hover              hover:border-cc-green/50
   tintBgHover: string;       // choice button hover fill               hover:bg-cc-mist
-  focusBorder: string;       // text input focus border                focus:border-cc-green
-  focusRing: string;         // text input focus ring                  focus:ring-cc-green/15
 };
 
 // The WhatsApp-style doodle texture behind the team chats, drawn in the chat's
@@ -145,5 +145,7 @@ export const PARTNER_THEME: ChatTheme = {
   headBorder: "border-[#dbe4f6]",
   cardBorder: "border-navy-line",
   tintBg: "bg-navy-soft",
+  focusBorder: "focus:border-navy", // the choice search box (ChoiceSearch)
+  focusRing: "focus:ring-navy/15",
   canvas: { background: "linear-gradient(160deg,#f5f8fe 0%,#e9f0fc 100%)" }, // both pages had this exact gradient
 };

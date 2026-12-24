@@ -7,15 +7,24 @@ import { authHeaders } from "@/lib/auth";
 import { errText } from "@/lib/errors";
 import { LOAN_INTAKE_THEME as THEME } from "@/components/chat/theme";
 import type { FileReceipt, Form } from "@/components/chat/types";
-import { AddFileButton, ContinueRow, DocSlotTable, FieldRows, ReadingLine, SlotFileChip } from "@/components/chat/DocSlotTable";
+import { AddFileButton, ConfirmCheck, ContinueRow, DocSlotTable, FieldRows, ReadingLine, SlotFileChip } from "@/components/chat/DocSlotTable";
+import { isBillOwner, personName, type PersonFacts } from "@/lib/loan-roles";
+import { nameReadable, personNameOnly } from "@/lib/name-match";
+import { billHolderLabel, billNameNote } from "@/lib/id-checks";
 import {
   DOC_TABLE_ROWS, DOC_UNIT_PARTS, DOC_UNIT_PATHS, DOC_ROW_PATH, DOC_UNIT_FIELDS, UNIT_LABEL, docTableRowsFor, docTableUnitsFor,
   type DocRow, type DocSlot, type DocUnit,
 } from "./doc-slots";
 import { mapExtract } from "./form-map";
+import { hasCoapp } from "./form-rules";
 import type { Turn } from "./script";
 
 type DocSlotFile = { file: File; thumb: string | null };
+// Each person's ID reads (by unit) and name rows (by field): the e-bill tick goes with them.
+const OWNER_KEYS = {
+  applicant: new Set(["aadhaar", "applicant_pan", "aadhaar_name", "borrower_name"]),
+  coapp: new Set(["coapp_aadhaar", "coapp_pan", "coapp_aadhaar_name", "coapp_name"]),
+};
 // Upload + read ONE unit with its dedicated route, returning the form patch. The
 // mapping reuses mapExtract (identical to the old per-doc turns). Throws on a hard
 // failure; the caller catches it and shows a per-row "couldn't read" state.
@@ -50,9 +59,11 @@ async function callDocRoute(unit: DocUnit, appId: string, files: Partial<Record<
     if (!res.ok || !j?.ok) throw new Error(j?.error || "Couldn't read the bill.");
     const patch = mapExtract({ id: "ebill", bot: "", kind: "docs", extractRoute: "extract-loan-docs" } as Turn, j).patch;
     // Name fallback (mirrors old runDocs): take the bill's name if the applicant's
-    // is still unknown, honorific stripped, so we never re-ask a name a doc shows.
-    if (!form.borrower_name && !patch.borrower_name && patch.ebill_name) {
-      const nm = String(patch.ebill_name).replace(/^(m\/s|mr|mrs|ms|smt|shri|sri|dr)\.?\s+/i, "").trim();
+    // is still unknown, the person's own name only (title and a W/O / S/O part
+    // dropped; a bill showing only "W/O <husband>" gives none), so we never re-ask
+    // a name a doc shows.
+    if (!form.borrower_name && !patch.borrower_name && nameReadable(patch.ebill_name)) {
+      const nm = personNameOnly(patch.ebill_name).trim();
       if (nm.length >= 2) patch.borrower_name = nm;
     }
     return patch;
@@ -84,7 +95,8 @@ async function callDocRoute(unit: DocUnit, appId: string, files: Partial<Record<
 // blocks another. "Done with documents" enables once every row is uploaded or
 // skipped; pending rows are recorded on the parent (draft at submit).
 // Co-applicant visibility and edit-mode prefill both derive from `form`, so the
-// table needs nothing else from the parent beyond the callbacks.
+// table needs nothing else from the parent beyond the callbacks. Under the table:
+// the e-bill name tick when the bill's name doesn't match its owner (billTick).
 export default function DocTable({ appId, form, onPatch, onSkipChange, onDone, limitUnits }: {
   appId: string; form: Form;
   onPatch: (patch: Form) => void; onSkipChange: (label: string, skipped: boolean) => void;
@@ -118,11 +130,35 @@ export default function DocTable({ appId, form, onPatch, onSkipChange, onDone, l
     !!skipped[slot] || (!!slotFiles[slot] && reads[u]?.status !== "error") || (!replacing[u] && rowPrefilled(slot));
   const allSettled = rows.every((r) => rowSettled(r.slot, r.unit));
 
+  // The e-bill name tick (pointers 23/12/2026): the name read off the bill matches
+  // neither the applicant's nor the co-applicant's ID (as the profile's Checks see
+  // it; lib/name-match drops titles and W/O parts first), e.g. a misread bill. The
+  // team confirms the bill is the bill owner's (the co-applicant when there is one,
+  // else the applicant): saved as ebill_name_confirmed and shown in the profile's
+  // Checks. It never holds up Continue.
+  const coapp = hasCoapp(form);
+  const applicantId: PersonFacts = { aadhaarName: form.aadhaar_name, panName: form.borrower_name };
+  const coappId: PersonFacts = { aadhaarName: form.coapp_aadhaar_name, panName: form.coapp_name };
+  const ownerName = personName(coapp ? coappId : applicantId);
+  const reading = combo?.status === "reading" || Object.values(reads).some((r) => r?.status === "reading");
+  const billTick = !reading && nameReadable(form.ebill_name) && !!ownerName
+    && isBillOwner(applicantId, form.ebill_name) === false && (!coapp || isBillOwner(coappId, form.ebill_name) === false)
+    ? <ConfirmCheck theme={THEME} note={billNameNote(form.ebill_name)} label={billHolderLabel(ownerName)}
+        checked={form.ebill_name_confirmed === "true"} onChange={(v) => onPatch({ ebill_name_confirmed: v ? "true" : "false" })} />
+    : null;
+  // The tick confirmed the bill owner's names: a new read of their Aadhaar / PAN, or
+  // an edit of their name, takes it away (ticked again if the bill still differs).
+  const ownerKeys = coapp ? OWNER_KEYS.coapp : OWNER_KEYS.applicant;
+  const untick = (key: string): Form => (form.ebill_name_confirmed && ownerKeys.has(key) ? { ebill_name_confirmed: "" } : {});
+  // A read value edited; a changed bill name is ticked again if it still differs.
+  const editField = (field: string, value: string) =>
+    onPatch({ [field]: value, ...(field === "ebill_name" ? { ebill_name_confirmed: "" } : untick(field)) });
+
   async function runUnit(unit: DocUnit, files: Partial<Record<DocSlot, DocSlotFile>>) {
     setReads((s) => ({ ...s, [unit]: { status: "reading" } }));
     try {
       const patch = await callDocRoute(unit, appId, files, form);
-      onPatch(patch);
+      onPatch({ ...patch, ...untick(unit) });
       if (mounted.current) setReads((s) => ({ ...s, [unit]: { status: "done" } }));
     } catch (e) {
       const msg = errText(e, "Couldn't read that — replace the file and try again.");
@@ -233,7 +269,7 @@ export default function DocTable({ appId, form, onPatch, onSkipChange, onDone, l
     if (unitDone(unit)) {
       const build = DOC_UNIT_FIELDS[unit];
       return build
-        ? <FieldRows theme={THEME} fields={build(form)} onEdit={(field, value) => onPatch({ [field]: value })} />
+        ? <FieldRows theme={THEME} fields={build(form)} onEdit={editField} />
         : <span className="text-[11.5px] text-cc-green font-medium">Uploaded ✓</span>;
     }
     if (replacing[unit] && unitPrefilled(unit)) {
@@ -279,7 +315,7 @@ export default function DocTable({ appId, form, onPatch, onSkipChange, onDone, l
               return (
                 <div key={u} className="px-3 py-2.5">
                   <div className="text-[12px] font-semibold text-cc-ink mb-1">{UNIT_LABEL[u]} <span className="text-cc-green">✓</span></div>
-                  {build ? <FieldRows theme={THEME} fields={build(form)} onEdit={(field, value) => onPatch({ [field]: value })} /> : <span className="text-[11.5px] text-text-muted">Uploaded</span>}
+                  {build ? <FieldRows theme={THEME} fields={build(form)} onEdit={editField} /> : <span className="text-[11.5px] text-text-muted">Uploaded</span>}
                 </div>
               );
             })}
@@ -291,6 +327,7 @@ export default function DocTable({ appId, form, onPatch, onSkipChange, onDone, l
           </div>
         )}
 
+        {billTick}
         <ContinueRow theme={THEME} label="Done with documents →" disabled={!canContinue} onClick={done} hint="Upload the combined PDF to continue." />
       </div>
     );
@@ -300,6 +337,7 @@ export default function DocTable({ appId, form, onPatch, onSkipChange, onDone, l
   return (
     <div className="flex flex-col gap-2">
       <DocSlotTable theme={THEME} rows={rows} skipped={skipped} onToggleSkip={toggleSkip} cell={cell} strip={(r) => unitStrip(r.unit)} />
+      {billTick}
       <ContinueRow theme={THEME} label="Done with documents →" disabled={!allSettled} onClick={done} hint="Add or tick “Don't have it” for every row to continue." />
     </div>
   );

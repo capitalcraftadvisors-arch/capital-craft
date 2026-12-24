@@ -13,8 +13,10 @@
 import { openLoanDoc } from "@/lib/storage";
 import { CATEGORY_LABEL, type LoanForm, type LoanDocRow } from "@/lib/loan-form";
 import { DOC_CATEGORY } from "@/lib/loan-doc-checklist";
-import { SYSTEM_LABEL, PLANT_USE_LABEL } from "@/lib/loan-labels";
+import { BANK_DOC_LABEL, SYSTEM_LABEL, PLANT_USE_LABEL, EMPLOYMENT_LABEL } from "@/lib/loan-labels";
 import { COMPLETION_DOCS, COMPLETION_OTHER } from "@/lib/disbursement";
+import { ADDRESS_STATUS_LABEL, MARITAL_LABEL, toBool } from "@/lib/creditfair-fields";
+import { fmtRupees } from "@/lib/money";
 
 export type EditItem = { key: string; label: string; doc?: boolean; on?: boolean; path?: string | null; rowId?: string; value?: string };
 
@@ -39,6 +41,11 @@ export function editGroups(form: LoanForm, docRows: LoanDocRow[], opts: { tranch
     return { key, label, value: n ? `${n} on file` : "—" };
   };
   const commercial = form.plant_use_type === "commercial";
+  // The Credit Fair details as answered: "Yes" / "No · <number>", the labels, "Salaried · ₹50,000".
+  const label = (m: Record<string, string>, v?: string) => (v ? m[v] || v : "");
+  const linked = toBool(form.mobile_aadhaar_linked);
+  const aadhaarMobile = linked === true ? "Yes" : linked === false ? ["No", form.aadhaar_linked_mobile].filter(Boolean).join(" · ") : "";
+  const work = [label(EMPLOYMENT_LABEL, form.employment_type), form.monthly_income ? fmtRupees(Number(form.monthly_income)) : ""].filter(Boolean).join(" · ");
   return [
     { title: "Documents", items: [
       // Front and back separately — each can be viewed and opened on its own.
@@ -48,7 +55,7 @@ export function editGroups(form: LoanForm, docRows: LoanDocRow[], opts: { tranch
       doc("ebill", "Electricity bill", "ebill_path", DOC_CATEGORY.ebill),
       doc("rooftop", "Rooftop photo", "rooftop_photo_path", DOC_CATEGORY.rooftop),
       doc("selfie", "Applicant photo", "customer_photo_path", DOC_CATEGORY.photo),
-      doc("bank", "Bank statement", "bank_statement_path", DOC_CATEGORY.bank),
+      doc("bank", BANK_DOC_LABEL, "bank_statement_path", DOC_CATEGORY.bank),
       ...(commercial ? [
         many("extra_bills", "More electricity bills", "electricity_bill"),
         many("extra_rooftops", "More rooftop photos (geo-tagged)", "rooftop_photo_extra"),
@@ -64,6 +71,10 @@ export function editGroups(form: LoanForm, docRows: LoanDocRow[], opts: { tranch
     ] }] : []),
     { title: "Applicant details", items: [
       { key: "borrower_email", label: "Email", value: form.borrower_email || "—" },
+      { key: "aadhaar_mobile", label: "Aadhaar-linked mobile", value: aadhaarMobile || "—" },
+      { key: "marital_status", label: "Marital status", value: label(MARITAL_LABEL, form.marital_status) || "—" },
+      { key: "work", label: "Work & monthly income", value: work || "—" },
+      { key: "home", label: "House status", value: label(ADDRESS_STATUS_LABEL, form.install_address_status) || "—" },
       { key: "install_pincode", label: "Installation pincode", value: form.install_pincode || "—" },
       { key: "system_type", label: "System type", value: SYSTEM_LABEL[form.system_type] || "—" },
       { key: "plant_use_type", label: "Property use", value: PLANT_USE_LABEL[form.plant_use_type] || "—" },
@@ -71,6 +82,7 @@ export function editGroups(form: LoanForm, docRows: LoanDocRow[], opts: { tranch
     ] },
     { title: "Quotation & loan", items: [
       doc("quotation", "Quotation document", "proforma_invoice_path", DOC_CATEGORY.quotation),
+      { key: "brands", label: "Panel & inverter brand", value: [form.panel_brand, form.inverter_brand].filter(Boolean).join(" · ") || "—" },
       { key: "loan_amount", label: "Loan amount", value: form.loan_amount_required ? `₹${Number(form.loan_amount_required).toLocaleString("en-IN")}` : "—" },
       { key: "loan_config", label: "Loan configuration", value: form.selected_tenure_years ? `${form.selected_tenure_years} yr tenure` : "—" },
     ] },

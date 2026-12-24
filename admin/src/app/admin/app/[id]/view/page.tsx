@@ -8,8 +8,9 @@
 // Chrome comes from @/components/view/ViewKit, same green design language as
 // the EPC View.
 //
-// Read-only summary — "Edit" jumps to the chat / step forms. Disbursement entry
-// stays on the dedicated /disbursement screen; this page only displays it.
+// Read-only summary — "Edit" jumps to the chat / step forms (a loan an EPC made:
+// the step forms only). Disbursement entry stays on the dedicated /disbursement
+// screen; this page only displays it.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -38,7 +39,8 @@ import { DownloadMenu, KebabMenu } from "@/components/ProfileTabBar";
 import { logLoanActivity } from "@/lib/loanAudit";
 import { loanDocChecklist, hasCoapp as loanHasCoapp, LOAN_PATH_COLUMNS } from "@/lib/loan-doc-checklist";
 import { adminLoanChatHref } from "@/lib/loan-form";
-import { loanChecks } from "@/lib/loan-verification";
+import { loanChecks, loanNames } from "@/lib/loan-verification";
+import { unsignedPanLine, unsignedPans } from "@/lib/id-checks";
 import { cachedLoanUpdateCount } from "@/lib/use-epc-updates";
 import { COMPLETION_CATEGORIES, firstDisbursedShown } from "@/lib/disbursement";
 import { fmtDate, fmtDateTime } from "@/lib/dates";
@@ -65,6 +67,11 @@ import { SYSTEM_LABEL } from "@/lib/loan-labels";
 import StatusLines from "./_parts/StatusLines";
 import SubmittedTab, { type DupRow } from "./_parts/SubmittedTab";
 import AbortModal from "./_parts/AbortModal";
+import PanSignedModal from "./_parts/PanSignedModal";
+import CreditFairSend from "./_parts/CreditFairSend";
+import CreditFairBox from "./_parts/CreditFairBox";
+import { cfApprovalPrefill, type CfSuggestion } from "@/lib/creditfair-events";
+import { cfOnHere, type CfAppRow } from "@/lib/creditfair-steps";
 
 // Signed URLs for every document, minted in ONE request (doc-urls) — pictures,
 // the header photo and instant View. They live 1h; reuse them for 50 min.
@@ -72,6 +79,9 @@ type SignedUrls = { rows: Record<string, string>; paths: Record<string, string>;
 const URL_TTL_MS = 50 * 60_000;
 
 type Stage = "submitted" | "docs" | "approved" | "first" | "second";
+
+// Approval-and-beyond statuses (includes RFD).
+const APPROVED_PLUS = ["approved", "rfd", "sent_to_nbfc", "disbursed"];
 
 export default function LoanAppViewPage() {
   return (
@@ -134,6 +144,26 @@ function Inner() {
   const [approvalEdit, setApprovalEdit] = useState(false);
   // Document open in the in-page viewer (slot key).
   const [viewerKey, setViewerKey] = useState<string | null>(null);
+  // "PAN card not signed" pop-up: an approved loan with an unsigned PAN card on
+  // file (lib/id-checks). Opens once per visit, the first time that holds (also
+  // right after approval is saved here). From the row already loaded, no request.
+  const [panAsk, setPanAsk] = useState(false);
+  const panAsked = useRef(false);
+  // Credit Fair (stage 3-5): the Send window; whether it was opened this visit (the
+  // box shows from then on); the newest Credit Fair row it saw; and Credit Fair's
+  // decisions the team chose to fill into the approval / 1st disbursement / rejection.
+  const [cfSendOpen, setCfSendOpen] = useState(false);
+  const [cfUsed, setCfUsed] = useState(false);
+  const [cfRow, setCfRow] = useState<CfAppRow | null>(null);
+  const [approvalSuggest, setApprovalSuggest] = useState<ReturnType<typeof cfApprovalPrefill> | null>(null);
+  const [disbSuggest, setDisbSuggest] = useState<{ amount: number; date: string } | null>(null);
+  const [rejectSuggest, setRejectSuggest] = useState<{ reason: string; eventId: number } | null>(null);
+  useEffect(() => {
+    if (!loan || panAsked.current) return;
+    if (!APPROVED_PLUS.includes(loan.status ?? "") || loan.aborted_at != null || unsignedPans(loan).length === 0) return;
+    panAsked.current = true;
+    setPanAsk(true);
+  }, [loan]);
 
   useEffect(() => {
     void (async () => {
@@ -400,8 +430,7 @@ function Inner() {
   const statusVal   = loan.status ?? "draft";
   const hasCoapp    = loanHasCoapp(loan); // the shared rule, as the checklist + documents (15/12/2026)
   const aborted     = loan.aborted_at != null;
-  // Approval-and-beyond (includes RFD).
-  const approvedPlus   = ["approved", "rfd", "sent_to_nbfc", "disbursed"].includes(statusVal);
+  const approvedPlus   = APPROVED_PLUS.includes(statusVal);
   const approvalFilled = loan.approval_details_filled === true;
 
   const decidedLender = approvedPlus ? loan.approved_lender : rejected ? loan.rejected_lender : null;
@@ -442,6 +471,9 @@ function Inner() {
   // Lenders that can still be sent docs (minus already-sent).
   const availableForDocSent = allLenderOptions.filter((l) => !lenderRows.some((r) => r.lender_key === l.key && r.docs_sent_at));
   const withDocsOptions: PickerLender[] = withDocs.map((r) => ({ key: r.lender_key, label: r.lender_label }));
+  // Credit Fair: a lender the portal works with, and its row on this file (if any).
+  const cfKnown = lenders.some((l) => l.key === "creditfair");
+  const cfLender = lenderRows.find((r) => r.lender_key === "creditfair");
   // "Change lender" offers ALL of them, so the admin can finalize a DIFFERENT
   // lender (e.g. CF rejected, Solfin approved) even one with no docs sent yet.
 
@@ -799,6 +831,28 @@ function Inner() {
     </HAction>
   );
 
+  // ── Credit Fair (lib/creditfair-*; _parts/CreditFairSend, CreditFairBox) ──
+  const cfLabel = lenderLabelIn(lenders, "creditfair");
+  const openCfSend = () => { setCfUsed(true); setCfSendOpen(true); };
+  const cfSendable = cfOnHere() && canAct && cfKnown && !cfLender?.approved_at && !cfLender?.rejected_at;
+  const cfSendWaits = appDocsComplete ? undefined : "Upload all required documents first";
+  const cfBoxShown = cfOnHere() && cfKnown && (!!cfLender?.docs_sent_at || cfUsed) && (activeTab === "docs" || activeTab === "approved" || activeTab === "first");
+  // A Credit Fair decision, pre-filled into the team's own flow (which keeps the Pendings check).
+  const onCfSuggest = async (s: CfSuggestion) => {
+    if (s.kind === "approval") {
+      setApprovalSuggest(cfApprovalPrefill(s));
+      approvePickLender({ key: "creditfair", label: cfLabel });
+    } else if (s.kind === "reject") {
+      setRejectSuggest({ reason: s.reason, eventId: s.eventId });
+      setRejectOpen(true);
+    } else if (s.kind === "first_disbursement") {
+      setDisbSuggest({ amount: s.amount, date: s.date });
+      setTab("first");
+    } else if (s.kind === "hold") {
+      if (canHold && (await askConfirm("Put this application on hold?"))) holdCase();
+    }
+  };
+
   // ── Approved stage — which lender's approval form to show ───────────
   // The saved (finalized) lender's details open for editing; before approval,
   // the only lender with the documents opens straight away, else "Approved by
@@ -823,13 +877,21 @@ function Inner() {
     invalidateLoanBoards();
   };
 
-  // Edit the application itself; each stage's details are edited in its stage.
-  const editItems = aborted ? [] : [
+  // Edit the application itself; each stage's details are edited in its stage. A
+  // loan an EPC made is edited in the classic form only: one Edit button, every
+  // step open from its tracker, and no info sheet asked (pointers 23/12/2026).
+  const epcMade = loan.created_by === "epc";
+  const editInForm = () => router.push(`/admin/app/${loan.id}/step-1`);
+  const editItems = aborted || epcMade ? [] : [
     // Chatbot — asks only for what's still missing.
     { label: "Continue in chat", onClick: () => router.push(adminLoanChatHref(loan.id)) },
     // The classic step-by-step wizard.
-    { label: "Edit in form", onClick: () => router.push(`/admin/app/${loan.id}/step-1`) },
+    { label: "Edit in form", onClick: editInForm },
   ];
+  // Whose PAN card on file isn't signed (applicant, co-applicant), by name.
+  const unsigned = unsignedPans(loan);
+  const people = loanNames(loan);
+  const unsignedNames = unsigned.map((w) => (w === "applicant" ? people.applicant || "Applicant" : people.coapp || "Co-applicant"));
   // This admin's unread EPC replies — from the console's cache, never a fetch.
   const msgCount = cachedLoanUpdateCount(loan.id);
 
@@ -917,14 +979,16 @@ function Inner() {
                 {insBusy ? "Opening…" : "Insurance"}
               </HAction>
             )}
+            {epcMade && !aborted && <HAction variant="outline" icon={I.edit} onClick={editInForm}>Edit</HAction>}
             {editItems.length > 0 && <DownloadMenu label="Edit" icon={I.edit} items={editItems} />}
             <KebabMenu items={kebabItems} ghost />
           </div>
         </div>
         {/* Status lines: the last action, an abort, or ONE rejection reason
             (per-lender rows de-duplicated by text; the app-level reason is the
-            fallback; hidden once a lender approves). */}
-        <StatusLines statusMsg={statusMsg} rejected={rejected} aborted={aborted} loan={loan} lenderRows={lenderRows} />
+            fallback; hidden once a lender approves), and an unsigned PAN card. */}
+        <StatusLines statusMsg={statusMsg} rejected={rejected} aborted={aborted} loan={loan} lenderRows={lenderRows}
+          panLine={unsigned.length && !aborted ? unsignedPanLine(unsignedNames) : null} />
       </header>
 
       <div className="w-full px-5 sm:px-8" style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif", color: "#0f3d2e" }}>
@@ -956,12 +1020,23 @@ function Inner() {
             {activeTab === "submitted" && (
               <SubmittedTab loan={loan} hasCoapp={hasCoapp} kw={kw} stacked={stacked} checks={checks} dups={dups}
                 docGroups={docGroups} toViewSlots={toViewSlots} docsHave={docsHave} docsTotal={checklist.length}
-                trancheBusy={trancheBusy} downloadTranche={downloadTranche} />
+                trancheBusy={trancheBusy} downloadTranche={downloadTranche}
+                canEdit={canAct} onLoanPatch={(p) => setLoan((prev) => (prev ? { ...prev, ...p } : prev))} />
             )}
 
             {/* ── DOCS SENT — lenders ── */}
             {activeTab === "docs" && (
-              <Section title="Lenders" right={canAct ? sendButton(!tDocsSent) : undefined}>
+              <Section title="Lenders" right={canAct ? (
+                <>
+                  {sendButton(!tDocsSent)}
+                  {cfSendable && (
+                    <HAction variant="outline" icon={I.send} disabled={statusBusy || !appDocsComplete}
+                      title={cfSendWaits} onClick={openCfSend}>
+                      Send to Credit Fair
+                    </HAction>
+                  )}
+                </>
+              ) : undefined}>
                 <LoanLenderStatusBox rows={lenderRows} />
               </Section>
             )}
@@ -1012,8 +1087,11 @@ function Inner() {
                       editMode={formEdit}
                       hasSanctionLetter={hasCat("sanction_letter")}
                       hasDisbursementAdvice={hasCat("disbursement_advice")}
-                      onSaved={() => { setFormLender(null); setApprovalEdit(false); setReloadKey((k) => k + 1); }}
-                      onCancel={formLender ? () => setFormLender(null) : approvalEdit ? () => setApprovalEdit(false) : undefined}
+                      suggest={formFor.key === "creditfair" ? approvalSuggest : null}
+                      onSaved={() => { setFormLender(null); setApprovalEdit(false); setApprovalSuggest(null); setReloadKey((k) => k + 1); }}
+                      onCancel={formLender
+                        ? () => { setFormLender(null); setApprovalSuggest(null); }
+                        : approvalEdit ? () => { setApprovalEdit(false); setApprovalSuggest(null); } : undefined}
                     />
                   </>
                 ) : (
@@ -1035,8 +1113,16 @@ function Inner() {
             )}
 
             {/* ── 1st / 2nd DISBURSEMENT — that tranche's documents and amount ── */}
-            {activeTab === "first" && <LoanDisbursementPanel loan={loan} part="first" onChanged={reloadLoan} />}
+            {activeTab === "first" && <LoanDisbursementPanel loan={loan} part="first" onChanged={reloadLoan} suggestFirst={disbSuggest} />}
             {activeTab === "second" && <LoanDisbursementPanel loan={loan} part="second" onChanged={reloadLoan} />}
+
+            {/* ── CREDIT FAIR — one box under the Docs Sent / Approved / 1st Disbursement
+                tabs (the same place in each, so moving between them keeps what it read) ── */}
+            {cfBoxShown && (
+              <CreditFairBox loan={loan} docs={docs} lender={cfLender} canAct={canAct} mainAdmin={mainAdmin} hasCoapp={hasCoapp}
+                canSend={cfSendable} sendWaits={cfSendWaits}
+                onOpenSend={openCfSend} onSuggest={(s) => void onCfSuggest(s)} row={cfRow} />
+            )}
           </div>
 
           {/* ── SIDE — assigned + comments, on every stage ── */}
@@ -1115,6 +1201,7 @@ function Inner() {
         onConfirm={(l) => { setChangeLenderOpen(false); approvePickLender(l); }}
       />
       <LoanLenderPickerModal
+        key={rejectSuggest ? "cf-" + rejectSuggest.eventId : "reject"}
         open={rejectOpen}
         title="Reject application"
         subtitle={`For ${applicantName}. Which lender rejected?`}
@@ -1123,9 +1210,22 @@ function Inner() {
         needDate
         confirmLabel="Mark rejected"
         tone="red"
-        onClose={() => setRejectOpen(false)}
+        initialKey={rejectSuggest ? "creditfair" : undefined}
+        initialReason={rejectSuggest?.reason}
+        onClose={() => { setRejectOpen(false); setRejectSuggest(null); }}
         onConfirm={(l, reason, date) => rejectLenderNow(l, reason, date)}
       />
+      {cfSendOpen && (
+        <CreditFairSend loan={loan} docs={docs} mainAdmin={mainAdmin}
+          onClose={() => setCfSendOpen(false)}
+          onLoanPatch={(p) => setLoan((prev) => (prev ? { ...prev, ...p } : prev))}
+          onCreated={() => { if (!cfLender?.docs_sent_at) void sendDocsToLender({ key: "creditfair", label: cfLabel }); }}
+          onRow={setCfRow} />
+      )}
+      {panAsk && unsigned.length > 0 && (
+        <PanSignedModal names={unsignedNames} onClose={() => setPanAsk(false)}
+          onUpload={() => router.push(`/admin/app/${loan.id}/step-${unsigned.includes("applicant") ? 1 : 3}`)} />
+      )}
       {abortOpen && (
         <AbortModal busy={statusBusy} reason={abortReason} onReason={setAbortReason} onClose={() => setAbortOpen(false)}
           onAbort={(r) => { void doAbort(r).then((ok) => { if (ok) { setAbortOpen(false); setAbortReason(""); } }); }} />

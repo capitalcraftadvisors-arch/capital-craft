@@ -489,13 +489,13 @@ export function SectionCard({
   title: string;
   icon?: React.ReactNode;
   children: React.ReactNode;
-  accent?: "blue" | "green";
+  accent?: "blue" | "green" | "navy"; // navy: the Partner Portal's pages
   tint?: boolean;
   adminOnly?: boolean;
 }) {
-  const borderCls = accent === "blue" ? "border-cc-blue-line" : "border-cc-line";
+  const borderCls = accent === "blue" ? "border-cc-blue-line" : accent === "navy" ? "border-line" : "border-cc-line";
   const bgCls = tint ? "bg-cc-wash" : "bg-white";
-  const titleCls = accent === "blue" ? "text-cc-blue" : "text-cc-green";
+  const titleCls = accent === "blue" ? "text-cc-blue" : accent === "navy" ? "text-navy" : "text-cc-green";
   return (
     <div className={["rounded-[12px] border p-5", borderCls, bgCls].join(" ")}>
       <div className={["text-[14px] font-semibold mb-3 flex items-center gap-2", titleCls].join(" ")}>

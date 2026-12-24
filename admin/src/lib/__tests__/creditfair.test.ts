@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-// The database a build talks to (lib/supabase-config), switchable per test.
-// Dummy project addresses: the PROD one stands for lib/supabase-config's own.
-const db = vi.hoisted(() => ({ prod: "https://prod-project.test.invalid", url: "https://prod-project.test.invalid" }));
+// The database a build talks to (lib/supabase-config), switchable per test: TEST unless
+// a test says PROD. Dummy project addresses: the PROD one stands for lib/supabase-config's own.
+const db = vi.hoisted(() => ({ prod: "https://prod-project.test.invalid", url: "https://test-project.test.invalid" }));
 vi.mock("../supabase-config", () => ({
   get PROD_SUPABASE_URL() { return db.prod; },
   get SUPABASE_URL() { return db.url; },
@@ -12,28 +12,36 @@ vi.mock("../supabase-config", () => ({
 }));
 
 import {
-  CF_CONSENT_EXISTS, CF_ENDPOINTS, CF_ENVS, CF_NOT_SET_UP, CF_OK, CF_RELAY_KEY_HEADER, CF_RELAY_TIMEOUT_MS, CreditFairError, cfConfig, cfFetch, cfToken,
-  isProdSupabase, logLenderCall, normaliseCfReply, parseLenientJson, sameSecret, type CfConfig,
+  CF_AUTH_TEXT_RE, CF_CONSENT_EXISTS, CF_ENDPOINTS, CF_ENVS, CF_LONGEST_CALL_MS, CF_NOT_SET_UP, CF_OK, CF_RELAY_KEY_HEADER, CF_RELAY_TIMEOUT_MS,
+  CF_SECRET_KEY_ENV, CF_UAT_BASE, CF_UPLOAD_TIMEOUT_MS, CreditFairError, cfCall, cfConfig, cfCreateOpts, cfFetch, cfToken,
+  isProdSupabase, isUatHost, logLenderCall, normaliseCfReply, parseLenientJson, sameSecret, type CfConfig,
 } from "../creditfair";
+import { CF_SENDING_STALE_MS } from "../creditfair-steps";
 
 const PROD = "https://prod-project.test.invalid";
 const TEST = "https://test-project.test.invalid";
 
+const LIVE_BASE = "https://cf-live.test.invalid";
 const base = {
   CREDITFAIR_ENV: "uat",
-  CREDITFAIR_BASE_URL: "https://cf.test.invalid",
+  CREDITFAIR_BASE_URL: CF_UAT_BASE,
   CREDITFAIR_SECRET_KEY: "test-secret",
 } as unknown as NodeJS.ProcessEnv;
 const withEnv = (over: Record<string, string | undefined>) => ({ ...base, ...over }) as NodeJS.ProcessEnv;
+// Live: on the PROD database, at a live address.
+const liveEnv = (over: Record<string, string | undefined> = {}) => {
+  db.url = PROD;
+  return withEnv({ CREDITFAIR_ENV: "live", CREDITFAIR_BASE_URL: LIVE_BASE, ...over });
+};
 
 afterEach(() => {
-  db.url = PROD;
+  db.url = TEST;
 });
 
 describe("cfConfig", () => {
   it("reads the settings", () => {
-    expect(cfConfig(base)).toEqual({ env: "uat", baseUrl: "https://cf.test.invalid", secretKey: "test-secret", tokenTtlSec: 1800 });
-    expect(cfConfig(withEnv({ CREDITFAIR_ENV: " UAT ", CREDITFAIR_BASE_URL: "https://cf.test.invalid/// " }))?.baseUrl).toBe("https://cf.test.invalid");
+    expect(cfConfig(base)).toEqual({ env: "uat", baseUrl: CF_UAT_BASE, secretKey: "test-secret", tokenTtlSec: 1800 });
+    expect(cfConfig(withEnv({ CREDITFAIR_ENV: " UAT ", CREDITFAIR_BASE_URL: `${CF_UAT_BASE}/// ` }))?.baseUrl).toBe(CF_UAT_BASE);
     expect(CF_ENVS).toEqual(["uat", "live"]);
     expect(CF_NOT_SET_UP).toBe("Credit Fair is not set up.");
   });
@@ -43,7 +51,7 @@ describe("cfConfig", () => {
     expect(cfConfig(withEnv({ CREDITFAIR_ENV: undefined }))).toBeNull();
     expect(cfConfig(withEnv({ CREDITFAIR_ENV: "prod" }))).toBeNull();
     expect(cfConfig(withEnv({ CREDITFAIR_BASE_URL: "" }))).toBeNull();
-    expect(cfConfig(withEnv({ CREDITFAIR_BASE_URL: "http://cf.test.invalid" }))).toBeNull();
+    expect(cfConfig(withEnv({ CREDITFAIR_BASE_URL: "http://mconnectuat.creditfair.in" }))).toBeNull();
     expect(cfConfig(withEnv({ CREDITFAIR_BASE_URL: "not a url" }))).toBeNull();
     expect(cfConfig(withEnv({ CREDITFAIR_SECRET_KEY: "   " }))).toBeNull();
   });
@@ -55,12 +63,24 @@ describe("cfConfig", () => {
     expect(cfConfig(withEnv({ CREDITFAIR_TOKEN_TTL_SEC: "soon" }))?.tokenTtlSec).toBe(1800);
   });
 
-  it("allows live only on a build that talks to the PROD database", () => {
-    const live = withEnv({ CREDITFAIR_ENV: "live" });
-    expect(cfConfig(live)?.env).toBe("live");
+  it("allows live only on a build that talks to the PROD database, and UAT only on another", () => {
+    const live = liveEnv();
+    expect(cfConfig(live)).toEqual({ env: "live", baseUrl: LIVE_BASE, secretKey: "test-secret", tokenTtlSec: 1800 });
+    expect(cfConfig(base)).toBeNull();
     db.url = TEST;
     expect(cfConfig(live)).toBeNull();
     expect(cfConfig(base)?.env).toBe("uat");
+  });
+
+  it("pairs each env with its own address: live never at UAT, UAT straight only at UAT", () => {
+    expect(cfConfig(liveEnv({ CREDITFAIR_BASE_URL: CF_UAT_BASE }))).toBeNull();
+    expect(cfConfig(liveEnv({ CREDITFAIR_BASE_URL: "https://api-uat.test.invalid" }))).toBeNull();
+    db.url = TEST;
+    expect(cfConfig(withEnv({ CREDITFAIR_BASE_URL: LIVE_BASE }))).toBeNull();
+    expect(isUatHost(CF_UAT_BASE)).toBe(true);
+    expect(isUatHost("https://uat.test.invalid/x")).toBe(true);
+    expect(isUatHost(LIVE_BASE)).toBe(false);
+    expect(isUatHost("https://equator.test.invalid")).toBe(false);
   });
 
   it("knows the PROD project by its host", () => {
@@ -69,6 +89,39 @@ describe("cfConfig", () => {
     expect(isProdSupabase(TEST)).toBe(false);
     expect(isProdSupabase("")).toBe(false);
     expect(isProdSupabase(null)).toBe(false);
+  });
+});
+
+describe("cfConfig secret key per env", () => {
+  const noOld = { CREDITFAIR_SECRET_KEY: undefined };
+
+  it("takes the env's own key first, else the old single name", () => {
+    expect(CF_SECRET_KEY_ENV).toEqual({ uat: "CREDITFAIR_SECRET_KEY_UAT", live: "CREDITFAIR_SECRET_KEY_LIVE" });
+    expect(cfConfig(withEnv({ CREDITFAIR_SECRET_KEY_UAT: " test-key-uat " }))?.secretKey).toBe("test-key-uat");
+    expect(cfConfig(withEnv({ ...noOld, CREDITFAIR_SECRET_KEY_UAT: "test-key-uat" }))?.secretKey).toBe("test-key-uat");
+    expect(cfConfig(withEnv({ CREDITFAIR_SECRET_KEY_UAT: "  " }))?.secretKey).toBe("test-secret");
+    expect(cfConfig(liveEnv({ CREDITFAIR_SECRET_KEY_LIVE: "test-key-live" }))?.secretKey).toBe("test-key-live");
+  });
+
+  it("never uses the live key for UAT, nor the UAT key for live", () => {
+    expect(cfConfig(withEnv({ ...noOld, CREDITFAIR_SECRET_KEY_LIVE: "test-key-live" }))).toBeNull();
+    expect(cfConfig(withEnv({ CREDITFAIR_SECRET_KEY_LIVE: "test-key-live" }))?.secretKey).toBe("test-secret");
+    expect(cfConfig(liveEnv({ ...noOld, CREDITFAIR_SECRET_KEY_UAT: "test-key-uat" }))).toBeNull();
+  });
+});
+
+describe("cfCreateOpts", () => {
+  it("reads the product name and centre id, null when unset or wrong", () => {
+    expect(cfCreateOpts({} as NodeJS.ProcessEnv)).toEqual({ productName: null, centreId: null });
+    expect(cfCreateOpts(withEnv({ CREDITFAIR_PRODUCT_NAME: " Test Solar Loan ", CREDITFAIR_CENTRE_ID: " 123 " }))).toEqual({ productName: "Test Solar Loan", centreId: 123 });
+    expect(cfCreateOpts(withEnv({ CREDITFAIR_PRODUCT_NAME: "x".repeat(41), CREDITFAIR_CENTRE_ID: "12a" }))).toEqual({ productName: null, centreId: null });
+    expect(cfCreateOpts(withEnv({ CREDITFAIR_CENTRE_ID: "1234567890" })).centreId).toBeNull();
+    expect(CF_UPLOAD_TIMEOUT_MS).toBe(90_000);
+  });
+
+  it("a claimed send is never taken back while its call can still be running", () => {
+    expect(CF_LONGEST_CALL_MS).toBe(2 * (CF_RELAY_TIMEOUT_MS + 30_000) * 2);
+    expect(CF_SENDING_STALE_MS).toBeGreaterThan(CF_LONGEST_CALL_MS);
   });
 });
 
@@ -83,16 +136,21 @@ describe("cfConfig relay mode (UAT from a laptop)", () => {
   });
 
   it("never relays live", () => {
-    db.url = PROD;
-    const c = cfConfig(withEnv({ ...relay, CREDITFAIR_ENV: "live" }));
-    expect(c).toEqual({ env: "live", baseUrl: "https://cf.test.invalid", secretKey: "test-secret", tokenTtlSec: 1800 });
+    const c = cfConfig(liveEnv(relay));
+    expect(c).toEqual({ env: "live", baseUrl: LIVE_BASE, secretKey: "test-secret", tokenTtlSec: 1800 });
     expect(c).not.toHaveProperty("relayKey");
   });
 
-  it("goes straight to UAT when no relay URL is set (the PROD server holds only the key)", () => {
+  it("goes straight to UAT when no relay URL is set (a relay key alone is the relay server's own)", () => {
     const c = cfConfig(withEnv({ CREDITFAIR_RELAY_KEY: "test-relay-key" }));
-    expect(c?.baseUrl).toBe("https://cf.test.invalid");
+    expect(c?.baseUrl).toBe(CF_UAT_BASE);
     expect(c).not.toHaveProperty("relayKey");
+  });
+
+  it("never sends UAT from a build on the PROD database, relay or not (UAT updates are stored in TEST)", () => {
+    db.url = PROD;
+    expect(cfConfig(withEnv(relay))).toBeNull();
+    expect(cfConfig(base)).toBeNull();
   });
 
   it("is null for a relay URL that isn't https or has no key", () => {
@@ -297,6 +355,26 @@ describe("cfFetch", () => {
     expect(header(calls[3], "X-AUTH-TOKEN")).toBe("new");
   });
 
+  it("drops the kept token on a refusal about it that isn't 401 / 403; sends only a GET again at once", async () => {
+    const c = cfg();
+    const expired = json(200, { returnStatus: { returnCode: "100002", returnText: "Token expired" } });
+    // A POST: given back, never repeated; the next call signs in again.
+    replies.push(json(200, { token: "old" }), expired);
+    expect(await cfFetch(c, "/x", { method: "POST", body: {} })).toMatchObject({ ok: false, returnText: "Token expired" });
+    expect(calls).toHaveLength(2);
+    replies.push(json(200, { token: "new" }), json(200, { returnCode: "000000" }));
+    expect((await cfFetch(c, "/x", { method: "POST", body: {} })).ok).toBe(true);
+    expect(calls.map((x) => x.url)).toEqual(["https://cf.test.invalid/get-token", "https://cf.test.invalid/x", "https://cf.test.invalid/get-token", "https://cf.test.invalid/x"]);
+    expect(header(calls[3], "X-AUTH-TOKEN")).toBe("new");
+    // A GET: signs in again and is sent again once.
+    calls = [];
+    replies.push(json(200, { token: "t1" }), expired, json(200, { token: "t2" }), json(200, { returnCode: "000000" }));
+    expect((await cfFetch(cfg(), "/y")).ok).toBe(true);
+    expect(calls).toHaveLength(4);
+    expect(CF_AUTH_TEXT_RE.test("Unauthorized access")).toBe(true);
+    expect(CF_AUTH_TEXT_RE.test("Invalid PAN")).toBe(false);
+  });
+
   it("gives the 403 back when the second sign-in is refused too", async () => {
     replies.push(json(200, { token: "a" }), json(403, {}), json(200, { token: "b" }), json(403, {}));
     const r = await cfFetch(cfg(), "/x");
@@ -399,5 +477,27 @@ describe("logLenderCall", () => {
     await expect(logLenderCall(fakeDb(async () => { throw new Error("down"); }), { env: "live", direction: "in", action: "a", ok: true })).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(2);
     warn.mockRestore();
+  });
+});
+
+describe("cfCall", () => {
+  it("adds the query, encoded, and uses the endpoint's method", async () => {
+    replies.push(json(200, { token: "t" }), json(200, { returnCode: "000000", applicationNo: "NB0000001", status: "approved" }));
+    const c = cfg();
+    const r = await cfCall(c, CF_ENDPOINTS.fetchLoanStatus, { query: { applicationNo: "NB0000001" } });
+    expect(calls[1].url).toBe("https://cf.test.invalid/customerRest/customerSrv/fetch-loan-status?applicationNo=NB0000001");
+    expect(calls[1].init.method).toBe("GET");
+    expect(r.ok).toBe(true);
+    replies.push(json(200, []));
+    await cfCall(c, CF_ENDPOINTS.fetchLoanStatus, { query: { applicationNo: "NB 1&x=2" } });
+    expect(calls[2].url).toBe("https://cf.test.invalid/customerRest/customerSrv/fetch-loan-status?applicationNo=NB+1%26x%3D2");
+  });
+
+  it("posts the body with no query", async () => {
+    replies.push(json(200, { token: "t" }), json(200, { returnStatus: { returnCode: "000000", returnText: "Success" } }));
+    await cfCall(cfg(), CF_ENDPOINTS.saveConsent, { body: { applicationNo: "NB0000001" }, query: {} });
+    expect(calls[1].url).toBe(`https://cf.test.invalid${CF_ENDPOINTS.saveConsent.path}`);
+    expect(calls[1].init.method).toBe("POST");
+    expect(calls[1].init.body).toBe('{"applicationNo":"NB0000001"}');
   });
 });

@@ -49,10 +49,13 @@ export function idNamesMatch(p: PersonFacts): boolean {
   return namesLikelySame(p.aadhaarName, p.panName);
 }
 
-/** Whether the electricity bill is in this person's name; null when the bill name is unreadable. */
+/** Whether the electricity bill is in this person's name: their Aadhaar name OR their
+ *  PAN name matches the bill's (lib/name-match: titles and a W/O part dropped). True
+ *  when neither ID name is readable; null when the bill name is unreadable. */
 export function isBillOwner(p: PersonFacts, ebillName: string | null | undefined): boolean | null {
   if (!nameReadable(ebillName)) return null;
-  return namesLikelySame(personName(p), ebillName);
+  const names = [p.aadhaarName, p.panName].filter(nameReadable);
+  return names.length === 0 || names.some((n) => namesLikelySame(n, ebillName));
 }
 
 export function eligibility(p: PersonFacts, today: Date = new Date()): Eligibility {
@@ -72,7 +75,12 @@ export function eligibility(p: PersonFacts, today: Date = new Date()): Eligibili
   return { eligible: true, needDob: false, reason: null, age };
 }
 
-export function decideRoles(input: { ebillName: string | null | undefined; p1: PersonFacts; p2?: PersonFacts | null; p1IsOwner?: boolean | null; today?: Date }): RoleDecision {
+// p1IsOwner / p2IsOwner: an answer that overrides the name match (the chat's
+// "Is the bill in <name>'s name?", or the tick "This e-bill is in <name>'s name").
+export function decideRoles(input: {
+  ebillName: string | null | undefined; p1: PersonFacts; p2?: PersonFacts | null;
+  p1IsOwner?: boolean | null; p2IsOwner?: boolean | null; today?: Date;
+}): RoleDecision {
   const { ebillName, p1, p2, today = new Date() } = input;
   const p1Owner = input.p1IsOwner ?? isBillOwner(p1, ebillName);
   if (p1Owner === null) return { kind: "ask_owner" };
@@ -92,7 +100,8 @@ export function decideRoles(input: { ebillName: string | null | undefined; p1: P
 
   // p1 isn't the bill owner → the owner's documents are mandatory as p2.
   if (!p2) return { kind: "need_p2", p2Role: "owner", reason: "bill_other_name" };
-  if (isBillOwner(p2, ebillName) === false) return { kind: "p2_not_owner" };
+  const p2Owner = input.p2IsOwner ?? isBillOwner(p2, ebillName);
+  if (p2Owner === false) return { kind: "p2_not_owner" };
   if (e1.eligible) return { kind: "pair", applicant: "p1", coapp: "p2", reason: "bill_other_name" };
   const e2 = eligibility(p2, today);
   if (e2.needDob) return { kind: "need_dob", who: "p2" };

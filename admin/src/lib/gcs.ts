@@ -80,3 +80,15 @@ export async function readHead(path: string, bytes = 8): Promise<Buffer> {
   const [buf] = await bucket.file(path).download({ start: 0, end: bytes - 1 });
   return buf;
 }
+
+// The object's size in bytes (its metadata, no download), or null when it is
+// missing or can't be read. Credit Fair uploads check it before reading a file.
+export async function objectSize(path: string): Promise<number | null> {
+  try {
+    const [metadata] = await bucket.file(path).getMetadata();
+    const n = Number(metadata.size);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  } catch {
+    return null;
+  }
+}

@@ -84,6 +84,12 @@ export function fmtDateTime(v: DateInput): string {
   return `${fmtDate(d)}, ${fmtTime(d)}`;
 }
 
+/** "24/12/2026 17:52" — date (DD/MM/YYYY) + 24-hour local time (a note's time, 0169). "—" when empty/invalid. */
+export function fmtDateHM(v: DateInput): string {
+  const d = parseLocal(v);
+  return d ? `${fmtDate(d)} ${p2(d.getHours())}:${p2(d.getMinutes())}` : "—";
+}
+
 // "just now" / "12m ago" / "3h ago" within the last day; null when older (or invalid).
 function recently(d: Date): string | null {
   const diff = Date.now() - d.getTime();

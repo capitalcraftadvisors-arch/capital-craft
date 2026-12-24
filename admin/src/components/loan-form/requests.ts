@@ -93,3 +93,8 @@ export function nextStepPath(appId: string, next: string): string {
   const fromReview = new URLSearchParams(window.location.search).get("from") === "review";
   return `/admin/app/${appId}/${fromReview ? "step-6" : next}`;
 }
+
+/** Step `n` of the form (a tracker step picked after the save). */
+export function stepPath(appId: string, n: number): string {
+  return `/admin/app/${appId}/step-${n}`;
+}

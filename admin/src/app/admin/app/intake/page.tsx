@@ -32,6 +32,7 @@ import { computeCentralSubsidy, computeEmi, DEFAULT_INDICATIVE_ROI, TENURES, kWO
 import { amountInWords } from "@/lib/numberToWords";
 import { PINCODE_RE } from "@/lib/validators";
 import { invalidateLoanBoards } from "@/lib/ops-board";
+import { nameReadable, personNameOnly } from "@/lib/name-match";
 import { askConfirm } from "@/lib/confirm";
 import { withoutThumbs } from "@/lib/chat-draft";
 import LoanShareChips from "@/components/LoanShareChips";
@@ -45,9 +46,14 @@ import { AdminChatHeader, AdminChatLoading, AdminComposer, ChoiceGrid, DonePanel
 import { AdminTypingBubble, DateChip, MessageRow } from "@/components/chat/MessageRow";
 import { ConfirmCard, FetchedCard } from "@/components/chat/ReadCards";
 import { DocDock, useDocDockFiles } from "@/components/chat/DocDock";
+import { ChoiceSearch } from "@/components/chat/ChoiceSearch";
 // The chat's own parts (./_parts): the script, form rules, document slots + table, info sheet, edit picker, docks.
-import { SCRIPT, LEAD_SCRIPT, STEP_PAYLOAD, AMOUNT_FIELDS, choicesOf, fieldLabel, isTurnFilled, isEditableTurn, pendingOf, isProfileComplete } from "./_parts/script";
-import { hasCoapp, coappDecision, employmentReset } from "./_parts/form-rules";
+import {
+  SCRIPT, LEAD_SCRIPT, STEP_PAYLOAD, AMOUNT_FIELDS, BRANDS_AT, BRAND_TURNS, brandsAgain, brandsDone, choicesOf, fieldLabel, isTurnFilled, isEditableTurn, pendingOf,
+  isProfileComplete, resumeBrandsFirst, resumeIndex,
+} from "./_parts/script";
+import { hasCoapp, coappDecision, employmentReset, cfAnswerPatch } from "./_parts/form-rules";
+import { BRAND_FIELDS, OTHER_BRAND } from "@/lib/creditfair-fields";
 import { DOC_TABLE_ROWS, billOptional, type DocUnit } from "./_parts/doc-slots";
 import { mapExtract, prefillFromApp } from "./_parts/form-map";
 import { cleanSheetEdit, parseInfoSheet, sheetContactError, SHEET_ROWS, SheetConfirmCard } from "./_parts/info-sheet";
@@ -135,6 +141,9 @@ function Inner() {
   // persistForm sends only what differs from it.
   const savedRef = useRef<Record<string, unknown>>({});
   const saveErrRef = useRef<string | null>(null); // the error a refused save is showing
+  // A replaced quotation changed a brand already answered: the turn to come back to
+  // once the brands are asked again (script brandsAgain, reaskBrands).
+  const brandsBackRef = useRef<string | null>(null);
 
   // The turn whose controls the dock is showing: the edit target if editing,
   // else the current script turn.
@@ -220,13 +229,19 @@ function Inner() {
         if (savedMsgs.length) {
           idRef.current = maxMsgId(savedMsgs);
           setAppId(appParam);
-          savedRef.current = saveBody((chat.form_state as Form) || {});
-          setForm((chat.form_state as Form) || {});
-          setMsgs(savedMsgs);
+          // The saved turn (_turn) places the chat, so turns added since don't shift it.
+          const { _turn, ...saved } = ((chat.form_state as Form) || {}) as Form;
+          const at = resumeIndex(_turn, chat.cursor);
+          // A chat saved before the brand turns came, past them: the brands first, then
+          // back to its turn, whose question is asked again after them.
+          const back = chat.mode === "edit" ? null : resumeBrandsFirst(_turn, at, saved);
+          savedRef.current = saveBody(saved);
+          setForm(back ? { ...saved, _resume_at: back } : saved);
+          setMsgs(back ? savedMsgs.filter((m) => !(m.from === "bot" && m.turnId === back)) : savedMsgs);
           setMode(chat.mode === "edit" ? "edit" : "create");
           setEditMode(chat.mode === "edit");
           if (chat.mode === "edit") setEditStep("q1");
-          setIdx(Number(chat.cursor) || 0);
+          setIdx(back ? BRANDS_AT : at);
           return;
         }
         // 3) ?app but nothing saved and not an edit → fall back to the classic wizard.
@@ -280,9 +295,16 @@ function Inner() {
   // Advance the script, running `when` skips and `save` boundaries.
   useEffect(() => {
     if (!turn) return;
+    // Past the brand turns an older chat asked first: back to the turn it stopped on.
+    const back = brandsDone(idx, form);
+    if (back != null) {
+      setForm((f) => ({ ...f, _resume_at: "" }));
+      if (back > idx) { setIdx(back); return; }
+    }
     // In edit mode a turn the RM explicitly picked always runs (so a filled-and-
-    // gated turn can still be edited); otherwise the `when` gate applies.
-    const isSelectedTarget = editMode && editStage === "selected" && editStep === "flow" && editTargets.has(turn.id);
+    // gated turn can still be edited); otherwise the `when` gate applies. A
+    // follow-up question (keepWhen) keeps its gate even when picked.
+    const isSelectedTarget = editMode && editStage === "selected" && editStep === "flow" && editTargets.has(turn.id) && !turn.keepWhen;
     if (!isSelectedTarget && turn.when && !turn.when(form)) { setIdx((i) => i + 1); return; }
     if (editMode) {
       if (editStep !== "flow") return; // paused during the Q1/Q2 intro
@@ -383,11 +405,15 @@ function Inner() {
     // Every answer is editable by default — tap the ✎ on any message to change it.
     pushUser(label, { turnId: turn.id, field: turn.field, editable: opts.editable ?? true });
     if (editMode && editStage === "selected" && turn.id === "coapp_needed" && value === "yes") {
-      setEditTargets((s) => { const n = new Set(s); ["doc_table", "coapp_relation", "coapp_mobile", "coapp_email"].forEach((t) => n.add(t)); return n; });
+      setEditTargets((s) => {
+        const n = new Set(s);
+        ["doc_table", "coapp_relation", "coapp_mobile", "coapp_email", "coapp_marital_status", "coapp_employment_type", "coapp_organization_name", "coapp_monthly_income"].forEach((t) => n.add(t));
+        return n;
+      });
       setEditUnits((s) => { const n = new Set(s); n.add("coapp_aadhaar"); n.add("coapp_pan"); return n; });
     }
     if (editMode && editStage === "selected" && turn.id === "profession" && value === "Other") setEditTargets((s) => new Set(s).add("profession_other"));
-    const nextForm = { ...form, ...(turn.field ? { [turn.field]: value } : {}), ...coappDecision(turn.id, value, form), ...employmentReset(turn.id, value, form), ...(opts.extra ?? {}) };
+    const nextForm = { ...form, ...(turn.field ? { [turn.field]: value } : {}), ...coappDecision(turn.id, value, form), ...employmentReset(turn.id, value, form), ...cfAnswerPatch(turn.id, value, form), ...(opts.extra ?? {}) };
     setForm(nextForm);
     void persistForm(nextForm); // silent background save so nothing is lost
     advance();
@@ -405,6 +431,8 @@ function Inner() {
     pushUndo();
     // Editing: skipping a detail already on the profile keeps it as is.
     if (editMode && t.field && (form[t.field] || "").trim()) { pushUser("— skipped —", { turnId: t.id }); advance(); return; }
+    // A brand read from the quotation is kept when its question is skipped.
+    if (t.field && BRAND_FIELDS.has(t.field) && (form[t.field] || "").trim()) { await answer(form[t.field], "— skipped —", { editable: true }); return; }
     // Required fields can be skipped too (e.g. "no mobile right now") — but we
     // record them so the application finishes as an incomplete draft, not a
     // full submission.
@@ -420,7 +448,8 @@ function Inner() {
     try {
       await fetch(`/api/admin/loan-app/${appId}/intake-chat`, {
         method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ transcript, form_state: form, cursor: idx, mode, mark_under_review: !!opts.markUnderReview }),
+        // The turn by its id too (_turn): a chat reopened after turns are added resumes on it.
+        body: JSON.stringify({ transcript, form_state: { ...form, _turn: turn?.id ?? "" }, cursor: idx, mode, mark_under_review: !!opts.markUnderReview }),
       });
     } catch { /* best-effort */ }
   }
@@ -475,20 +504,49 @@ function Inner() {
   }
   async function applyEdit(value: string, label: string, extra?: Form) {
     if (!editing) return;
-    pushUndo();
     const { index, turnId } = editing;
     const t = script.find((x) => x.id === turnId);
     const field = t?.field;
+    // A brand changed to "Other": nothing is saved yet, its name is typed next in
+    // this same edit (the brand's text turn), which then replaces this answer.
+    if (t?.kind === "choice" && field && BRAND_FIELDS.has(field) && value === OTHER_BRAND) {
+      const typed = script.find((x) => x.kind === "text" && x.field === field);
+      if (typed) { setEditing({ index, turnId: typed.id }); setInput(""); setError(null); return; }
+    }
+    pushUndo();
     // Changing the EPC partner re-points this application (epc_business_id) —
     // it never creates a new one.
-    const nextForm: Form = { ...form, ...(field ? { [field]: value } : {}), ...coappDecision(turnId, value, form), ...employmentReset(turnId, value, form), ...(t?.kind === "epc" ? { epc_business_id: value } : {}), ...(extra ?? {}) };
+    const nextForm: Form = { ...form, ...(field ? { [field]: value } : {}), ...coappDecision(turnId, value, form), ...employmentReset(turnId, value, form), ...cfAnswerPatch(turnId, value, form), ...(t?.kind === "epc" ? { epc_business_id: value } : {}), ...(extra ?? {}) };
     setForm(nextForm);
     setMsgs((m) => m.map((x, i) => (i === index ? { ...x, text: label, edited: true } : x)));
     setEditing(null); setInput("");
     if (t?.kind === "epc") setEpcOpen(false);
+    reaskBrands();
     if (appId) await persistForm(nextForm); // reflect the edit on the profile immediately
   }
-  function cancelEdit() { setEditing(null); setInput(""); setError(null); }
+  function cancelEdit() { setEditing(null); setInput(""); setError(null); reaskBrands(); }
+  // An edit over after a replaced quotation changed a brand already answered
+  // (brandsBackRef): the brands are asked again, the new read first, then the
+  // turn the chat was on (brandsDone), its question once.
+  function reaskBrands() {
+    const back = brandsBackRef.current;
+    brandsBackRef.current = null;
+    if (!back) return;
+    if (editMode && editStage === "selected") setEditTargets((s) => new Set([...s, ...BRAND_TURNS]));
+    merge({ _resume_at: back });
+    setMsgs((m) => { const i = m.map((x) => x.from === "bot" && x.turnId === back).lastIndexOf(true); return i < 0 ? m : [...m.slice(0, i), ...m.slice(i + 1)]; });
+    setIdx(BRANDS_AT);
+  }
+  // "Looks good" on a read: on to the next turn, or after a replaced document back
+  // to where the chat was.
+  function looksGood() {
+    const c = confirm;
+    if (c) pushFetched(c.fields);
+    setConfirm(null);
+    if (!c?.edit) { advance(); return; }
+    setEditing(null);
+    reaskBrands();
+  }
 
   // ── Documents ──
   async function runDocs() {
@@ -538,17 +596,19 @@ function Inner() {
       const r = await postLoanForm(appId, t.extractRoute, fd, "Couldn't read the document. Attach a clearer copy, or skip and fill it in later.");
       if (!r.ok) { setError(r.error); setBusy(false); return; }
       const { patch, fields } = mapExtract(t, r.data);
+      if (isDocEdit && t.id === "quotation") brandsBackRef.current = brandsBackRef.current ?? brandsAgain(idx, form, patch);
       // Name fallback: if we still don't have the applicant's name, take one read
-      // from THIS document (bank-statement holder or e-bill owner, honorific
-      // stripped) so we never ask for a name a document already shows.
-      if (!form.borrower_name && !patch.borrower_name) {
-        const docName = String(patch.bank_account_holder || patch.ebill_name || "")
-          .replace(/^(m\/s|mr|mrs|ms|smt|shri|sri|dr)\.?\s+/i, "").trim();
+      // from THIS document (bank-statement holder or e-bill owner, the person's own
+      // name: title and a W/O / S/O part dropped; one showing only "W/O <husband>"
+      // gives none) so we never ask for a name a document already shows.
+      const nameSource = patch.bank_account_holder || patch.ebill_name;
+      if (!form.borrower_name && !patch.borrower_name && nameReadable(nameSource)) {
+        const docName = personNameOnly(nameSource).trim();
         if (docName.length >= 2) patch.borrower_name = docName;
       }
       merge(patch);
       void persistForm({ ...form, ...patch }); // persist OCR results immediately (create + edit)
-      const gaps = fields.filter((f) => !f.ok).map((f) => f.label);
+      const gaps = fields.filter((f) => !f.ok && !f.optional).map((f) => f.label);
       const note = gaps.length === 0
         ? "All details read cleanly."
         : `Couldn't read: ${gaps.join(", ")}. You can continue and add these later in the profile, or re-attach a clearer copy.`;
@@ -808,7 +868,9 @@ function Inner() {
   }
   function answerQ2(yes: boolean) {
     pushUser(yes ? "Yes — complete it" : "No, later", {});
-    if (yes) setEditStep("sheet_q");
+    // Made by an EPC: no info sheet, straight to what's missing (pointers 23/12/2026).
+    if (yes && form._epc_made === "1") startFlow("complete", false);
+    else if (yes) setEditStep("sheet_q");
     else if (unfinished) void finishEdit();
     else { say("bot", "Okay — your changes are saved. You can finish it anytime."); setDonId(appId); setEditStep("done"); }
   }
@@ -919,7 +981,7 @@ function Inner() {
         {/* Read-from-document card — every value with a field is editable before "Looks good" */}
         {confirm && (
           <ConfirmCard theme={THEME} thumbs={confirm.thumbs} note={confirm.note} onReattach={retryDocs}
-            onLooksGood={() => { const c = confirm; if (c) pushFetched(c.fields); const wasEdit = c?.edit; setConfirm(null); if (wasEdit) setEditing(null); else advance(); }}>
+            onLooksGood={looksGood}>
             {confirm.fields.map((f, i) => (
               <div key={i} className="flex items-center justify-between gap-3 text-[13px] min-h-[26px]">
                 <span className="text-text-muted shrink-0">{f.label}</span>
@@ -933,7 +995,8 @@ function Inner() {
                 ) : (
                   <span className="flex items-center gap-2 min-w-0">
                     {f.ok
-                      ? <span className="text-text font-medium text-right break-words">{f.value}</span>
+                      ? <span className={`${f.warn ? "text-red-600" : "text-text"} font-medium text-right break-words`}>{f.value}</span>
+                      : f.optional ? <span className="text-text-muted">—</span>
                       : <span className="text-amber-600 text-[12px] italic">not found</span>}
                     {f.field && <button onClick={() => { setCfEdit(f.field!); setCfVal(f.ok ? f.value : ""); }} className="opacity-60 hover:opacity-100 text-cc-green text-[11px] hover:underline shrink-0" aria-label="Edit">✎</button>}
                   </span>
@@ -1011,7 +1074,13 @@ function Inner() {
 
           {active.kind === "choice" && (
             <div className="flex flex-col gap-2">
-              <ChoiceGrid theme={THEME} choices={choicesOf(active, form)} onPick={(c) => void answer(c.value, c.label, { editable: true })} />
+              {active.search
+                // A long list (the brands): a search box over it; "Other" always shows. The
+                // brand on file (read from the quotation) comes first, tagged Current.
+                ? <ChoiceSearch key={active.id} theme={THEME} choices={choicesOf(active, form)} pinned={[OTHER_BRAND]} onPick={(c) => void answer(c.value, c.label, { editable: true })}>
+                    {(list) => <ChoiceGrid theme={THEME} choices={list} current={active.field ? form[active.field] : undefined} onPick={(c) => void answer(c.value, c.label, { editable: true })} />}
+                  </ChoiceSearch>
+                : <ChoiceGrid theme={THEME} choices={choicesOf(active, form)} onPick={(c) => void answer(c.value, c.label, { editable: true })} />}
               {!editing && <button onClick={() => void skipText()} className="self-start px-3 py-1.5 text-[13px] text-text-muted hover:text-text" title="Continue without this — you can add it later">Skip</button>}
             </div>
           )}

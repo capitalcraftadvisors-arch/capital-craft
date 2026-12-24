@@ -76,7 +76,7 @@ export async function POST(
     // flows through to the client.
     const { fields, rawText, visionError, source } = await readDoc<PanFields>(
       { buffer: output, mime },
-      { pan: null, name: null, father_name: null, dob: null },
+      { pan: null, name: null, father_name: null, dob: null, signed: null },
       geminiExtractPan,
       async (buf, m) => { const raw_text = await visionDocumentText(buf, m); return { fields: parsePanFields(raw_text), raw_text }; },
       "[extract-coapp-pan] vision error:",
@@ -86,9 +86,11 @@ export async function POST(
 
     if (rawText) saveOcrRaw(supabase, appId, "coapp_pan", rawText, "[extract-coapp-pan] raw-text save:");
 
+    // fields.signed: the PAN card is signed, true / false, null = can't tell (the
+    // Vision fallback never tells). The chats act on it (0166).
     return NextResponse.json({
       ok: true,
-      fields,
+      fields: { ...fields, signed: fields.signed ?? null },
       storage_path: path,
       signed_url:   signed,
       uploaded_at:  new Date().toISOString(),

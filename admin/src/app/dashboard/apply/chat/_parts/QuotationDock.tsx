@@ -1,16 +1,18 @@
 "use client";
 
 // Loan chat · the quotation step: upload the quotation / proforma, check the
-// project size and cost read from it. readQuotation() is also the table's Replace.
+// project size, cost and panel / inverter brand read from it. readQuotation() is
+// also the table's Replace.
 
 import { useState } from "react";
 import { authHeaders } from "@/lib/auth";
 import { amountInput } from "@/lib/money";
 import { errText } from "@/lib/errors";
+import { BRAND_FIELDS, brandValue } from "@/lib/creditfair-fields";
 import { PARTNER_THEME as THEME } from "@/components/chat/theme";
 import type { Form } from "@/components/chat/types";
 import { ContinueRow, FieldRows } from "@/components/chat/DocSlotTable";
-import { sizeUnitLabel } from "./doc-rows";
+import { sizeUnitLabel, UNIT_FIELDS } from "./doc-rows";
 
 // kW / MW beside the project size: the unit read from the quotation, which the
 // EPC can switch, so a typed size is saved in the right unit (15/12/2026).
@@ -30,7 +32,9 @@ export function SizeUnitToggle({ form, onPatch }: { form: Form; onPatch: (p: For
 }
 
 // Reads a quotation / proforma (extract-loan-docs, proforma side): its stored
-// path + the project size and total cost.
+// path + the project size and total cost, and the panel and inverter brand this
+// file names (the brand questions follow). A file naming no brand keeps the one
+// on file: a later quotation never clears a brand.
 export async function readQuotation(appId: string, file: File): Promise<Form> {
   const fd = new FormData();
   fd.append("proforma", file);
@@ -38,11 +42,14 @@ export async function readQuotation(appId: string, file: File): Promise<Form> {
   const j = await res.json().catch(() => ({}));
   if (!res.ok || !j?.ok) throw new Error(j?.error || "Couldn't read the quotation.");
   const p = j.proforma?.fields ?? {}; const path = j.proforma?.storage_path ?? "";
+  const brands: Form = {};
+  for (const b of BRAND_FIELDS) { const v = brandValue(p[b]); if (v) brands[b] = v; }
   return {
     proforma_invoice_path: path,
     ...(p.total_project_cost != null ? { total_project_cost: String(p.total_project_cost) } : {}),
     ...(p.project_size != null ? { project_size: String(p.project_size) } : {}),
     ...(p.project_size_unit ? { project_size_unit: String(p.project_size_unit) } : {}),
+    ...brands,
   };
 }
 
@@ -75,11 +82,8 @@ export default function QuotationDock({ appId, form, onPatch, onDone }: { appId:
       <div className="rounded-xl border border-line bg-white p-3 flex flex-col gap-1.5">
         <FieldRows
           theme={THEME}
-          fields={[
-            { label: `Project size (${sizeUnitLabel(form)})`, field: "project_size", value: form.project_size || "", ok: !!form.project_size },
-            { label: "Total project cost (₹)", field: "total_project_cost", value: form.total_project_cost || "", ok: !!form.total_project_cost },
-          ]}
-          onEdit={(field, value) => onPatch({ [field]: amountInput(value) })}
+          fields={UNIT_FIELDS.quotation!(form).map((x) => { const value = form[x.field] || ""; return { ...x, value, ok: !!value }; })}
+          onEdit={(field, value) => onPatch({ [field]: BRAND_FIELDS.has(field) ? brandValue(value) : amountInput(value) })}
         />
         <SizeUnitToggle form={form} onPatch={onPatch} />
       </div>

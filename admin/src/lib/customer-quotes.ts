@@ -5,6 +5,8 @@
 // page load and keeps them current from its saves (kept here). A Simple
 // quotation (epc_quotes) gets its record from the database (0164, epc_quote_id):
 // its saves are noted here, and the next Quotations visit reads only those rows.
+// Each record's follow-up date (follow_up_at, 0168) is its own; one made from a lead
+// starts with the lead's.
 
 import { supabase } from "./supabase";
 import { getBusiness } from "./auth";
@@ -12,9 +14,10 @@ import { getBusiness } from "./auth";
 export type CustomerDoc = "quotation" | "pcr" | "agreement";
 type Dates = { created_at: string; pcr_at: string | null; agreement_at: string | null };
 /** A customer's saved record; `data` = the form (Fields in CustomerApplications).
- *  epc_quote_id: a Simple quotation's record (its quotation is that epc_quotes row). */
-export type CustomerRecord<D extends object = Record<string, unknown>> = Dates & { id: string; epc_quote_id: string | null; data: D };
-export const CUSTOMER_COLS = "id, epc_quote_id, data, created_at, pcr_at, agreement_at";
+ *  epc_quote_id: a Simple quotation's record (its quotation is that epc_quotes row).
+ *  follow_up_at: its follow-up date (0168). */
+export type CustomerRecord<D extends object = Record<string, unknown>> = Dates & { id: string; epc_quote_id: string | null; follow_up_at: string | null; data: D };
+export const CUSTOMER_COLS = "id, epc_quote_id, data, created_at, pcr_at, agreement_at, follow_up_at";
 
 /** When a document was first made — its date on the PDF (null = not made yet). */
 export const customerDocAt = (r: Dates, doc: CustomerDoc): string | null =>
@@ -64,6 +67,13 @@ export function simpleQuoteDeleted(quoteId: string) {
   savedSimple.delete(quoteId);
   const kept = keptCustomerRecords();
   if (kept) keepCustomerRecords(kept.filter((r) => r.epc_quote_id !== quoteId));
+}
+
+/** A record's follow-up date (0168): one narrow write; the caller keeps its copy (no re-read). */
+export async function saveCustomerFollowUp(id: string, at: string | null): Promise<void> {
+  const { data, error } = await supabase().from("customer_quotations").update({ follow_up_at: at }).eq("id", id).select("id");
+  if (error) throw error;
+  if (!data?.length) throw new Error("Couldn't save the follow-up date.");
 }
 
 const newestFirst = (a: Dates, b: Dates) => Date.parse(b.created_at) - Date.parse(a.created_at);

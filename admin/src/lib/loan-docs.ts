@@ -1,5 +1,6 @@
 // Server-only OCR helpers for the loan-application Step 3 documents:
-//   - Proforma invoice / quotation  → total_project_cost, project_size
+//   - Proforma invoice / quotation  → total_project_cost, project_size,
+//                                     panel_brand, inverter_brand
 //   - Latest electricity bill       → monthly_bill_amount, discom_name,
 //                                     ca_number, pincode, ebill_address,
 //                                     ebill_name
@@ -11,6 +12,7 @@
 // Do NOT import this file from client code.
 
 import { visionDocumentText } from "./vision-server";
+import { brandHits, brandIn } from "./creditfair-fields";
 
 // ── Public types ─────────────────────────────────────────────────────
 
@@ -18,6 +20,10 @@ export type ProformaFields = {
   total_project_cost: number | null;
   project_size:       number | null;
   project_size_unit:  "kw" | "mw" | null;
+  // The solar panel and inverter make (lib/creditfair-fields): the EPC confirms or
+  // changes them in the loan chat.
+  panel_brand?:       string | null;
+  inverter_brand?:    string | null;
 };
 
 export type EbillFields = {
@@ -87,7 +93,62 @@ export function parseProforma(text: string): ProformaFields {
     }
   }
 
-  return { total_project_cost, project_size, project_size_unit };
+  // Panel / inverter make: a name from the lists (lib/quotation-brands), read on
+  // the line that names the part.
+  const lines = t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const panel_brand = brandOnLines("panel_brand", lines);
+  const inverter_brand = brandOnLines("inverter_brand", lines);
+
+  return { total_project_cost, project_size, project_size_unit, panel_brand, inverter_brand };
+}
+
+// The words naming each part on a quotation line, and those naming any part.
+const PART_WORDS: Record<string, RegExp> = { panel_brand: /\b(?:modules?|panels?|spv)\b/gi, inverter_brand: /\binverters?\b/gi };
+const ANY_PART = /\b(?:modules?|panels?|spv|inverters?|structures?|cables?|wires?|acdb|dcdb|earthing|batter(?:y|ies)|meters?)\b/gi;
+// What ends one item's words on a line: a joining word or sign (the next item
+// starts), or a punctuation break (an item's details may run on past one:
+// "Mono PERC, make: Adani").
+const JOINS = /[&+]|\b(?:and|with)\b/gi;
+const BREAKS = /[,;|/]/g;
+// A document's title ("Solar Panel Quotation"): the line under it is the letterhead.
+const TITLE = /\b(?:quotation|quote|proforma|invoice|estimate|proposal)\b/i;
+type Span = { at: number; end: number };
+const spans = (s: string, re: RegExp): Span[] => [...s.matchAll(re)].map((m) => ({ at: m.index ?? 0, end: (m.index ?? 0) + m[0].length }));
+
+// A part's make on a line naming the part: the brand nearest the part's word within
+// its own clause, else within its item; else on the next line when that names no
+// part and this line isn't the title (a table's make column often comes out one
+// line down). Null when none.
+function brandOnLines(field: string, lines: string[]): string | null {
+  const own = PART_WORDS[field];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const words = spans(line, own);
+    if (!words.length) continue;
+    const hits = brandHits(field, line);
+    // Where the item ends: another part's word or a joining word; the clause also at a break.
+    const others = spans(line, ANY_PART).filter((p) => line.slice(p.at, p.end).search(own) < 0);
+    const item = [...others, ...spans(line, JOINS)];
+    const clause = [...item, ...spans(line, BREAKS)];
+    for (const w of words) {
+      const hit = nearestBrand(hits, w, clause, line.length) ?? nearestBrand(hits, w, item, line.length);
+      if (hit) return hit;
+    }
+    const next = lines[i + 1] ?? "";
+    const below = TITLE.test(line) || next.search(ANY_PART) >= 0 ? null : brandIn(field, next);
+    if (below) return below;
+  }
+  return null;
+}
+
+// The brand of `hits` nearest the part's word `w`, between the `stops` either side of
+// it (a line `len` long); the longer where two are as near. Null when none.
+function nearestBrand(hits: (Span & { name: string })[], w: Span, stops: Span[], len: number): string | null {
+  const lo = Math.max(0, ...stops.filter((s) => s.end <= w.at).map((s) => s.end));
+  const hi = Math.min(len, ...stops.filter((s) => s.at >= w.end).map((s) => s.at));
+  const gap = (h: Span) => (h.end <= w.at ? w.at - h.end : h.at >= w.end ? h.at - w.end : 0);
+  const near = hits.filter((h) => h.at >= lo && h.end <= hi).sort((a, b) => gap(a) - gap(b) || (b.end - b.at) - (a.end - a.at));
+  return near[0]?.name ?? null;
 }
 
 // ── Electricity bill parser ──────────────────────────────────────────

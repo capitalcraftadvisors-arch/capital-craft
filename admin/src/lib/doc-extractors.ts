@@ -14,21 +14,28 @@ import type { BankStatementFields } from "./bank-statement";
 import type { ProformaFields, EbillFields } from "./loan-docs";
 import type { BillQuoteFields } from "./bill-quote";
 import { INDIA_STATES, STATE_CODES } from "./india-states";
+import { BRAND_MAX, readBrand } from "./creditfair-fields";
 
 const STR = { type: "STRING", nullable: true } as const;
 const NUM = { type: "NUMBER", nullable: true } as const;
+const BOOL = { type: "BOOLEAN", nullable: true } as const;
 const obj = (properties: Record<string, unknown>) => ({ type: "OBJECT", properties });
 const s = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 const n = (v: unknown): number | null => (typeof v === "number" && isFinite(v) ? v : null);
 
 // ── PAN card ────────────────────────────────────────────────────────────────
+// `signed` (pointer 1, 23/12/2026; migration 0166): the cardholder's signature is
+// on the card. The Partner Portal loan chat takes a signed PAN only.
 export async function geminiExtractPan(images: GeminiImage[]): Promise<PanFields | null> {
   const g = await geminiExtract<Partial<PanFields>>({
     images, label: "pan",
-    schema: obj({ pan: STR, name: STR, father_name: STR, dob: STR }),
+    schema: obj({ pan: STR, name: STR, father_name: STR, dob: STR, signed: BOOL }),
     prompt:
       "Read this Indian PAN card. Extract ONLY what is literally printed; if a field is not clearly present, return null — never guess or invent. " +
-      "pan = the 10-character PAN (5 letters, 4 digits, 1 letter). name = the cardholder's name. father_name = the father's name. dob = date of birth exactly as printed.",
+      "pan = the 10-character PAN (5 letters, 4 digits, 1 letter). name = the cardholder's name. father_name = the father's name. dob = date of birth exactly as printed. " +
+      "signed = true when the cardholder's signature is on the card: in the signature area printed on the card, or signed by hand on the card or on this copy or printout. " +
+      "false when the signature area is empty or there is no signature anywhere (an e-PAN printout with no signature is false). " +
+      "null when you can't tell (signature area cut off, blurred or not in the picture).",
   });
   if (!g) return null;
   const pan = (g.pan || "").toUpperCase().replace(/\s/g, "") || null;
@@ -37,6 +44,7 @@ export async function geminiExtractPan(images: GeminiImage[]): Promise<PanFields
     name: s(g.name),
     father_name: s(g.father_name),
     dob: s(g.dob),
+    signed: typeof g.signed === "boolean" ? g.signed : null,
   };
   return f.pan || f.name ? f : null;
 }
@@ -67,10 +75,11 @@ export async function geminiExtractGst(images: GeminiImage[]): Promise<GstResult
 export async function geminiExtractBankStatement(images: GeminiImage[]): Promise<BankStatementFields | null> {
   const g = await geminiExtract<Partial<BankStatementFields>>({
     images, label: "bank",
-    schema: obj({ account_holder: STR, bank_name: STR, account_no: STR, ifsc: STR, account_type: STR, mobile: STR, email: STR }),
+    schema: obj({ account_holder: STR, bank_name: STR, branch: STR, account_no: STR, ifsc: STR, account_type: STR, mobile: STR, email: STR }),
     prompt:
       "Read this Indian bank statement / passbook / cancelled cheque. Extract ONLY what is literally printed; if a field is absent, return null. " +
       "account_holder = the name the account is held in (on a passbook, the value after 'Name'; drop Mr./Mrs./Smt./Shri). bank_name = the bank's name. " +
+      "branch = the branch name as printed (never the branch code, IFSC or address). " +
       "account_no = the number printed next to 'Account No' / 'A/c No' (digits only) — NEVER the CIF / customer ID, MICR, nomination number, cheque number, phone, helpline or toll-free (1800…) numbers. " +
       "ifsc = the 11-character IFSC (4 letters, then 0, then 6 alphanumerics). account_type = Savings or Current if shown. " +
       "mobile = a 10-digit mobile number if shown. email = an email if shown.",
@@ -81,6 +90,7 @@ export async function geminiExtractBankStatement(images: GeminiImage[]): Promise
   const f: BankStatementFields = {
     account_holder: s(g.account_holder),
     bank_name: s(g.bank_name),
+    branch: s(g.branch)?.slice(0, BRAND_MAX) ?? null,
     account_no: (g.account_no || "").replace(/\s/g, "") || null,
     ifsc: isValidIfsc(ifsc) ? ifsc : null,
     account_type: s(g.account_type),
@@ -91,14 +101,20 @@ export async function geminiExtractBankStatement(images: GeminiImage[]): Promise
 }
 
 // ── Proforma invoice / quotation ────────────────────────────────────────────
+// The panel and inverter make too (lib/creditfair-fields readBrand: a list name in
+// the list's spelling); corrected in the loan chats, or left empty with "Add later":
+// a quotation uploaded later fills an empty brand only (complete-step-3).
 export async function geminiExtractProforma(images: GeminiImage[]): Promise<ProformaFields | null> {
-  const g = await geminiExtract<{ total_project_cost?: unknown; project_size?: unknown; project_size_unit?: unknown }>({
+  const g = await geminiExtract<{ total_project_cost?: unknown; project_size?: unknown; project_size_unit?: unknown; panel_brand?: unknown; inverter_brand?: unknown }>({
     images, label: "proforma",
-    schema: obj({ total_project_cost: NUM, project_size: NUM, project_size_unit: STR }),
+    schema: obj({ total_project_cost: NUM, project_size: NUM, project_size_unit: STR, panel_brand: STR, inverter_brand: STR }),
     prompt:
       "Read this solar proforma invoice / quotation. Extract ONLY what is literally printed; if a field is absent, return null. " +
       "total_project_cost = the total project cost in rupees as a plain number (no currency symbol or commas). " +
-      "project_size = the solar system size as a plain number. project_size_unit = 'kw' or 'mw'.",
+      "project_size = the solar system size as a plain number. project_size_unit = 'kw' or 'mw'. " +
+      "panel_brand = the make (brand) of the solar panels / PV modules as printed. " +
+      "inverter_brand = the make (brand) of the inverter as printed. " +
+      "For either brand: never the installer's / EPC's own company name; null when no brand is printed or only a generic make (Tier 1, MNRE approved, equivalent).",
   });
   if (!g) return null;
   const size = n(g.project_size);
@@ -107,6 +123,8 @@ export async function geminiExtractProforma(images: GeminiImage[]): Promise<Prof
     total_project_cost: n(g.total_project_cost),
     project_size: size,
     project_size_unit: unitStr ? (/m/i.test(unitStr) ? "mw" : "kw") : (size != null ? "kw" : null),
+    panel_brand: readBrand("panel_brand", g.panel_brand),
+    inverter_brand: readBrand("inverter_brand", g.inverter_brand),
   };
   return f.total_project_cost != null || f.project_size != null ? f : null;
 }

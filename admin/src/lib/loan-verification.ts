@@ -1,14 +1,15 @@
 // Loan "Checks" panel — pure rules over the loan row the profile already loads
 // (no IO). Each check reads saved fields only and reuses the shared helpers
-// (name-match, loan-roles, dates, doc-validation, loan-doc-checklist), so the
+// (name-match, loan-roles, dates, doc-validation, loan-doc-checklist, id-checks), so the
 // panel costs no extra request. Data we never captured reads "na" (Not on file),
 // never "fail", so the passed/failed count isn't noise.
 
-import { namesLikelySame, nameReadable } from "./name-match";
+import { namesLikelySame, nameReadable, relationOf } from "./name-match";
 import { isBillOwner } from "./loan-roles";
 import { ageRange, parseDob } from "./dates";
 import { isValidAadhaar, isValidIfsc, isValidPan } from "./doc-validation";
-import { loanDocChecklist } from "./loan-doc-checklist";
+import { hasCoapp as coappOnRow, loanDocChecklist } from "./loan-doc-checklist";
+import { billConfirmedText, unsignedPans } from "./id-checks";
 
 export type CheckStatus = "pass" | "partial" | "fail" | "na";
 export type LoanCheck = { key: string; label: string; status: CheckStatus; value: string };
@@ -52,19 +53,32 @@ export function loanChecks(
   const have = docs.filter((d) => d.ok).length;
   add("docs", "Documents", have === docs.length ? "pass" : "fail", `${have}/${docs.length}`);
 
-  // 2. The electricity-bill owner is on the file (applicant, or co-applicant).
+  // 2. The electricity-bill owner is on the file (applicant, or co-applicant): the
+  // Aadhaar or the PAN name matches the bill's. A mismatch the EPC or the team ticked
+  // in a loan chat ("This e-bill is in <name>'s name", 0166) shows who confirmed it.
+  const confirmed = l.ebill_name_confirmed === true;
+  const confirmedBy = billConfirmedText(l.ebill_name_confirmed_by ?? l.created_by);
   if (!String(l.ebill_name ?? "").trim()) add("bill", "Electricity bill owner", "na", "Not on file");
   else if (!nameReadable(l.ebill_name)) add("bill", "Electricity bill owner", "partial", "Unreadable");
-  else if (isBillOwner({ aadhaarName: applicant }, l.ebill_name)) add("bill", "Electricity bill owner", "pass", "Applicant");
-  else if (!hasCoapp) add("bill", "Electricity bill owner", "fail", "No co-applicant");
-  else if (isBillOwner({ aadhaarName: coapp }, l.ebill_name) !== false) add("bill", "Electricity bill owner", "pass", "Co-applicant");
-  else add("bill", "Electricity bill owner", "partial", "Name differs");
+  else if (isBillOwner({ aadhaarName: applicant, panName: l.borrower_name }, l.ebill_name)) add("bill", "Electricity bill owner", "pass", "Applicant");
+  else if (!hasCoapp) add("bill", "Electricity bill owner", confirmed ? "partial" : "fail", confirmed ? confirmedBy : "No co-applicant");
+  else if (isBillOwner({ aadhaarName: coapp, panName: l.coapp_name }, l.ebill_name) !== false) add("bill", "Electricity bill owner", "pass", "Co-applicant");
+  else add("bill", "Electricity bill owner", "partial", confirmed ? confirmedBy : "Name differs");
+
+  // 2b. The PAN cards are signed (read with the PAN, 0166): the applicant's, and the
+  // co-applicant's when there is one. Read before 0166, or unclear: not checked.
+  const unsigned = unsignedPans(l);
+  if (unsigned.length) {
+    const who = unsigned.map((w) => (w === "applicant" ? "applicant" : "co-applicant")).join(", ");
+    add("pan_signed", "PAN signed", "fail", `${who[0].toUpperCase()}${who.slice(1)} not signed`);
+  } else if (l.pan_signed === true && (!coappOnRow(l) || l.coapp_pan_signed === true)) add("pan_signed", "PAN signed", "pass");
+  else add("pan_signed", "PAN signed", "na", "Not checked");
 
   // 3. Father's name on PAN vs S/O on Aadhaar (W/O carries the husband's name).
   const father = String(l.borrower_father_name ?? "").trim();
   const careOf = String(l.aadhaar_care_of ?? "").trim();
   if (!father || !careOf) add("father", "Father's name", "na", "Not on file");
-  else if (/^\s*w\s*\/?\s*o\b/i.test(careOf)) add("father", "Father's name", "partial", "W/O on Aadhaar");
+  else if (relationOf(careOf) === "w") add("father", "Father's name", "partial", "W/O on Aadhaar");
   else add("father", "Father's name", namesLikelySame(father, careOf) ? "pass" : "fail", namesLikelySame(father, careOf) ? "" : "Differs");
 
   // 4. Date of birth on file vs Aadhaar.

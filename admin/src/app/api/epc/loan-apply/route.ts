@@ -21,7 +21,10 @@
 //       stay NULL and remain editable later via the existing admin
 //       step pages (guards removed) or this same record's View/Edit.
 //       The chatbot also sends its applicant / co-applicant decision
-//       (final applicant mobile + PAN, earning, income, reason) —
+//       (final applicant mobile + PAN, earning, income, reason) and the
+//       Credit Fair details (0165: Aadhaar-linked mobile, marital status, work,
+//       house status, brands, bank branch) and the PAN signed flags + the
+//       e-bill name tick (0166, lib/id-checks) —
 //       written only when sent.
 //       A re-submit of a filed loan (an EPC edit) writes ONLY the rows the
 //       Capital Craft team opened (the stored edit_allow grant → its columns,
@@ -43,6 +46,11 @@ import { CONSENT_POLICIES } from "@/lib/loan-labels";
 import { editGrantColumns } from "@/lib/messages";
 import { isOwnLoanPath, replaceDocRow } from "@/lib/loan-docs-server";
 import { LOAN_PATH_COLUMNS } from "@/lib/loan-doc-checklist";
+import { BILL_TICK_BY, ID_CHECK_COLUMNS } from "@/lib/id-checks";
+import {
+  ADDRESS_STATUSES, BRAND_MAX, CF_NEW_COLUMNS, EARNING_WORK, EMPLOYMENT_TYPES, MARITAL_STATUSES, MIN_MONTHLY_INCOME, NAME_MAX,
+  cfClearCols,
+} from "@/lib/creditfair-fields";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -53,6 +61,13 @@ const CHOICES: Record<string, { ok: ReadonlySet<string>; msg: string }> = {
   system_type:         { ok: new Set(["off_grid", "on_grid", "hybrid"]), msg: "Choose a valid system type." },
   plant_use_type:      { ok: new Set(["residential", "commercial"]),     msg: "Choose Residential or Commercial." },
   connection_category: { ok: new Set(["domestic", "non_domestic"]),      msg: "Choose Domestic or Non-domestic." },
+  // The Credit Fair details (0165); the applicant's work is one of the earning types.
+  marital_status:         { ok: new Set<string>(MARITAL_STATUSES), msg: "Choose Married or Single." },
+  coapp_marital_status:   { ok: new Set<string>(MARITAL_STATUSES), msg: "Choose Married or Single." },
+  employment_type:        { ok: new Set<string>(EARNING_WORK),     msg: "Choose a valid work type." },
+  coapp_employment_type:  { ok: new Set<string>(EMPLOYMENT_TYPES), msg: "Choose a valid work type." },
+  install_address_status: { ok: new Set<string>(ADDRESS_STATUSES), msg: "Choose Owned, Parents' house or Rented." },
+  home_address_status:    { ok: new Set<string>(ADDRESS_STATUSES), msg: "Choose Owned, Parents' house or Rented." },
 };
 function choiceError(b: Record<string, unknown>, writes: (col: string) => boolean = () => true): string | null {
   for (const [col, c] of Object.entries(CHOICES)) {
@@ -75,11 +90,16 @@ const OPTIONAL_COL_GROUPS = [
   ["lead_owner_name", "lead_owner_phone"],                                              // 0074 / 0089
   ["applicant_earning", "coapp_earning", "coapp_monthly_income", "coapp_role_reason"],  // 0091
   ["epc_submitted_at"],                                                                 // 0147
+  [...CF_NEW_COLUMNS],                                                                  // 0165
+  [...ID_CHECK_COLUMNS, BILL_TICK_BY],                                                  // 0166
 ];
 // A WRITE naming an unknown column is rejected by PostgREST itself (PGRST204,
 // the message names the column) before Postgres could answer 42703.
 const missingColumn = (e: { code?: string; message?: string } | null, col?: string) =>
   isUndefinedColumn(e?.code === "PGRST204" ? { ...e, code: UNDEFINED_COLUMN } : e, col);
+
+// A text answer, trimmed and capped.
+const capText = (v: unknown, max: number) => strOrNull(v)?.slice(0, max) ?? null;
 
 // Duplicate customer (0127): another EPC already filed a loan for this mobile / PAN
 // → stop, without saying which. Only EPCs with Partner Portal v2 (`v2`, 0133; `demo`
@@ -93,13 +113,14 @@ async function customerCheck(db: SupabaseClient, mobile: string | null, pan: str
 }
 // The stored application the submit phase reads — besides the checks, what an
 // edit keeps (size unit, ROI, state subsidy, consent, Aadhaar numbers), the
-// files whose upload stamps move only with the file, and every *_path column
-// (a sent path is accepted when it's the one on file) (15/12/2026).
+// files whose upload stamps move only with the file, every *_path column
+// (a sent path is accepted when it's the one on file) (15/12/2026), and the work
+// type (a new one clears the team's profession for the old one).
 const SUBMIT_SELECT = [
   "id", "epc_business_id", "current_step", "status", "borrower_mobile", "borrower_email", "plant_use_type",
   "submitted_at", "edit_allow", "attention_status", "consent_at", "roi_percent", "state_subsidy",
   "project_size", "project_size_unit", "total_project_cost", "loan_amount_required", "selected_tenure_years",
-  "aadhaar_number", "coapp_aadhaar_number", ...LOAN_PATH_COLUMNS,
+  "aadhaar_number", "coapp_aadhaar_number", "employment_type", ...LOAN_PATH_COLUMNS,
 ].join(", ");
 type SubmitRow = {
   id: string; epc_business_id: string; current_step: number | null; status: string;
@@ -109,7 +130,7 @@ type SubmitRow = {
   roi_percent: number | null; state_subsidy: number | null;
   project_size: number | null; project_size_unit: string | null; total_project_cost: number | null;
   loan_amount_required: number | null; selected_tenure_years: number | null;
-  aadhaar_number: string | null; coapp_aadhaar_number: string | null;
+  aadhaar_number: string | null; coapp_aadhaar_number: string | null; employment_type: string | null;
 } & Record<(typeof LOAN_PATH_COLUMNS)[number], string | null>;
 // This submit's file differs from the stored one (an upload stamp moves only then).
 const changed = (path: string | null, stored: string | null) => path !== (stored ?? null);
@@ -366,8 +387,43 @@ export async function POST(req: NextRequest) {
       }
       for (const k of ["monthly_income", "coapp_monthly_income"]) {
         const n = numOrNull(b[k]);
-        if (writes(k) && b[k] != null && b[k] !== "" && (n == null || n < 0)) return err("Enter a valid monthly income.", 400);
+        if (writes(k) && b[k] != null && b[k] !== "" && (n == null || n < MIN_MONTHLY_INCOME)) return err("Monthly income must be ₹1,000 or more.", 400);
       }
+      // The Credit Fair details (0165): format only (never required), each checked
+      // when written; the work types, marital and house statuses are in CHOICES.
+      for (const k of ["mobile_aadhaar_linked", "lives_at_install"]) {
+        if (writes(k) && b[k] != null && typeof b[k] !== "boolean") return err("Choose Yes or No.", 400);
+      }
+      const aadhaar_linked_mobile = String(b.aadhaar_linked_mobile ?? "").replace(/\D/g, "") || null;
+      if (writes("aadhaar_linked_mobile") && aadhaar_linked_mobile && !MOBILE_RE.test(aadhaar_linked_mobile)) {
+        return err("Enter a valid 10-digit Aadhaar-linked mobile.", 400);
+      }
+      const cfAnswers: Record<string, unknown> = {
+        mobile_aadhaar_linked:   b.mobile_aadhaar_linked ?? null,
+        aadhaar_linked_mobile,
+        marital_status:          strOrNull(b.marital_status),
+        coapp_marital_status:    strOrNull(b.coapp_marital_status),
+        employment_type:         strOrNull(b.employment_type),
+        organization_name:       capText(b.organization_name, NAME_MAX),
+        coapp_employment_type:   strOrNull(b.coapp_employment_type),
+        coapp_organization_name: capText(b.coapp_organization_name, NAME_MAX),
+        install_address_status:  strOrNull(b.install_address_status),
+        lives_at_install:        b.lives_at_install ?? null,
+        home_address_status:     strOrNull(b.home_address_status),
+        panel_brand:             capText(b.panel_brand, BRAND_MAX),
+        inverter_brand:          capText(b.inverter_brand, BRAND_MAX),
+        bank_branch:             capText(b.bank_branch, BRAND_MAX),
+      };
+      // Written only when sent; an answer that makes another not apply (the
+      // mobile linked to the Aadhaar, living at the site, a non-earning work type)
+      // clears that one, and a new work type clears the team's profession.
+      const cf: Record<string, unknown> = Object.fromEntries(Object.entries(cfAnswers).filter(([k]) => b[k] !== undefined && writes(k)));
+      for (const c of cfClearCols(cf, { employment_type: app.employment_type })) cf[c] = null;
+      // A single applicant: the co-applicant's Credit Fair details go too (update-fields COAPP_CLEAR).
+      if (b.has_coapp === false) {
+        for (const c of ["coapp_marital_status", "coapp_employment_type", "coapp_organization_name", "coapp_monthly_income"]) if (writes(c)) cf[c] = null;
+      }
+      if (cf.employment_type && cf.employment_type !== app.employment_type) { cf.profession = null; cf.profession_other = null; }
 
       // Project / loan / tenure on an edit: coalesced with the stored value (they
       // may be blank on legacy/seeded rows), and the first-submit gates are skipped.
@@ -440,6 +496,11 @@ export async function POST(req: NextRequest) {
       const bank_statement_path = strOrNull(b.bank_statement_path);
       const bank_account_no = String(b.bank_account_no ?? "").replace(/[\s-]/g, "");
       const bank_ifsc = String(b.bank_ifsc ?? "").trim().toUpperCase();
+      // The PAN cards signed + the e-bill name tick (0166): true / false / null as
+      // sent; not sent → not written.
+      const idChecks: Record<string, boolean | string | null> = Object.fromEntries(ID_CHECK_COLUMNS.flatMap((c) => (typeof b[c] === "boolean" || b[c] === null ? [[c, b[c]]] : [])));
+      // A tick sent here was given by the EPC; an untick clears who gave it.
+      if ("ebill_name_confirmed" in idChecks) idChecks[BILL_TICK_BY] = idChecks.ebill_name_confirmed === true ? "epc" : null;
       const full: Record<string, unknown> = {
           // Page 2 — applicant docs
           borrower_pan,
@@ -464,6 +525,7 @@ export async function POST(req: NextRequest) {
           ebill_address_line:     strOrNull(b.ebill_address_line),
           ebill_name:             strOrNull(b.ebill_name),
           bill_on_applicant_name: typeof b.has_coapp === "boolean" ? !b.has_coapp : null,
+          ...idChecks,
           // Page 2 — quotation / proforma + geo-tagged rooftop photo
           proforma_invoice_path,
           ...stampIfNew("proforma_uploaded_at", proforma_invoice_path, app.proforma_invoice_path),
@@ -485,6 +547,8 @@ export async function POST(req: NextRequest) {
           ...(b.coapp_relation          !== undefined ? { coapp_relation } : {}),
           ...(b.coapp_father_name       !== undefined ? { coapp_father_name:       strOrNull(b.coapp_father_name) } : {}),
           ...(b.coapp_aadhaar_face_path !== undefined ? { coapp_aadhaar_face_path: strOrNull(b.coapp_aadhaar_face_path) } : {}),
+          // The Credit Fair details (after the incomes, so a clear wins).
+          ...cf,
           // Page 2 — co-applicant (only when toggled on)
           coapp_pan,
           coapp_name:                  strOrNull(b.coapp_name),

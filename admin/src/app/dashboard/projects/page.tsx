@@ -10,6 +10,7 @@
 //   Flow v3 (Sustera, 0164): one fixed ladder walked one stage at a time, each left
 //   only with its uploads (StageFlow); the details it came with (from the
 //   customer's quotation) show as a summary with "Edit".
+//   Its notes (0169): Enter saves a note at once; every note is kept under the box (NotesBox), read with the stage moves.
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -17,6 +18,7 @@ import { NAVY, SectionGate } from "@/components/partner/PartnerShell";
 import ProjectMoney from "@/components/partner/ProjectMoney";
 import ProjectDocuments from "@/components/partner/ProjectDocuments";
 import ProjectInvoices from "@/components/partner/ProjectInvoices";
+import NotesBox from "@/components/partner/NotesBox";
 import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
 import Modal, { FULL_PANEL, OVERLAY } from "@/components/ui/Modal";
 import { input, decimal, digits, downloadQuotation, Field } from "@/components/quotation/form-kit";
@@ -29,6 +31,7 @@ import { getBusiness } from "@/lib/auth";
 import { canManageOrg, canRemoveAny, canWork, hasModule, isSiteStaff, portalV2, seesAll } from "@/lib/epc-roles";
 import { fetchMembers, type MemberRow } from "@/lib/members";
 import { fmtDate } from "@/lib/dates";
+import { noteLines, type NoteEntry } from "@/lib/notes-log";
 import { fmtRupees } from "@/lib/money";
 import { MOBILE_RE } from "@/lib/validators";
 import { askConfirm } from "@/lib/confirm";
@@ -37,7 +40,7 @@ import {
   addVaultDoc, fetchVault, keepVault, removeVaultDoc, withPhotos, type PhotoKind, type ProjectDocCategory, type VaultFile,
 } from "@/lib/project-docs";
 import {
-  fetchProjects, fetchHistory, saveProject, saveSiteFields, setStage, deleteProject, fetchPhotos, addPhoto, removePhoto,
+  fetchProjects, fetchHistory, saveProject, saveSiteFields, addProjectNote, MoneyNotSaved, setStage, deleteProject, fetchPhotos, addPhoto, removePhoto,
   stagesOf, needsPhotos, daysInStage, phaseOf, projectName, stageLabel, PROJECT_STAGES, STAGES_V3, STAGE_LABEL, PAYMENT_MODES, PAYMENT_LABEL, PHOTOS_NEEDED,
   type ProjectRow, type ProjectStage, type ProjectPhase, type PaymentMode, type Photo, type StageMove,
 } from "@/lib/projects";
@@ -189,6 +192,11 @@ function Projects() {
         <ProjectEditor project={open === "new" ? null : open} v3={v3} discoms={discoms} crew={crew} assign={assign} site={site}
           canEdit={work} canDelete={canRemoveAny(me)} loans={hasModule(me, "loans")} quotes={hasModule(me, "quotes")} onGo={(href) => router.push(href)}
           onSaved={(r, isNew) => { if (isNew) setRows([r, ...rows]); else replace(r); setOpen(r); }}
+          // Flow v3: a note saved with Enter (0169): only its latest note changes (a stage move may land first).
+          onNoted={(id, notes) => {
+            setRows((all) => (all ? all.map((x) => (x.id === id ? { ...x, notes } : x)) : all));
+            setOpen((o) => (o && o !== "new" && o.id === id ? { ...o, notes } : o));
+          }}
           onDeleted={(id) => { setRows(rows.filter((x) => x.id !== id)); setOpen(null); dropOpen(); }}
           onClose={() => { setOpen(null); dropOpen(); }} />
       )}
@@ -214,7 +222,7 @@ function detailText(p: ProjectRow, k: DetailKey): string {
   return p[k]?.trim() ?? "";
 }
 
-function ProjectEditor({ project, v3, discoms, crew, assign, site, canEdit, canDelete, loans, quotes, onGo, onSaved, onDeleted, onClose }: {
+function ProjectEditor({ project, v3, discoms, crew, assign, site, canEdit, canDelete, loans, quotes, onGo, onSaved, onNoted, onDeleted, onClose }: {
   project: ProjectRow | null; v3: boolean; discoms: string[]; crew: MemberRow[]; assign: boolean; site: boolean;
   canEdit: boolean;   // details (Owner / Admin / Sales)
   canDelete: boolean; // Owner / Admin
@@ -222,18 +230,22 @@ function ProjectEditor({ project, v3, discoms, crew, assign, site, canEdit, canD
   quotes: boolean;    // the customer's quotation documents (the Quotations feature)
   onGo: (href: string) => void;
   onSaved: (r: ProjectRow, isNew: boolean) => void; onDeleted: (id: string) => void; onClose: () => void;
+  onNoted: (id: string, notes: string | null) => void; // flow v3: a note saved with Enter (its latest note)
 }) {
   const p = project;
   const [d, setD] = useState<Draft>(() => ({
     customer_name: p?.customer_name ?? "", mobile: p?.mobile ?? "", k_number: p?.k_number ?? "", discom: p?.discom ?? "", city: p?.city ?? "",
     kw: p?.kw != null ? String(p.kw) : "", project_cost: p?.project_cost != null ? String(p.project_cost) : "",
-    payment_mode: p?.payment_mode ?? "cash", site_member_id: p?.site_member_id ?? "", notes: p?.notes ?? "", design_url: p?.design_url ?? "",
+    payment_mode: p?.payment_mode ?? "cash", site_member_id: p?.site_member_id ?? "",
+    notes: v3 ? "" : p?.notes ?? "", // flow v3: the box for a new note
+    design_url: p?.design_url ?? "",
   }));
   const [photos, setPhotos] = useState<Photo[] | null>(null);
   const [photosFailed, setPhotosFailed] = useState(false);
   const [vault, setVault] = useState<VaultFile[] | null>(null); // the document vault (ProjectDocuments + the stage slots)
   const [vaultFailed, setVaultFailed] = useState(false);
   const [history, setHistory] = useState<StageMove[]>([]);
+  const [noteLog, setNoteLog] = useState<NoteEntry[] | null | undefined>(undefined); // flow v3's notes (0169); undefined = not read yet
   const [editing, setEditing] = useState(false); // flow v3: the known details as fields
   const [busy, setBusy] = useState<string | null>(null); // what is saving: "save" | "move" | "photo:<kind>" | "doc:<category>" | "dl:<doc>" | …
   const [error, setError] = useState<string | null>(null);
@@ -249,7 +261,8 @@ function ProjectEditor({ project, v3, discoms, crew, assign, site, canEdit, canD
     if (!id) return;
     fetchPhotos(id).then(setPhotos, () => setPhotosFailed(true));
     fetchVault(id).then(setVault, () => setVaultFailed(true));
-    void fetchHistory(id).then(setHistory);
+    // A note saved before this read answers already brought the newer notes.
+    void fetchHistory(id).then((h) => { setHistory(h.moves); setNoteLog((n) => (n === undefined ? h.notes : n)); });
   }, [id]);
   // The tab's copy of the vault follows every change made here.
   useEffect(() => { if (id && vault) keepVault(id, vault); }, [id, vault]);
@@ -260,25 +273,58 @@ function ProjectEditor({ project, v3, discoms, crew, assign, site, canEdit, canD
   const next = p && at >= 0 && at < stages.length - 1 ? stages[at + 1] : null;
   const label = (s: ProjectStage) => stageLabel(s, v3);
 
-  async function run(key: string, fn: () => Promise<void>) {
+  async function run(key: string, fn: () => Promise<void>): Promise<boolean> {
     setBusy(key); setError(null);
-    try { await fn(); } catch (e) { setError((e as Error).message || "Something went wrong."); } finally { setBusy(null); }
+    try { await fn(); return true; } catch (e) { setError((e as Error).message || "Something went wrong."); return false; } finally { setBusy(null); }
   }
 
-  const save = () => run("save", async () => {
-    if (site && p) { onSaved(await saveSiteFields(p.id, { notes: d.notes, ...(v3 ? { design_url: d.design_url } : {}) }), false); notify.success(v3 ? "Project saved" : "Notes saved"); return; }
-    if (d.mobile && !MOBILE_RE.test(d.mobile)) throw new Error("Enter a valid 10-digit mobile.");
-    const saved = await saveProject(p?.id ?? null, {
-      customer_name: d.customer_name || null, mobile: d.mobile || null, k_number: d.k_number || null, discom: d.discom || null, city: d.city || null,
-      kw: d.kw ? Number(d.kw) : null, project_cost: d.project_cost ? Number(d.project_cost) : null,
-      payment_mode: d.payment_mode, notes: d.notes || null,
-      site_member_id: assign ? d.site_member_id || null : p?.site_member_id ?? null,
-      ...(v3 && p ? { design_url: d.design_url } : {}),
-    }, p);
-    onSaved(saved, !p);
-    setEditing(false);
-    notify.success(p ? "Project saved" : "Project added");
-  });
+  // Flow v3 adds the box's note (`note`, else what is typed) with the save, in the same request (0169).
+  // The box keeps anything typed while it saved.
+  const tookNote = (r: ProjectRow, sent: string) => {
+    if (r.notes_log === undefined) return;
+    setNoteLog(r.notes_log);
+    setD((x) => (x.notes.trim() === sent ? { ...x, notes: "" } : x));
+  };
+  // Resolves true once the project and its note are saved (its money may still have failed: the footer says so).
+  const save = async (note: string = d.notes): Promise<boolean> => {
+    let wrote = false;
+    const ok = await run("save", async () => {
+      const sent = v3 ? note.trim() : "";
+      const add = sent ? { note_add: sent } : {};
+      if (site && p) {
+        const r = await saveSiteFields(p.id, v3 ? { ...add, design_url: d.design_url } : { notes: d.notes });
+        tookNote(r, sent); onSaved(r, false); notify.success(v3 ? "Project saved" : "Notes saved"); return;
+      }
+      if (d.mobile && !MOBILE_RE.test(d.mobile)) throw new Error("Enter a valid 10-digit mobile.");
+      const saved = await saveProject(p?.id ?? null, {
+        customer_name: d.customer_name || null, mobile: d.mobile || null, k_number: d.k_number || null, discom: d.discom || null, city: d.city || null,
+        kw: d.kw ? Number(d.kw) : null, project_cost: d.project_cost ? Number(d.project_cost) : null,
+        payment_mode: d.payment_mode, ...(v3 ? add : { notes: d.notes || null }),
+        site_member_id: assign ? d.site_member_id || null : p?.site_member_id ?? null,
+        ...(v3 && p ? { design_url: d.design_url } : {}),
+      }, p).catch((e: unknown) => {
+        // The project and its note are saved, its money isn't: the window holds the project, so a retry updates it.
+        if (e instanceof MoneyNotSaved) { wrote = true; tookNote(e.saved, sent); onSaved(e.saved, !p); }
+        throw e;
+      });
+      tookNote(saved, sent);
+      onSaved(saved, !p);
+      setEditing(false);
+      notify.success(p ? "Project saved" : "Project added");
+    });
+    return ok || wrote;
+  };
+
+  // Flow v3: Enter in Notes (0169): the note alone, straight away (a new project: saved with it).
+  // Not while the window's Save runs: it is already adding what is in the box.
+  const addNote = async (text: string): Promise<boolean> => {
+    if (busy === "save") return false;
+    if (!p) return save(text);
+    const r = await addProjectNote(p.id, text);
+    setNoteLog(r.notes_log);
+    onNoted(p.id, r.notes);
+    return true;
+  };
 
   // A stage move: the history gets it here (no re-read); leaving Design takes the typed link along.
   const move = (s: ProjectStage) => run("move", async () => {
@@ -374,8 +420,6 @@ function ProjectEditor({ project, v3, discoms, crew, assign, site, canEdit, canD
       {keys.filter(([k]) => asField(k)).map(([k, l]) => <Field key={k} l={l}>{control(k)}</Field>)}
       {canEdit && <Field l="Mode of payment">{paymentSelect}</Field>}
       {assign && !crewKnown && <Field l="Site staff">{crewSelect}</Field>}
-      {work && <div className="sm:col-span-2"><Field l="Notes"><textarea className={input + " min-h-[70px]"} value={d.notes} onChange={(e) => set("notes", e.target.value)} /></Field></div>}
-      {!work && p?.notes && <p className="sm:col-span-2 text-[13px] text-text whitespace-pre-line">{p.notes}</p>}
     </fieldset>
   ) : (
     <fieldset disabled={working} className="grid sm:grid-cols-2 gap-3">
@@ -396,7 +440,7 @@ function ProjectEditor({ project, v3, discoms, crew, assign, site, canEdit, canD
         <div id={titleId} className="text-[17px] font-display font-bold text-cc-ink truncate min-w-0">{p ? projectName(p) : "New project"}</div>
         <div className="ml-auto flex items-center gap-3 shrink-0">
           {p?.application_id && loans && (
-            <button type="button" onClick={() => onGo(`/dashboard/${p.application_id}`)} className="text-[13px] font-semibold text-navy hover:underline">Open loan</button>
+            <button type="button" onClick={() => onGo(`/dashboard/${p.application_id}?from=projects`)} className="text-[13px] font-semibold text-navy hover:underline">Open loan</button>
           )}
           <button type="button" onClick={onClose} disabled={working} aria-label="Close"
             className="w-9 h-9 -mr-2 rounded-full grid place-items-center text-[24px] leading-none text-text-mid hover:bg-bg-soft disabled:opacity-60">×</button>
@@ -478,6 +522,10 @@ function ProjectEditor({ project, v3, discoms, crew, assign, site, canEdit, canD
             </div>
           )}
           {details}
+          {v3 && (
+            <NotesBox className="mt-3" lines={noteLog === undefined ? [] : noteLines(noteLog, p?.notes)} value={d.notes}
+              onChange={(v) => set("notes", v)} onSave={addNote} readOnly={!work} />
+          )}
           {history.length > 0 && (
             <div className="mt-5">
               <div className="text-[12.5px] font-medium text-text-mid mb-1.5">History</div>

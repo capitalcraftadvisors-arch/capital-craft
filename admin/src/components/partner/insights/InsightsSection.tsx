@@ -3,12 +3,12 @@
 // Business Insights — the Partner Portal's analytics pages (Ultra plan): Lead
 // conversion, Quotation, Project and Financing insights. Every page reads the same
 // epc_insights figures (lib/insights, one small read per period, kept in the tab).
-// Flow v3 (Sustera): a lead's last step is Quotation sent, so its conversion is to
-// quotations and there is no Won; its projects walk its own 7 stages.
+// Flow v3 (Sustera): conversion is to a quotation (Quotation sent or won); its projects
+// walk its own 7 stages.
 
 import { useEffect, useState, type ReactNode } from "react";
 import { fetchInsights, insightsPeriod, monthLabel, pct, setInsightsPeriod, type Insights, type InsightsPeriod } from "@/lib/insights";
-import { LEAD_STATUSES, LEAD_STATUSES_V3, LEAD_STATUS_LABEL, LEAD_SOURCE_LABEL, type LeadSource, type LeadStatus } from "@/lib/leads";
+import { LEAD_STATUSES, LEAD_STATUSES_V3, leadStatusLabel, LEAD_SOURCE_LABEL, type LeadSource, type LeadStatus } from "@/lib/leads";
 import { QUOTE_STATUSES, QUOTE_STATUS_LABEL } from "@/lib/quotes";
 import { PROJECT_STAGES, STAGES_V3, stageLabel, PAYMENT_MODES, PAYMENT_LABEL } from "@/lib/projects";
 import { OUTCOME_LABEL } from "@/lib/loan-status";
@@ -82,24 +82,26 @@ function Leads({ d, v3 }: { d: Insights; v3: boolean }) {
   const l = d.leads;
   const count = (s: LeadStatus) => l.status[s] ?? 0; // follow_up is absent from figures read before 0164
   const open = count("new") + count("contacted") + count("follow_up") + count("quoted");
-  // The last step: Won, or for flow v3 Quotation sent.
+  // The step its bar marks: Won, or for flow v3 Quotation sent.
   const done: LeadStatus = v3 ? "quoted" : "won";
   const statusColor: Partial<Record<LeadStatus, string>> = { [done]: SLOT[5], lost: NEUTRAL };
+  // Conversion: Won, or for flow v3 a quotation made (Quotation sent or won).
+  const reached = v3 ? count("quoted") + count("won") : count("won");
   const keyed = (rows: { key: string | null; total: number; won: number }[], name: (k: string | null) => string) =>
     rows.map((r) => ({ label: name(r.key), value: r.total, figure: n(r.total), note: v3 ? undefined : `${pct(r.won, r.total) ?? "0%"} won` }));
   return (
     <>
       <KpiRow>
         <KpiTile icon="people" label="Leads" value={n(l.total)} sub={`${n(open)} open`} />
-        <KpiTile icon="trophy" label="Conversion" value={pct(count(done), l.total) ?? "—"}
-          sub={v3 ? `${n(count(done))} quoted` : `${n(l.status.won)} won · ${rupeesShort(l.won_value)}`} />
+        <KpiTile icon="trophy" label="Conversion" value={pct(reached, l.total) ?? "—"}
+          sub={v3 ? `${n(reached)} quoted` : `${n(l.status.won)} won · ${rupeesShort(l.won_value)}`} />
         <KpiTile icon="rupee" label="Open pipeline" value={rupeesShort(l.pipeline_value)} sub={`${n(open)} leads`} />
         <KpiTile icon="bell" label="Follow-ups due" value={n(l.followups_due)} warn={l.followups_due > 0} />
       </KpiRow>
       <Grid>
         <Panel title="Lead pipeline">
           <RankBars rows={(v3 ? LEAD_STATUSES_V3 : LEAD_STATUSES).map((s) => ({
-            label: LEAD_STATUS_LABEL[s], value: count(s), figure: n(count(s)), note: pct(count(s), l.total) ?? undefined, color: statusColor[s],
+            label: leadStatusLabel(s, v3), value: count(s), figure: n(count(s)), note: pct(count(s), l.total) ?? undefined, color: statusColor[s],
           }))} />
         </Panel>
         <Panel title="Leads by month">

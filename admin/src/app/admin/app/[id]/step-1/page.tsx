@@ -12,7 +12,8 @@
 //
 // Flow ends by PATCHing /api/admin/loan-app/[id]/complete-step-1,
 // which records consent, fires the WhatsApp stub, and advances
-// current_step to 2. Client then routes to /admin/app/[id]/step-2.
+// current_step to 2. Client then routes to /admin/app/[id]/step-2 (or to
+// the step picked on the tracker, after the same save).
 //
 // The page frame, section cards, choice cards, consent row and the pincode
 // lookup come from the shared loan-form kit (components/loan-form).
@@ -30,10 +31,11 @@ import { authHeaders } from "@/lib/auth";
 import { extractPan } from "@/lib/ocr";
 import { EMAIL_RE, MOBILE_RE, PAN_RE, PINCODE_RE } from "@/lib/validators";
 import { aadhaarFaceCountsAsPhoto } from "@/lib/applicant-photo";
+import { PAN_UNSIGNED_TEAM } from "@/lib/id-checks";
 import {
-  StepHeader, StepLoading, StepNotFound, StepTitle,
+  StepHeader, StepLoading, StepNotFound, StepTitle, StepTracker,
   FormSection, H18, FIELD_LABEL, ErrorBox, GreenPill, CheckRow, PolicyLink,
-  SystemChoice, PlantUseChoice, INCOMPLETE_NOTE, PincodeFields, usePincode, nextStepPath,
+  SystemChoice, PlantUseChoice, INCOMPLETE_NOTE, PincodeFields, usePincode, nextStepPath, stepPath,
 } from "@/components/loan-form";
 
 // The five policy keys recorded in the consent legal breadcrumb. The
@@ -97,6 +99,12 @@ function Inner() {
   // Father's name — read from the PAN OCR, editable. Persisted to
   // borrower_father_name (migration 0050).
   const [panFatherName, setPanFatherName] = useState("");
+  // The PAN card carries the holder's signature (read with the PAN; migration
+  // 0166). null = not read / can't tell; undefined = the column isn't there yet,
+  // so the save leaves it out (an upload keeps it so). An unsigned card is shown,
+  // never blocked. While a new card is read, nothing saves (Next and the steps wait).
+  const [panSigned, setPanSigned] = useState<boolean | null | undefined>(undefined);
+  const [panReading, setPanReading] = useState(false);
   // Applicant passport-size photo (registration step only).
   const [photoUploaded, setPhotoUploaded] = useState(false);
   const [photoPath, setPhotoPath]         = useState<string | null>(null);
@@ -129,14 +137,19 @@ function Inner() {
         "install_pincode, install_state, install_district, install_city, " +
         "borrower_mobile, borrower_email, borrower_pan, borrower_father_name, system_type, plant_use_type, consent_at, customer_photo_path, created_at, aadhaar_face_path";
       const q = (cols: string) => supabase().from("epc_applications").select(cols).eq("id", params.id).maybeSingle();
-      // lead_owner_name lands with migration 0074 — until the column exists in
-      // prod (42703 = undefined column), load the step without it.
-      let res = await q(`${STEP1_COLS}, lead_owner_name`);
-      if (res.error?.code === "42703") res = await q(STEP1_COLS);
+      // Newer columns, newest last: lead_owner_name (0074), pan_signed (0166). A
+      // database without one (42703 = undefined column) loads the step without
+      // it, keeping the older ones (one request when every column is there).
+      const OPTIONAL = ["lead_owner_name", "pan_signed"];
+      let res = await q([STEP1_COLS, ...OPTIONAL].join(", "));
+      for (let n = OPTIONAL.length - 1; n >= 0 && res.error?.code === "42703"; n--) {
+        res = await q([STEP1_COLS, ...OPTIONAL.slice(0, n)].join(", "));
+      }
       const la = res.data;
       if (!la) { setLoading(false); return; }
       const row = la as unknown as Loan & Record<string, any>;
       setLoan(row);
+      if ("pan_signed" in row) setPanSigned(typeof row.pan_signed === "boolean" ? row.pan_signed : null);
       // Prefill from prior save (edit / resume pass).
       if (row.install_pincode)  setPin(row.install_pincode);
       if (row.install_state)    setState(row.install_state);
@@ -194,6 +207,10 @@ function Inner() {
   // Number input — admin can always correct or type manually.
   async function onPanUploaded(info: { file: File }) {
     setPanUploaded(true);
+    setPanReading(true);
+    // A new card: the old card's answer goes (kept out when the column isn't there).
+    const signedAs = (v: boolean | null) => setPanSigned((p) => (p === undefined ? undefined : v));
+    signedAs(null);
     try {
       const r = await extractPan(info.file);
       if (r.ok && r.pan && !panNumber) {
@@ -202,8 +219,12 @@ function Inner() {
       if (r.ok && r.father_name && !panFatherName) {
         setPanFatherName(r.father_name);
       }
+      // Every new card is read for its signature (the old answer was the old card's).
+      signedAs(r.ok ? r.signed ?? null : null);
     } catch {
       // OCR silent-fail is fine — admin fills the PAN box manually.
+    } finally {
+      setPanReading(false);
     }
   }
 
@@ -228,9 +249,10 @@ function Inner() {
     consented &&
     !sending;
 
-  async function send() {
+  // Saves the step, then opens step `to` (a tracker step) or the next one.
+  async function send(to?: number) {
     // Admin-only flow: never block on missing fields — save whatever's there.
-    if (!loan) return;
+    if (!loan || sending || panReading) return;
     setSending(true);
     setSendError(null);
     try {
@@ -250,7 +272,9 @@ function Inner() {
           customer_photo_path: photoPath,
           system_type:      systemType,
           plant_use_type:   plantUse,
-          consent_policies: CONSENT_KEYS,
+          // Consent only when ticked: a tracker click saves without the Next checks.
+          consent_policies: consented ? CONSENT_KEYS : [],
+          pan_signed:       panSigned, // undefined (no column yet) is left out
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -259,8 +283,8 @@ function Inner() {
         setSending(false);
         return;
       }
-      // Came here via a Step-6 "Edit" link? Go back to the review.
-      router.push(nextStepPath(loan.id, "step-2"));
+      // A tracker step; else Next (back to the review when opened from its "Edit").
+      router.push(to ? stepPath(loan.id, to) : nextStepPath(loan.id, "step-2"));
     } catch (e) {
       setSendError((e as Error)?.message || "Network error.");
       setSending(false);
@@ -282,6 +306,12 @@ function Inner() {
           consent. All fields on this page are editable — OCR-detected values are
           prefilled but you can correct anything before saving.
         </StepTitle>
+
+        <StepTracker
+          loan={{ id: loan.id, created_at: loan.created_at ?? null, current_step: loan.current_step, epc_business: epc ? { ...epc, epc_display_id: null } : null }}
+          step={1}
+          onStep={panReading ? undefined : (t) => void send(t)}
+        />
 
         {/* EPC banner */}
         <Card className="p-4 flex items-center justify-between flex-wrap gap-3 bg-[#f0faf5] border-cc-line">
@@ -406,6 +436,7 @@ function Inner() {
               onUploaded={(info) => void onPanUploaded(info)}
               hint="Photo, scan, or PDF."
             />
+            {panSigned === false && <p className="mt-2 text-[12.5px] font-medium text-red-600">{PAN_UNSIGNED_TEAM}</p>}
           </div>
 
           {/* Proper editable PAN Number field — prefilled from OCR when detected. */}
@@ -519,9 +550,9 @@ function Inner() {
             <Button
               type="button"
               variant="primary"
-              onClick={send}
+              onClick={() => void send()}
               loading={sending}
-              disabled={sending}
+              disabled={sending || panReading}
             >
               Next
             </Button>

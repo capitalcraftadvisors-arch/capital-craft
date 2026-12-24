@@ -14,12 +14,10 @@
 //     60 s to answer (CF_RELAY_TIMEOUT_MS; the laptop waits longer). Never logs a
 //     body, a header or the query.
 
-import { CF_ENDPOINTS, CF_RELAY_KEY_HEADER, sameSecret, type CfEndpoint } from "./creditfair";
+import { CF_ENDPOINTS, CF_RELAY_KEY_HEADER, CF_UAT_BASE, sameSecret, type CfEndpoint } from "./creditfair";
 
-export { CF_RELAY_TIMEOUT_MS } from "./creditfair";
-
-/** Credit Fair's UAT, the only place the relay sends to. */
-export const CF_UAT_BASE = "https://mconnectuat.creditfair.in";
+// CF_UAT_BASE: Credit Fair's UAT, the only place the relay sends to.
+export { CF_RELAY_TIMEOUT_MS, CF_UAT_BASE } from "./creditfair";
 /** The env var holding the relay key on the server. */
 export const CF_RELAY_KEY_ENV = "CREDITFAIR_RELAY_KEY";
 /** The largest body passed on (a document upload is base64 inside the JSON). */

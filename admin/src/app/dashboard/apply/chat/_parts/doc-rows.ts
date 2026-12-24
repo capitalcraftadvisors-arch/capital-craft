@@ -3,6 +3,7 @@
 
 import type { Form } from "@/components/chat/types";
 import { nameReadable } from "@/lib/name-match";
+import { BANK_DOC_LABEL } from "@/lib/loan-labels";
 import { locateUpload, LOCATION_OFF_MSG } from "@/components/GeoOfficeUpload";
 import { billName } from "./roles";
 
@@ -18,7 +19,7 @@ export const APPLICANT_ROWS: Row[] = [
   { slot: "ebill", label: "Electricity bill", unit: "ebill", parts: ["ebill"], lastOfUnit: true },
   { slot: "rooftop", label: "Rooftop photo", unit: "rooftop", parts: ["rooftop"], lastOfUnit: true },
   { slot: "selfie", label: "Applicant photo", unit: "selfie", parts: ["selfie"], lastOfUnit: true },
-  { slot: "bank", label: "Bank statement", unit: "bank", parts: ["bank"], lastOfUnit: true },
+  { slot: "bank", label: BANK_DOC_LABEL, unit: "bank", parts: ["bank"], lastOfUnit: true },
 ];
 export const COAPP_ROWS: Row[] = [
   { slot: "coapp_aadhaar_front", label: "Co-applicant Aadhaar — front", unit: "coapp_aadhaar", parts: ["coapp_aadhaar_front", "coapp_aadhaar_back"] },
@@ -49,7 +50,7 @@ export function secondRows(f: Form): Row[] {
 export function finalRows(f: Form): Row[] {
   const whose = f.borrower_name ? `${f.borrower_name}'s` : "Applicant's";
   return APPLICANT_ROWS.filter((r) => r.unit === "selfie" || r.unit === "bank")
-    .map((r) => ({ ...r, label: `${whose} ${r.unit === "selfie" ? "photo" : "bank statement"}` }));
+    .map((r) => ({ ...r, label: `${whose} ${r.unit === "selfie" ? "photo" : "bank statement / cheque / passbook photo"}` }));
 }
 
 // A commercial site's rooftop photos must carry their location — GPS in the
@@ -76,12 +77,17 @@ const panNameField = (f: Form, read: string, onFile: string) => (!(onFile in f) 
 // The project size's unit as read from the quotation or chosen by the EPC — kW
 // unless it's MW (15/12/2026 — always labelled kW, so an MW size was saved as kW).
 export const sizeUnitLabel = (f: Form) => (f.project_size_unit === "mw" ? "MW" : "kW");
-// Editable read-out fields shown under a unit once read.
-export const UNIT_FIELDS: Partial<Record<Unit, (f: Form) => { label: string; field: string }[]>> = {
+// Editable read-out fields shown under a unit once read. The quotation's panel and
+// inverter brand are confirmed or changed again in the brand questions after it, so
+// an empty one isn't "not found" (optional).
+export const UNIT_FIELDS: Partial<Record<Unit, (f: Form) => { label: string; field: string; optional?: boolean }[]>> = {
   aadhaar: () => [{ label: "Name", field: "aadhaar_name" }, { label: "DOB", field: "aadhaar_dob" }, { label: "Aadhaar", field: "aadhaar_number" }, { label: "Address", field: "aadhaar_address" }],
   pan: (f) => [{ label: "PAN", field: "borrower_pan" }, { label: "Name", field: panNameField(f, "_pan_name", "borrower_name") }, { label: "Father", field: "borrower_father_name" }],
   ebill: () => [{ label: "Monthly bill (₹)", field: "monthly_bill_amount" }, { label: "DISCOM", field: "discom_name" }, { label: "Bill name", field: "ebill_name" }],
   coapp_aadhaar: () => [{ label: "Name", field: "coapp_aadhaar_name" }, { label: "DOB", field: "coapp_aadhaar_dob" }, { label: "Aadhaar", field: "coapp_aadhaar_number" }],
   coapp_pan: (f) => [{ label: "PAN", field: "coapp_pan" }, { label: "Name", field: panNameField(f, "_coapp_pan_name", "coapp_name") }, { label: "Father", field: "coapp_father_name" }],
-  quotation: (f) => [{ label: `Project size (${sizeUnitLabel(f)})`, field: "project_size" }, { label: "Total project cost (₹)", field: "total_project_cost" }],
+  quotation: (f) => [
+    { label: `Project size (${sizeUnitLabel(f)})`, field: "project_size" }, { label: "Total project cost (₹)", field: "total_project_cost" },
+    { label: "Panel brand", field: "panel_brand", optional: true }, { label: "Inverter brand", field: "inverter_brand", optional: true },
+  ],
 };

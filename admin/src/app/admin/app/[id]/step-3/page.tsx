@@ -7,6 +7,7 @@
 //   b. Document upload — Proforma + E-bill (mandatory)
 //         · Each upload triggers OCR via /api/admin/loan-app/[id]/extract-loan-docs
 //         · On success we prefill downstream sections with OCR values
+//         · The quotation's panel / inverter brand is saved into an empty brand only
 //   c. Project & Loan Details — size + unit, cost, loan amount
 //         · Inline validation: loan ≤ cost
 //   d. Project Summary — read-only computed card
@@ -31,11 +32,12 @@ import { signLoanPath } from "@/lib/storage";
 import { MOBILE_RE, EMAIL_RE, PAN_RE, PINCODE_RE, AADHAAR_RE } from "@/lib/validators";
 import { INDIA_STATES } from "@/lib/india-states";
 import { amountInput, numberInput, fmtRupees, fmtRupeesExact } from "@/lib/money";
+import { maskedAadhaar } from "@/lib/aadhaar-mask";
 import LoanShareChips from "@/components/LoanShareChips";
 import {
   StepHeader, StepLoading, StepNotFound, StepTracker, StepTitle, StepNav,
   FormSection, H16_GREEN, FIELD_LABEL, ErrorBox,
-  EPC_JOIN, INCOMPLETE_NOTE, postLoanFiles, fetchPincode, saveStep, nextStepPath, type EpcNames,
+  EPC_JOIN, INCOMPLETE_NOTE, postLoanFiles, fetchPincode, saveStep, nextStepPath, stepPath, type EpcNames,
 } from "@/components/loan-form";
 import { DocSlot, OwnershipTile, SummaryRow, type DocState } from "./_parts/tiles";
 import CoappSection, { EMPTY_COAPP, useCoappUploads, type Coapp } from "./_parts/CoappSection";
@@ -78,6 +80,10 @@ function Inner() {
   const [proformaUploading, setProformaUploading] = useState(false);
   const [ebillUploading,    setEbillUploading]    = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  // The panel / inverter brand read from a quotation uploaded here. The save
+  // sends them and the server fills only a brand still empty (a quotation made
+  // after the application was filed); a brand already set is never changed.
+  const [readBrands, setReadBrands] = useState<{ panel_brand: string; inverter_brand: string } | null>(null);
 
   // Project + loan
   const [projectSize,    setProjectSize]    = useState<string>("");
@@ -103,6 +109,9 @@ function Inner() {
   const [pincodeBusy,    setPincodeBusy]    = useState(false);
   const [pincodeError,   setPincodeError]   = useState<string | null>(null);
   const [ebillName,      setEbillName]      = useState<string>("");
+  // A new e-bill uploaded or its name edited here: the save clears the chats' e-bill
+  // name tick (it confirmed the bill and name it was given for; 0166).
+  const [billTouched,    setBillTouched]    = useState(false);
 
   // Rooftop photo — geo-tagged: FileUpload with captureGps, plus the device
   // location read once the upload lands (saved to rooftop_photo_gps).
@@ -133,9 +142,9 @@ function Inner() {
           "monthly_bill_amount, discom_name, ca_number, ebill_address_line, ebill_name, " +
           "bill_on_applicant_name, " +
           "coapp_pan, coapp_name, coapp_father_name, coapp_dob, coapp_relation, " +
-          "coapp_mobile, coapp_email, coapp_pan_path, " +
-          "coapp_aadhaar_name, coapp_aadhaar_dob, coapp_aadhaar_gender, coapp_aadhaar_number, " +
-          "coapp_aadhaar_care_of, coapp_aadhaar_address, coapp_aadhaar_front_path, coapp_aadhaar_back_path, " +
+          "coapp_mobile, coapp_email, coapp_pan_path, coapp_pan_signed, " +
+          "coapp_aadhaar_name, coapp_aadhaar_dob, coapp_aadhaar_gender, coapp_aadhaar_number, coapp_aadhaar_number_masked, " +
+          "coapp_aadhaar_care_of, coapp_aadhaar_address, coapp_aadhaar_front_path, coapp_aadhaar_back_path, coapp_aadhaar_face_path, " +
           EPC_JOIN,
         )
         .eq("id", params.id)
@@ -212,14 +221,18 @@ function Inner() {
             pan_path:        l.coapp_pan_path ?? null,
             pan_uploaded_at: null, // no PAN upload time is stored for the co-applicant
             pan_signed_url:  coappPanU,
+            pan_signed:      typeof l.coapp_pan_signed === "boolean" ? l.coapp_pan_signed : null,
             aadhaar_name:    l.coapp_aadhaar_name ?? "",
             aadhaar_dob:     l.coapp_aadhaar_dob ?? "",
             aadhaar_gender:  l.coapp_aadhaar_gender ?? "",
             aadhaar_number:  l.coapp_aadhaar_number ?? "",
+            aadhaar_masked:  l.coapp_aadhaar_number_masked ?? null,
             aadhaar_care_of: l.coapp_aadhaar_care_of ?? "",
             aadhaar_address: l.coapp_aadhaar_address ?? "",
             aadhaar_front_path: l.coapp_aadhaar_front_path ?? null,
             aadhaar_back_path:  l.coapp_aadhaar_back_path ?? null,
+            // Kept on a save (the step writes it with the co-applicant, 23/12/2026).
+            aadhaar_face_path:  l.coapp_aadhaar_face_path ?? null,
             aadhaar_front_signed_url: coappFrontU,
             aadhaar_back_signed_url:  coappBackU,
           });
@@ -260,6 +273,7 @@ function Inner() {
           setProjectSize(String(p.fields.project_size));
           if (p.fields.project_size_unit === "mw") setProjectUnit("mw");
         }
+        setReadBrands({ panel_brand: String(p.fields.panel_brand ?? "").trim(), inverter_brand: String(p.fields.inverter_brand ?? "").trim() });
       }
       if (kind === "ebill" && data.ebill) {
         const e = data.ebill;
@@ -281,6 +295,7 @@ function Inner() {
         // address. Admin enters the pincode manually; India Post lookup
         // fills city/state.
         if (!ebillName   && e.fields.ebill_name)         setEbillName(e.fields.ebill_name);
+        setBillTouched(true);
       }
     } catch (e) {
       setUploadError((e as Error)?.message || "Network error.");
@@ -365,8 +380,12 @@ function Inner() {
 
   // ── Submit ─────────────────────────────────────────────────────────
 
-  async function saveAndNext() {
-    if (!loan) return; // admin-only flow: never block on missing fields/docs
+  // An upload or read still running: the save waits for it (it would miss the new file).
+  const busy = proformaUploading || ebillUploading || coappUploads.uploading || coapp.aadhaar_uploading;
+
+  // Saves the step, then opens step `to` (a tracker step) or the next one.
+  async function saveAndGo(to?: number) {
+    if (!loan || saving || busy) return; // admin-only flow: never block on missing fields/docs
     setSaveError(null);
     setSaving(true);
     try {
@@ -386,12 +405,17 @@ function Inner() {
         ca_number:             caNumber || null,
         ebill_address_line:    addressLine,
         ebill_name:            ebillName || null,
+        ...(billTouched ? { ebill_name_confirmed: null } : {}),
         install_pincode:       pincode,
         install_state:         state,
         install_city:          city,
         bill_on_applicant_name: ownership === "yes" ? true : ownership === "no" ? false : null,
       };
+      // Brands read from a quotation uploaded here (the server fills only empty ones).
+      if (readBrands?.panel_brand)    body.panel_brand    = readBrands.panel_brand;
+      if (readBrands?.inverter_brand) body.inverter_brand = readBrands.inverter_brand;
       if (ownership === "no") {
+        body.coapp_pan_signed  = coapp.pan_signed;
         body.coapp_pan         = coapp.pan.trim().toUpperCase();
         body.coapp_name        = coapp.name.trim();
         body.coapp_father_name = coapp.father_name.trim();
@@ -409,6 +433,10 @@ function Inner() {
         if (coapp.aadhaar_address)     body.coapp_aadhaar_address     = coapp.aadhaar_address.trim();
         if (coapp.aadhaar_number && AADHAAR_RE.test(coapp.aadhaar_number)) {
           body.coapp_aadhaar_number = coapp.aadhaar_number;
+        } else {
+          // No full number: the card's masked copy (on file, or read), so the save keeps it.
+          const masked = maskedAadhaar(coapp.aadhaar_number) ?? maskedAadhaar(coapp.aadhaar_masked);
+          if (masked) body.coapp_aadhaar_number = masked;
         }
         if (coapp.aadhaar_front_path)  body.coapp_aadhaar_front_path  = coapp.aadhaar_front_path;
         if (coapp.aadhaar_back_path)   body.coapp_aadhaar_back_path   = coapp.aadhaar_back_path;
@@ -426,7 +454,8 @@ function Inner() {
         setSaving(false);
         return;
       }
-      router.push(nextStepPath(loan.id, "step-4"));
+      // A tracker step; else Next (back to the review when opened from its "Edit").
+      router.push(to ? stepPath(loan.id, to) : nextStepPath(loan.id, "step-4"));
     } catch (e) {
       setSaveError((e as Error)?.message || "Network error.");
       setSaving(false);
@@ -443,7 +472,7 @@ function Inner() {
       <StepHeader step={3} backTo={`/admin/app/${params.id}/step-2`} />
 
       <section className="max-w-[880px] mx-auto px-5 sm:px-7 py-8 space-y-5">
-        <StepTracker loan={loan} step={3} />
+        <StepTracker loan={loan} step={3} onStep={busy ? undefined : (t) => void saveAndGo(t)} />
 
         <StepTitle title="Loan Requirements">
           Upload the proforma invoice and the latest electricity bill. Project,
@@ -677,7 +706,7 @@ function Inner() {
           <Input
             label="Name on e-bill"
             value={ebillName}
-            onChange={(e) => setEbillName(e.target.value)}
+            onChange={(e) => { setEbillName(e.target.value); setBillTouched(true); }}
             placeholder="Name as printed on the electricity bill"
             hint={ebillName ? "Auto-filled from the bill — edit if it doesn't match." : "Not auto-detected — type the name shown on the bill."}
           />
@@ -712,8 +741,9 @@ function Inner() {
         <StepNav
           error={saveError}
           prevTo={`/admin/app/${loan.id}/step-2`}
-          onNext={saveAndNext}
+          onNext={() => void saveAndGo()}
           saving={saving}
+          busy={busy}
           nextTitle={canNext ? undefined : INCOMPLETE_NOTE}
         />
       </section>

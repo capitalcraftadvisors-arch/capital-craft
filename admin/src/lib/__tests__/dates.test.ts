@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ageRange, fmtAgo, fmtDate, fmtDateIST, fmtDateTime, fmtDateTimeIST, fmtDob, fmtTime, fmtWhen,
+  ageRange, fmtAgo, fmtDate, fmtDateHM, fmtDateIST, fmtDateTime, fmtDateTimeIST, fmtDob, fmtTime, fmtWhen,
   localIsoDate, parseDob, toDobText, toIsoDate, todayIST, withLocalDate,
 } from "../dates";
 
@@ -100,6 +100,26 @@ describe("fmtTime / fmtDateTime", () => {
     expect(fmtTime("garbage")).toBe("—");
     expect(fmtDateTime(undefined)).toBe("—");
     expect(fmtDateTime("garbage")).toBe("—");
+  });
+});
+
+describe("fmtDateHM: a note's date and 24-hour time", () => {
+  it("shows DD/MM/YYYY HH:MM", () => {
+    expect(fmtDateHM(new Date(2026, 11, 24, 17, 5))).toBe("24/12/2026 17:05");
+  });
+
+  it("is 24-hour with leading zeros", () => {
+    expect(fmtDateHM(new Date(2026, 0, 1, 0, 0))).toBe("01/01/2026 00:00");
+  });
+
+  it("shows a database timestamp in local time", () => {
+    expect(fmtDateHM(new Date(2026, 11, 24, 9, 30).toISOString())).toBe("24/12/2026 09:30");
+  });
+
+  it("shows — for an empty or unreadable value", () => {
+    expect(fmtDateHM(null)).toBe("—");
+    expect(fmtDateHM("")).toBe("—");
+    expect(fmtDateHM("nonsense")).toBe("—");
   });
 });
 

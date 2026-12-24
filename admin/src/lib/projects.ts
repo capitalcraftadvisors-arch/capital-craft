@@ -7,11 +7,13 @@
 // Flow v3 (Sustera, 0164): a project comes from a customer's 3 documents
 // (customer_quotation_id), walks STAGES_V3 one stage at a time, and leaves a stage
 // only with its uploads (stillNeeded — the database checks the same).
+// Flow v3's notes (0169): every note is kept (notes_log, read with the stage moves); a new one is written as note_add.
 
 import { supabase } from "./supabase";
 import { authHeaders, getBusiness } from "./auth";
-import { getCached, invalidate, setCached } from "./list-cache";
+import { getCached, invalidate, setCached, updateCached } from "./list-cache";
 import type { LeadRow } from "./leads";
+import type { NoteEntry } from "./notes-log";
 import { dashboardChanged } from "./dashboard-v2";
 import { seesAll } from "./epc-roles";
 import type { PhotoKind } from "./project-docs";
@@ -79,9 +81,10 @@ export type ProjectRow = {
   site_member_id: string | null; site: { name: string } | null; created_at: string;
   // The money (epc_project_finance, 0128) — null for Site staff, who never read it.
   project_cost: number | null; payment_due_on: string | null;
+  notes_log?: NoteEntry[] | null; // 0169: only on a write that added a note (the window reads it with the stage moves)
 };
-export type ProjectInput = Pick<ProjectRow, "customer_name" | "mobile" | "k_number" | "discom" | "city" | "kw" | "project_cost" | "payment_mode" | "site_member_id" | "notes">
-  & Partial<Pick<ProjectRow, "design_url" | "customer_quotation_id">> & { payment_due_on?: string | null };
+export type ProjectInput = Pick<ProjectRow, "customer_name" | "mobile" | "k_number" | "discom" | "city" | "kw" | "project_cost" | "payment_mode" | "site_member_id">
+  & Partial<Pick<ProjectRow, "notes" | "design_url" | "customer_quotation_id">> & { payment_due_on?: string | null; note_add?: string };
 export type StageMove = { stage: ProjectStage; at: string; by: string | null };
 export type Photo = { path: string; at: string; url: string; kind?: PhotoKind | null };
 
@@ -134,28 +137,40 @@ export async function fetchProjects(): Promise<ProjectRow[]> {
   return rows;
 }
 
-/** One project's stage moves, oldest first (read when it is opened). */
-export async function fetchHistory(id: string): Promise<StageMove[]> {
-  const { data } = await supabase().from("epc_projects").select("history").eq("id", id).maybeSingle();
-  return ((data as { history?: StageMove[] } | null)?.history ?? []);
+/** One project's stage moves (oldest first) and its notes (0169), read when it is opened.
+ *  notes: undefined when the read failed (the window then lists none, never the latest note alone). */
+export async function fetchHistory(id: string): Promise<{ moves: StageMove[]; notes: NoteEntry[] | null | undefined }> {
+  const { data, error } = await supabase().from("epc_projects").select("history, notes_log").eq("id", id).maybeSingle();
+  const d = data as { history?: StageMove[]; notes_log?: NoteEntry[] | null } | null;
+  return { moves: d?.history ?? [], notes: error ? undefined : d?.notes_log ?? null };
 }
 
 const text = (v: string | null | undefined) => v?.trim() || null;
 
-/** Saves the project, then its money (a second write, only when it changed).
+/** saveProject wrote the project (and its note, 0169) but not its money: `saved` is the project as
+ *  saved, so the window holds it and a retry updates it (never a second project or the same note twice). */
+export class MoneyNotSaved extends Error {
+  saved: ProjectRow;
+  constructor(message: string, saved: ProjectRow) { super(message); this.saved = saved; }
+}
+
+/** Saves the project, then its money (a second write, only when it changed; MoneyNotSaved when only that failed).
  *  `created_by_member`: whose project a new one is (a new one only; the database keeps it for whoever sees everyone's work, 0162). */
 export async function saveProject(id: string | null,
   v: ProjectInput & { lead_id?: string | null; application_id?: string | null; created_by_member?: string | null },
   before?: ProjectRow | null): Promise<ProjectRow> {
-  const { project_cost, payment_due_on, created_by_member, ...rest } = v;
+  const { project_cost, payment_due_on, created_by_member, note_add, ...rest } = v;
   const cols = {
-    ...rest, customer_name: text(v.customer_name), mobile: v.mobile || null, k_number: text(v.k_number), discom: text(v.discom), city: text(v.city), notes: text(v.notes),
+    ...rest, customer_name: text(v.customer_name), mobile: v.mobile || null, k_number: text(v.k_number), discom: text(v.discom), city: text(v.city),
+    ...(v.notes !== undefined ? { notes: text(v.notes) } : {}),
+    ...(note_add?.trim() ? { note_add: note_add.trim() } : {}),
     ...(v.design_url !== undefined ? { design_url: text(v.design_url) } : {}),
   };
+  const sel = note_add?.trim() ? `${COLS}, notes_log` : COLS; // a note added: its history comes back too (0169)
   const q = id
-    ? supabase().from("epc_projects").update(cols).eq("id", id).select(COLS).single()
+    ? supabase().from("epc_projects").update(cols).eq("id", id).select(sel).single()
     : supabase().from("epc_projects").insert({ ...cols, business_id: getBusiness()?.id, ...(created_by_member !== undefined ? { created_by_member } : {}) })
-      .select(COLS).single();
+      .select(sel).single();
   const { data, error } = await q;
   if (error) throw friendly(error);
   let saved = row(data as unknown as Raw);
@@ -163,16 +178,16 @@ export async function saveProject(id: string | null,
   if (project_cost !== (before?.project_cost ?? null) || due !== (before?.payment_due_on ?? null)) {
     const { error: e } = await supabase().from("epc_project_finance")
       .upsert({ project_id: saved.id, business_id: getBusiness()?.id, project_cost, payment_due_on: due, updated_at: new Date().toISOString() }, { onConflict: "project_id" });
-    if (e) throw friendly(e);
+    if (e) { projectsChanged(); throw new MoneyNotSaved(friendly(e).message, saved); }
     saved = { ...saved, project_cost, payment_due_on: due };
   }
   projectsChanged();
   return saved;
 }
 
-/** One update of the project, read back as the list shows it. */
+/** One update of the project, read back as the list shows it (with its notes when it adds one, 0169). */
 async function update(id: string, cols: Record<string, unknown>): Promise<ProjectRow> {
-  const { data, error } = await supabase().from("epc_projects").update(cols).eq("id", id).select(COLS).single();
+  const { data, error } = await supabase().from("epc_projects").update(cols).eq("id", id).select(cols.note_add ? `${COLS}, notes_log` : COLS).single();
   if (error) throw friendly(error);
   projectsChanged();
   return row(data as unknown as Raw);
@@ -182,9 +197,25 @@ async function update(id: string, cols: Record<string, unknown>): Promise<Projec
 export const setStage = (id: string, stage: ProjectStage, also: { design_url?: string | null } = {}) =>
   update(id, { ...(also.design_url !== undefined ? { design_url: text(also.design_url) } : {}), stage });
 
-/** Notes and the design link — what Site staff may change besides the stage and photos. */
-export const saveSiteFields = (id: string, v: { notes: string; design_url?: string | null }) =>
-  update(id, { notes: text(v.notes), ...(v.design_url !== undefined ? { design_url: text(v.design_url) } : {}) });
+/** Notes and the design link — what Site staff may change besides the stage and photos (flow v3
+ *  adds a note, note_add, instead of writing notes over, 0169). */
+export const saveSiteFields = (id: string, v: { notes?: string; note_add?: string; design_url?: string | null }) =>
+  update(id, {
+    ...(v.notes !== undefined ? { notes: text(v.notes) } : {}),
+    ...(v.note_add?.trim() ? { note_add: v.note_add.trim() } : {}),
+    ...(v.design_url !== undefined ? { design_url: text(v.design_url) } : {}),
+  });
+
+/** Flow v3: adds a note to a project (Enter in its Notes, 0169): dated and named by the database,
+ *  every earlier one kept. The latest note and the history come back in the same request; the
+ *  tab's copy of the list follows, with no read. */
+export async function addProjectNote(id: string, note: string): Promise<{ notes: string | null; notes_log: NoteEntry[] | null }> {
+  const { data, error } = await supabase().from("epc_projects").update({ note_add: note.trim() }).eq("id", id).select("notes, notes_log").single();
+  if (error) throw friendly(error);
+  const r = data as { notes: string | null; notes_log: NoteEntry[] | null };
+  updateCached<ProjectRow[]>(listKey(), (rows) => rows.map((x) => (x.id === id ? { ...x, notes: r.notes } : x)));
+  return r;
+}
 
 export async function deleteProject(id: string) {
   const { data, error } = await supabase().from("epc_projects").delete().eq("id", id).select("id");

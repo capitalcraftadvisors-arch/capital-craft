@@ -10,10 +10,14 @@
 import { visionDocumentText } from "./vision-server";
 import { isValidIfsc } from "./doc-validation";
 import { MOBILE_RE } from "./validators";
+import { parseChequeFields } from "./cheque-parser";
 
 export type BankStatementFields = {
   account_holder: string | null;
   bank_name:      string | null;
+  // The branch name (Credit Fair, 23/12/2026) — read off the statement, else
+  // looked up from the IFSC by the routes (lib/ifsc-branch).
+  branch?:        string | null;
   account_no:     string | null;
   ifsc:           string | null;
   account_type:   string | null;
@@ -116,6 +120,11 @@ export function parseBankStatement(text: string): BankStatementFields {
   // a helpline / toll-free (1800 / 1860, hyphen-grouped), a 10-digit mobile, or a
   // CIF / MICR / customer-ID / nomination value printed on passbooks & cheques.
   let account_no: string | null = null;
+  // CIF / MICR / customer-ID / nomination / phone values: never the account number.
+  const others = new Set(
+    Array.from(t.matchAll(/(?:cif|micr|customer\s*id|cust\.?\s*id|nom(?:ination)?\.?\s*reg(?:n|istration)?\.?\s*no|phone|mobile|helpline)\s*(?:no\.?|number)?\s*[:\-]?\s*(\d[\d \-]{5,24})/gi))
+      .map((m) => cleanAccount(m[1])),
+  );
   const labelledAccount =
     // (the value may sit on the next line, but never merges two lines' digits)
     t.match(/(?:account\s*(?:no\.?|number|#)|a\/c\s*(?:no\.?|number)?|acct\s*no\.?)\s*[:\-]?\s*([\dX*][\dX* \-]{8,24})/i);
@@ -123,10 +132,6 @@ export function parseBankStatement(text: string): BankStatementFields {
   if (labelledDigits.length >= 9 && !isOtherNumber(labelledAccount![1], labelledDigits)) {
     account_no = labelledDigits;
   } else {
-    const others = new Set(
-      Array.from(t.matchAll(/(?:cif|micr|customer\s*id|cust\.?\s*id|nom(?:ination)?\.?\s*reg(?:n|istration)?\.?\s*no|phone|mobile|helpline)\s*(?:no\.?|number)?\s*[:\-]?\s*(\d[\d \-]{5,24})/gi))
-        .map((m) => cleanAccount(m[1])),
-    );
     const runs = Array.from(t.matchAll(/\b\d[\d \-]{8,20}\d\b/g))
       .map((m) => ({ raw: m[0], digits: cleanAccount(m[0]) }))
       .filter((r) => r.digits.length >= 9 && r.digits.length <= 18 && !others.has(r.digits) && !isOtherNumber(r.raw, r.digits));
@@ -174,13 +179,29 @@ export function parseBankStatement(text: string): BankStatementFields {
   const emailMatch = t.match(/\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b/);
   const email = emailMatch ? emailMatch[0] : null;
 
+  // ── A cheque / passbook photo (pointer 5, 23/12/2026) ─────
+  // The EPC may upload a cancelled cheque or a passbook page instead of a
+  // statement: what the statement rules miss, the cheque reader (lib/cheque-parser:
+  // Hindi labels, the MICR band left out, the bank from the IFSC) fills: the
+  // account number (never a phone / helpline / CIF / MICR / customer-ID number,
+  // nor digits cut out of a longer number), the IFSC, the bank name.
+  let ifscOk = isValidIfsc(ifsc) ? ifsc : null;
+  if (!account_no || !ifscOk || !bank_name) {
+    const cheque = parseChequeFields(t);
+    const acc = cheque.accountNumber;
+    const standalone = (d: string) => new RegExp(`(?<!\\d)${d}(?!\\d)`).test(t);
+    if (!account_no && acc && !others.has(acc) && !isOtherNumber(acc, acc) && standalone(acc)) account_no = acc;
+    if (!ifscOk && isValidIfsc(cheque.ifsc)) ifscOk = cheque.ifsc;
+    bank_name ??= cheque.bankName;
+  }
+
   return {
     account_holder,
     bank_name,
     account_no,
     // Blank a mis-read IFSC (must match the AAAA0###### shape) rather than
     // save a wrong bank code.
-    ifsc: isValidIfsc(ifsc) ? ifsc : null,
+    ifsc: ifscOk,
     account_type,
     mobile,
     email,

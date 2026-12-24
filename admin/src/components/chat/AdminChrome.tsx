@@ -97,15 +97,19 @@ export function DonePanel({ theme, message, actionLabel, onAction, secondaryLabe
   );
 }
 
-/** Two-column grid of choice buttons (label + optional sub-line). */
-export function ChoiceGrid({ theme, choices, onPick }: { theme: AdminChatTheme; choices: Choice[]; onPick: (c: Choice) => void }) {
+/** Two-column grid of choice buttons (label + optional sub-line). `current` = the
+ *  value already given (e.g. a brand read from the quotation): highlighted and tagged. */
+export function ChoiceGrid({ theme, choices, onPick, current }: { theme: AdminChatTheme; choices: Choice[]; onPick: (c: Choice) => void; current?: string }) {
   return (
     <div className="grid sm:grid-cols-2 gap-2">
-      {choices.map((c) => (
-        <button key={c.value} onClick={() => onPick(c)} className={`text-left px-4 py-3 rounded-xl border border-line bg-white ${theme.accentBorderHover} ${theme.tintBgHover} transition`}>
-          <div className="text-[14px] font-semibold text-text">{c.label}</div>{c.sub && <div className="text-[12px] text-text-muted">{c.sub}</div>}
-        </button>
-      ))}
+      {choices.map((c) => {
+        const on = !!current && c.value === current;
+        return (
+          <button key={c.value} onClick={() => onPick(c)} className={`text-left px-4 py-3 rounded-xl border ${on ? `${theme.accentBorder} ${theme.tintBg}` : "border-line bg-white"} ${theme.accentBorderHover} ${theme.tintBgHover} transition`}>
+            <div className={`text-[14px] font-semibold text-text${on ? " flex items-center gap-2" : ""}`}>{c.label}{on && <span className={`text-[10px] font-semibold text-white ${theme.accentBg} rounded-full px-2 py-0.5`}>Current</span>}</div>{c.sub && <div className="text-[12px] text-text-muted">{c.sub}</div>}
+          </button>
+        );
+      })}
     </div>
   );
 }

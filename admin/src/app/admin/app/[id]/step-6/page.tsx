@@ -30,7 +30,7 @@ import { fmtDateTime } from "@/lib/dates";
 import { fmtRupees } from "@/lib/money";
 import {
   StepHeader, StepLoading, StepNotFound, StepTracker, StepTitle, ErrorBox,
-  EPC_JOIN, SYSTEM_OPTIONS, customerNameOf, type EpcNames,
+  EPC_JOIN, SYSTEM_OPTIONS, customerNameOf, stepPath, type EpcNames,
 } from "@/components/loan-form";
 import { EMPLOYMENT_LABEL, loanDisplayId } from "@/lib/loan-labels";
 
@@ -129,7 +129,7 @@ function Inner() {
       <StepHeader step={6} backTo={`/admin/app/${params.id}/step-5`} />
 
       <section className="max-w-[900px] mx-auto px-5 sm:px-7 py-8 space-y-6">
-        <StepTracker loan={loan} step={6} />
+        <StepTracker loan={loan} step={6} onStep={(t) => router.push(stepPath(loan.id, t))} />
 
         <StepTitle title="Review & Submit" />
 

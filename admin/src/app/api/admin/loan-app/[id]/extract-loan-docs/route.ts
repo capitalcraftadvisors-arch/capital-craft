@@ -1,7 +1,8 @@
 // POST /api/admin/loan-app/[id]/extract-loan-docs
 //
 // Multipart body — either or both:
-//   proforma?: File  (image/PDF)  → parsed for total_project_cost + project_size
+//   proforma?: File  (image/PDF)  → parsed for total_project_cost + project_size,
+//                                    panel_brand + inverter_brand
 //   ebill?:    File  (image/PDF)  → parsed for bill amount, DISCOM, CA no,
 //                                    pincode, address, name
 //
@@ -82,7 +83,7 @@ export async function POST(
       const { buffer, mime, path } = await storeLoanFile(appId, "loan_docs/proforma", proformaFile, "proforma");
       const r = await readDoc<ProformaFields>(
         { buffer, mime },
-        { total_project_cost: null, project_size: null, project_size_unit: null },
+        { total_project_cost: null, project_size: null, project_size_unit: null, panel_brand: null, inverter_brand: null },
         geminiExtractProforma,
         extractProforma,
         "[extract-loan-docs] proforma vision error:",

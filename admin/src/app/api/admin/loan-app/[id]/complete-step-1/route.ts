@@ -23,6 +23,7 @@
 //     borrower_email:  string,
 //     system_type:     "off_grid" | "on_grid" | "hybrid",
 //     consent_policies: string[]   // ["terms_conditions", ...]
+//     pan_signed?: boolean | null  // the PAN card read is signed (0166)
 //   }
 
 import { NextRequest, NextResponse } from "next/server";
@@ -146,6 +147,10 @@ export async function PATCH(
         ? { consent_at, consent_policies: [...CONSENT_POLICIES], consent_ip, consent_user_agent }
         : {}),
     };
+
+    // The PAN card is signed (read with the PAN, 0166; null = can't tell). Written
+    // only when the page sends it, so an older page leaves it as it is.
+    if ("pan_signed" in b) patch.pan_signed = typeof b.pan_signed === "boolean" ? b.pan_signed : null;
 
     // Fold current_step advance into the same UPDATE — one round-trip,
     // one atomic commit for the field writes + consent + step transition.

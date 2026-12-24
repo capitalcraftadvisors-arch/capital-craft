@@ -37,7 +37,7 @@ import type { BankStatementFields } from "@/lib/bank-statement";
 import {
   StepHeader, StepLoading, StepNotFound, StepTracker, StepTitle, StepNav,
   FormSection, H16_GREEN, ErrorBox, TickCircle, CheckRow, ChoiceTile, UploadedDoc, HiddenFileInput,
-  EPC_JOIN, INCOMPLETE_NOTE, postLoanFiles, saveStep, nextStepPath, type EpcNames,
+  EPC_JOIN, INCOMPLETE_NOTE, postLoanFiles, saveStep, nextStepPath, stepPath, type EpcNames,
 } from "@/components/loan-form";
 
 // ── Static option lists ──────────────────────────────────────────────
@@ -264,8 +264,10 @@ function Inner() {
 
   // ── Submit ─────────────────────────────────────────────────────────
 
-  async function saveAndNext() {
-    if (!loan) return; // admin-only flow: never block on missing fields/docs
+  // Saves the step, then opens step `to` (a tracker step) or the next one.
+  async function saveAndGo(to?: number) {
+    // Admin-only flow: never block on missing fields/docs. A statement still being read waits.
+    if (!loan || saving || uploading) return;
     setSaveError(null);
     setSaving(true);
     try {
@@ -295,7 +297,8 @@ function Inner() {
         setSaving(false);
         return;
       }
-      router.push(nextStepPath(loan.id, "step-5"));
+      // A tracker step; else Next (back to the review when opened from its "Edit").
+      router.push(to ? stepPath(loan.id, to) : nextStepPath(loan.id, "step-5"));
     } catch (e) {
       setSaveError((e as Error)?.message || "Network error.");
       setSaving(false);
@@ -310,7 +313,7 @@ function Inner() {
       <StepHeader step={4} backTo={`/admin/app/${params.id}/step-3`} />
 
       <section className="max-w-[880px] mx-auto px-5 sm:px-7 py-8 space-y-5">
-        <StepTracker loan={loan} step={4} />
+        <StepTracker loan={loan} step={4} onStep={uploading ? undefined : (t) => void saveAndGo(t)} />
 
         <StepTitle title="Personal Details">
           Capture the customer&rsquo;s employment info and verify bank details from
@@ -570,8 +573,9 @@ function Inner() {
         <StepNav
           error={saveError}
           prevTo={`/admin/app/${loan.id}/step-3`}
-          onNext={saveAndNext}
+          onNext={() => void saveAndGo()}
           saving={saving}
+          busy={uploading}
           nextTitle={canNext ? undefined : INCOMPLETE_NOTE}
         />
       </section>

@@ -29,10 +29,11 @@ import DatePicker from "@/components/ui/DatePicker";
 import { supabase } from "@/lib/supabase";
 import { signLoanPath, openLoanPath } from "@/lib/storage";
 import { AADHAAR_RE } from "@/lib/validators";
+import { maskedAadhaar } from "@/lib/aadhaar-mask";
 import {
   StepHeader, StepLoading, StepNotFound, StepTracker, StepTitle,
   FormSection, H18, FIELD_LABEL, ErrorBox, TickCircle, EyeIcon, TextAreaField, HiddenFileInput,
-  EPC_JOIN, postLoanFiles, saveStep, nextStepPath, type EpcNames,
+  EPC_JOIN, postLoanFiles, saveStep, nextStepPath, stepPath, type EpcNames,
 } from "@/components/loan-form";
 
 type Loan = {
@@ -120,7 +121,7 @@ function Inner() {
         .from("epc_applications")
         .select(
           "id, status, current_step, created_at, " +
-          "aadhaar_name, aadhaar_dob, aadhaar_gender, aadhaar_number, " +
+          "aadhaar_name, aadhaar_dob, aadhaar_gender, aadhaar_number, aadhaar_number_masked, " +
           "aadhaar_care_of, aadhaar_address, " +
           "aadhaar_front_path, aadhaar_back_path, aadhaar_face_path, " +
           EPC_JOIN,
@@ -137,7 +138,7 @@ function Inner() {
         setUploaded({
           fields: {
             name: row.aadhaar_name, dob: row.aadhaar_dob, gender: row.aadhaar_gender,
-            aadhaar_number: row.aadhaar_number, aadhaar_masked: null,
+            aadhaar_number: row.aadhaar_number, aadhaar_masked: row.aadhaar_number_masked ?? null,
             care_of: row.aadhaar_care_of, address: row.aadhaar_address,
           },
           storage_paths: {
@@ -213,8 +214,13 @@ function Inner() {
 
   const validAadhaar = AADHAAR_RE.test(aadhaarNumber);
 
-  async function saveAndNext() {
-    if (!loan) return; // admin-only flow: never block on missing fields/docs
+  // Saves the step, then opens step `to` (a tracker step) or the next one.
+  async function saveAndGo(to?: number) {
+    // Admin-only flow: never block on missing fields/docs. A read still running waits.
+    if (!loan || saving || extracting) return;
+    // A tracker step with no Aadhaar on this page: nothing here to save, and a
+    // save would write a blank Aadhaar over the file's (as "Skip this step" does).
+    if (to && !uploaded) { router.push(stepPath(loan.id, to)); return; }
     setSaveError(null);
     setSaving(true);
     try {
@@ -224,7 +230,8 @@ function Inner() {
         aadhaar_name:          name.trim() || null,
         aadhaar_dob:           dob.trim() || null,
         aadhaar_gender:        gender.trim() || null,
-        aadhaar_number:        validAadhaar ? aadhaarNumber : null,
+        // No full number: the card's masked copy (on file, or read), so the save keeps it.
+        aadhaar_number:        validAadhaar ? aadhaarNumber : maskedAadhaar(aadhaarNumber) ?? maskedAadhaar(uploaded?.fields.aadhaar_masked),
         aadhaar_number_masked: validAadhaar ? "xxxxxxxx" + aadhaarNumber.slice(-4) : null,
         aadhaar_care_of:       careOf.trim() || null,
         aadhaar_address:       address.trim() || null,
@@ -234,8 +241,8 @@ function Inner() {
       };
       const error = await saveStep(loan.id, 2, body);
       if (error) { setSaveError(error); setSaving(false); return; }
-      // Came here via a Step-6 "Edit" link? Go back to the review.
-      router.push(nextStepPath(loan.id, "step-3"));
+      // A tracker step; else Next (back to the review when opened from its "Edit").
+      router.push(to ? stepPath(loan.id, to) : nextStepPath(loan.id, "step-3"));
     } catch (e) {
       setSaveError((e as Error)?.message || "Network error.");
       setSaving(false);
@@ -250,7 +257,7 @@ function Inner() {
       <StepHeader step={2} backTo={`/admin/app/${params.id}/step-1`} />
 
       <section className="max-w-[900px] mx-auto px-5 sm:px-7 py-8 space-y-6">
-        <StepTracker loan={loan} step={2} />
+        <StepTracker loan={loan} step={2} onStep={extracting ? undefined : (t) => void saveAndGo(t)} />
 
         <StepTitle title="KYC Verification">
           Upload the customer&rsquo;s Aadhaar card. We&rsquo;ll extract identity details
@@ -293,7 +300,7 @@ function Inner() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={saveAndNext}
+                onClick={() => void saveAndGo()}
                 loading={saving}
                 disabled={extracting || saving}
               >
@@ -481,9 +488,9 @@ function Inner() {
               <Button
                 type="button"
                 variant="primary"
-                onClick={saveAndNext}
+                onClick={() => void saveAndGo()}
                 loading={saving}
-                disabled={saving}
+                disabled={saving || extracting}
               >
                 Next
               </Button>

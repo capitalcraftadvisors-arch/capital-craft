@@ -9,6 +9,14 @@ export function maskAadhaar(raw: string | null | undefined): string | null {
   return "xxxxxxxx" + digits.slice(-4);
 }
 
+/** A masked Aadhaar number ("xxxxxxxx1234": any case, spaces, dashes or *) as
+ *  normalizeAadhaar takes it, else null. A form with no full number sends the masked
+ *  copy on file, so a save keeps it (classic Steps 2 and 3, 23/12/2026). */
+export function maskedAadhaar(v: unknown): string | null {
+  const s = String(v ?? "").replace(/[\s-]/g, "");
+  return /^[x*]{8}\d{4}$/i.test(s) ? s : null;
+}
+
 // The two columns one Aadhaar writes: the full number (aadhaar_number /
 // coapp_aadhaar_number) and its masked copy (*_masked).
 export type AadhaarCols = { number: string | null; masked: string | null };

@@ -9,9 +9,11 @@
 // where a lead came from: Meta (the gozerobils.com enquiries, which the database
 // adds as leads, 0164), Cold call and Reference (the lead form asks; a reference
 // names whose). Its lead opens full window: Contacted dates the call and needs a
-// note, Follow up needs its date, and Quotation sent makes the quotation. Once the
-// quotation is made the database moves the lead to Quotations ('quoted'), so Leads
-// leaves quoted leads out; its projects come from the quotation's documents.
+// note, Follow up needs its date, and Quotation sent makes the quotation (the lead stays
+// here). Quotation won (0168) moves the lead to Quotations 5 minutes after it takes effect
+// (lib/leads inLeads, one local timer, no read); with no quotation yet it makes it first.
+// Its projects come from the quotation's documents.
+// Its notes (0169): Enter saves a note at once and every note is kept under the box (NotesBox).
 
 import { useEffect, useId, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -21,6 +23,7 @@ import DateField from "@/components/ui/DateField";
 import Modal, { FULL_PANEL, OVERLAY } from "@/components/ui/Modal";
 import WhatsAppButton from "@/components/partner/WhatsAppButton";
 import NewQuoteChooser from "@/components/partner/NewQuoteChooser";
+import NotesBox from "@/components/partner/NotesBox";
 import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
 import { getBusiness, loanAccess, loanLocked } from "@/lib/auth";
 import { showLoanReview, showPlanLock } from "@/components/partner/PlanLock";
@@ -35,12 +38,14 @@ import type { QuotePrefill } from "@/lib/quote-prefill";
 import { tel, words } from "@/lib/gozerobils";
 import { fetchMembers, type MemberRow } from "@/lib/members";
 import { fmtDate, localIsoDate } from "@/lib/dates";
+import { noteLines } from "@/lib/notes-log";
 import { fmtRupees } from "@/lib/money";
 import { MOBILE_RE } from "@/lib/validators";
 import { askConfirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
 import {
-  fetchLeads, saveLead, deleteLead, leadsChanged, filedElsewhere, isDue,
+  fetchLeads, saveLead, addLeadNote, deleteLead, leadsChanged, filedElsewhere, isDue,
+  inLeads, nextLeadMove, wonMoveIn, wonMoveText, leadStatusLabel, followUpTone,
   LEAD_STATUSES, LEAD_STATUSES_V3, LEAD_STATUS_LABEL, LEAD_STATUS_PILL, LEAD_SOURCES, LEAD_SOURCE_LABEL,
   type LeadMeta, type LeadRow, type LeadStatus, type LeadSource,
 } from "@/lib/leads";
@@ -57,10 +62,11 @@ const upsert = (rows: LeadRow[], r: LeadRow) =>
   rows.some((x) => x.id === r.id) ? rows.map((x) => (x.id === r.id ? r : x)) : [r, ...rows];
 
 /** A quotation made from a lead starts with its customer and size; flow v3 also links the lead
- *  (the database then moves it to Quotations) and brings a Meta enquiry's pincode and state. */
+ *  (the database then marks it Quotation sent) and brings a Meta enquiry's pincode and state; a
+ *  Quotation won lead's move is said once its quotation is saved (0168). */
 function prefillOf(r: LeadRow, v3: boolean): QuotePrefill {
   const base = { name: r.name, mobile: r.mobile, city: r.city, kw: r.kw, cost: r.project_cost };
-  return v3 ? { ...base, lead_id: r.id, pincode: r.meta?.pincode ?? null, state: r.meta?.state ?? null } : base;
+  return v3 ? { ...base, lead_id: r.id, lead_won: r.status === "won", pincode: r.meta?.pincode ?? null, state: r.meta?.state ?? null } : base;
 }
 
 export default function LeadsPage() {
@@ -78,6 +84,15 @@ function Leads() {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<LeadRow | "new" | null>(null);
   const [members, setMembers] = useState<MemberRow[]>([]);
+  // Flow v3: a lead 5 minutes past Quotation won is in Quotations (lib/leads inLeads); one timer
+  // takes it off this page on time, with no read (0168).
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const ms = rows ? nextLeadMove(rows, now) : null;
+    if (ms === null) return;
+    const t = window.setTimeout(() => setNow(Date.now()), ms + 250);
+    return () => window.clearTimeout(t);
+  }, [rows, now]);
 
   const v2 = portalV2(me);
   useEffect(() => { if (!v2) router.replace("/dashboard"); }, [v2, router]);
@@ -117,8 +132,8 @@ function Leads() {
   }, [open, assign, members.length]);
 
   const today = localIsoDate(new Date());
-  // Flow v3: a quoted lead lives in Quotations — left out of the list, its counts and its tabs.
-  const listed = useMemo(() => (rows ?? []).filter((r) => !v3 || r.status !== "quoted"), [rows, v3]);
+  // Flow v3: a lead 5 minutes past Quotation won lives in Quotations, so it is left out of the list, its counts and its tabs.
+  const listed = useMemo(() => (rows ?? []).filter((r) => inLeads(r, now)), [rows, now]);
   const count = (f: Filter) => listed.filter((r) => (!v3 || sourceOf(r) === tab) && inFilter(r, f, today)).length;
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -129,9 +144,10 @@ function Leads() {
   }, [listed, filter, q, today, owner, v3, tab]);
   const tabCount = (t: LeadSource) => listed.filter((r) => sourceOf(r) === t).length;
   const showRef = v3 && tab === "reference";
-  const statusTabs: Filter[] = ["all", "due", ...(v3 ? LEAD_STATUSES_V3.filter((s) => s !== "quoted") : LEAD_STATUSES)];
+  // Quotation won is in Leads 5 minutes at most, or while it waits for its quotation: its tab shows while one is here.
+  const statusTabs: Filter[] = ["all", "due", ...(v3 ? LEAD_STATUSES_V3.filter((s) => s !== "won" || filter === "won" || count("won") > 0) : LEAD_STATUSES)];
 
-  function apply(next: LeadRow[]) { setRows(next); leadsChanged(next); }
+  function apply(next: LeadRow[]) { setRows(next); setNow(Date.now()); leadsChanged(next); }
 
   return (
     <div>
@@ -167,7 +183,7 @@ function Leads() {
       ) : (
         <ListCard tabs={<FilterTabs label="Status" active={filter} onPick={setFilter}
           tabs={statusTabs.map((k) => ({
-            key: k, label: k === "all" ? "All" : k === "due" ? "Follow-up due" : LEAD_STATUS_LABEL[k], count: count(k), alert: k === "due",
+            key: k, label: k === "all" ? "All" : k === "due" ? "Follow-up due" : leadStatusLabel(k, v3), count: count(k), alert: k === "due",
           }))} />}>
           <table className="w-full text-[13.5px] min-w-[860px]">
             <thead className={LIST_THEAD}>
@@ -184,8 +200,7 @@ function Leads() {
             </thead>
             <tbody>
               {shown.map((r) => {
-                const tone = !r.follow_up_at || r.status === "won" || r.status === "lost" ? "text-text-mid"
-                  : r.follow_up_at < today ? "text-red-600 font-semibold" : r.follow_up_at === today ? "text-amber-700 font-semibold" : "text-text";
+                const tone = followUpTone(r.follow_up_at, today, r.status === "won" || r.status === "lost");
                 return (
                   <tr key={r.id} onClick={() => setOpen(r)} className={LIST_ROW}>
                     <td className="px-4 py-3">
@@ -195,7 +210,7 @@ function Leads() {
                     <td className="px-4 py-3 text-text-mid">{r.city || "—"}</td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">{r.kw ? `${+Number(r.kw).toFixed(2)} kW` : "—"}</td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">{r.project_cost ? fmtRupees(r.project_cost) : "—"}</td>
-                    <td className="px-4 py-3"><span className={`px-2.5 py-1 rounded-full text-[12px] font-semibold whitespace-nowrap ${LEAD_STATUS_PILL[r.status]}`}>{LEAD_STATUS_LABEL[r.status]}</span></td>
+                    <td className="px-4 py-3"><span className={`px-2.5 py-1 rounded-full text-[12px] font-semibold whitespace-nowrap ${LEAD_STATUS_PILL[r.status]}`}>{leadStatusLabel(r.status, v3)}</span></td>
                     <td className={`px-4 py-3 whitespace-nowrap ${tone}`}>{r.follow_up_at ? fmtDate(r.follow_up_at) : "—"}</td>
                     {showRef && <td className="px-4 py-3 text-text-mid">{r.referred_by || "—"}</td>}
                     {seeOwners && <td className="px-4 py-3 text-text-mid whitespace-nowrap">{r.owner?.name || ownerName}</td>}
@@ -221,6 +236,12 @@ function Leads() {
           onQuote={canQuote && (v3 || open !== "new") ? (r) => { if (r !== open) apply(upsert(rows, r)); setQuoteFor(r); setOpen(null); } : null}
           onGo={(href) => router.push(href)}
           onSaved={(r) => { apply(upsert(rows, r)); if (v3) setTab(sourceOf(r)); setOpen(null); }}
+          // Flow v3: a note saved with Enter (0169). A new lead is saved with it and the window stays on it.
+          onNoted={(r, isNew) => {
+            if (isNew) { apply(upsert(rows, r)); setTab(sourceOf(r)); setOpen(r); return; }
+            setRows((all) => (all ? upsert(all, r) : all));
+            setOpen((o) => (o && o !== "new" && o.id === r.id ? r : o));
+          }}
           onDeleted={(id) => { apply(rows.filter((x) => x.id !== id)); setOpen(null); }}
           onClose={() => setOpen(null)} />
       )}
@@ -234,13 +255,17 @@ function Leads() {
 type Draft = { name: string; mobile: string; city: string; kw: string; project_cost: string; status: LeadStatus;
   follow_up_at: string; contacted_on: string; notes: string; owner_member_id: string; source: LeadSource | null; referred_by: string };
 
-const draftOf = (lead: LeadRow | null, source: LeadSource | null): Draft => ({
+const draftOf = (lead: LeadRow | null, source: LeadSource | null, v3: boolean): Draft => ({
   name: lead?.name ?? "", mobile: lead?.mobile ?? "", city: lead?.city ?? "",
   kw: lead?.kw != null ? String(lead.kw) : "", project_cost: lead?.project_cost != null ? String(lead.project_cost) : "",
-  status: lead?.status ?? "new", follow_up_at: lead?.follow_up_at ?? "", contacted_on: lead?.contacted_on ?? "", notes: lead?.notes ?? "",
+  status: lead?.status ?? "new", follow_up_at: lead?.follow_up_at ?? "", contacted_on: lead?.contacted_on ?? "",
+  notes: v3 ? "" : lead?.notes ?? "", // flow v3: the box for a new note (the saved ones are in notes_log, 0169)
   owner_member_id: lead ? lead.owner_member_id ?? "" : getBusiness()?.member?.id ?? "", // a new lead: the person adding it
   source: source && lead ? sourceOf(lead) : source, referred_by: lead?.referred_by ?? "",
 });
+/** Flow v3: where a lead stands before its quotation (Follow up with its date, Contacted with its
+ *  call and a note, else New), never a status that says the quotation is made. */
+const stepBefore = (v: Draft, noted: boolean): LeadStatus => (v.follow_up_at ? "follow_up" : v.contacted_on && noted ? "contacted" : "new");
 
 // What a Meta enquiry's form asked, shown in its lead.
 const META_ROWS: [keyof LeadMeta, string][] = [
@@ -253,7 +278,7 @@ const LINK = "text-navy hover:underline disabled:opacity-60";
 
 // `source`: flow v3 asks where the lead came from (a new one starts on the open tab); null = not asked.
 // `v3`: the full window, flow v3's statuses and their rules; Make quotation saves the edits first.
-function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOnly, wa, org, canLoan, loanLocked, seeLoans, canProject, onQuote, onGo, onSaved, onDeleted, onClose }: {
+function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOnly, wa, org, canLoan, loanLocked, seeLoans, canProject, onQuote, onGo, onSaved, onNoted, onDeleted, onClose }: {
   lead: LeadRow | null; rows: LeadRow[]; members: MemberRow[]; ownerName: string; source: LeadSource | null; v3: boolean;
   assign: boolean; readOnly: boolean;
   onQuote: ((r: LeadRow) => void) | null; // "Make quotation" from this lead (as saved)
@@ -261,8 +286,9 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
   seeLoans: boolean;   // "Open loan" (the Loans feature)
   canProject: boolean; // "Create project" (the Projects feature)
   onSaved: (r: LeadRow) => void; onDeleted: (id: string) => void; onClose: () => void;
+  onNoted: (r: LeadRow, isNew: boolean) => void; // flow v3: a note saved with Enter (a new lead: saved with it)
 }) {
-  const [start] = useState(() => draftOf(lead, source));
+  const [start, setStart] = useState(() => draftOf(lead, source, v3));
   const [d, setD] = useState(start);
   const dirty = (Object.keys(d) as (keyof Draft)[]).some((k) => d[k] !== start[k]);
   const [busy, setBusy] = useState(false);
@@ -270,51 +296,65 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
   const titleId = useId();
   const today = localIsoDate(new Date());
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((p) => ({ ...p, [k]: v }));
+  // Flow v3: a note saving with Enter (0169): Save and Make quotation wait for it, and it counts as the lead's note.
+  const [noting, setNoting] = useState(false);
+  // Flow v3: the lead has a note when one is typed, saving or saved (its latest, 0169).
+  const noted = (v: Draft) => !!(v.notes.trim() || (v3 && (noting || lead?.notes?.trim())));
   // A lead owned by someone who isn't in the list (switched off) keeps its owner.
   const owners = lead?.owner_member_id && !members.some((m) => m.id === lead.owner_member_id) && lead.owner
     ? [...members, { id: lead.owner_member_id, name: lead.owner.name } as MemberRow] : members;
   const flowLocked = planLocked(getBusiness(), "flow");
-  // Flow v3: Quotation sent with the Quotations feature; an older status stays as it is.
+  // Flow v3: the lead has its quotation once it is Quotation sent (the database sets it when the
+  // quotation is made, 0164) or Quotation won with its time stamped (0168).
+  const hasQuote = start.status === "quoted" || (start.status === "won" && !!lead?.won_at);
+  // Quotation sent / won need the quotation (the Quotations feature, or one already made); an older status stays as it is.
   const statusOptions = !v3 ? LEAD_STATUSES
-    : [...LEAD_STATUSES_V3.filter((s) => s !== "quoted" || !!onQuote), ...(LEAD_STATUSES_V3.includes(start.status) ? [] : [start.status])];
+    : [...LEAD_STATUSES_V3.filter((s) => (s !== "quoted" && s !== "won") || s === start.status || hasQuote || !!onQuote),
+       ...(LEAD_STATUSES_V3.includes(start.status) ? [] : [start.status])];
 
-  // Flow v3: Contacted dates the call (today unless changed); Quotation sent makes the
-  // quotation, and the database sets the status once it is made.
+  // Flow v3: Contacted dates the call (today unless changed). Quotation sent / won on a lead
+  // with no quotation yet makes it first: the database then sets Quotation sent; Quotation won
+  // is saved now and its 5 minutes start once the quotation is saved (0168).
   function pickStatus(s: LeadStatus) {
-    if (v3 && s === "quoted") { void quote(); return; }
+    if (v3 && (s === "quoted" || s === "won") && s !== start.status && !hasQuote) { void quote(s); return; }
     setD((p) => ({ ...p, status: s, contacted_on: v3 && s === "contacted" ? p.contacted_on || today : start.contacted_on }));
   }
 
   /** The draft's first problem in plain words; null when it can be saved. */
-  function problem(): string | null {
-    if (!d.name.trim()) return "Enter the customer's name.";
-    if (d.mobile && !MOBILE_RE.test(d.mobile)) return "Enter a valid 10-digit mobile.";
-    if (d.source === "reference" && !d.referred_by.trim()) return "Enter whose reference it is.";
-    if (v3 && d.status === "contacted" && !d.contacted_on) return "Pick the date contacted.";
-    if (v3 && d.status === "contacted" && !d.notes.trim()) return "Add a note about the call.";
-    if (v3 && d.status === "follow_up" && !d.follow_up_at) return "Pick the follow-up date.";
+  function problem(v: Draft = d): string | null {
+    if (!v.name.trim()) return "Enter the customer's name.";
+    if (v.mobile && !MOBILE_RE.test(v.mobile)) return "Enter a valid 10-digit mobile.";
+    if (v.source === "reference" && !v.referred_by.trim()) return "Enter whose reference it is.";
+    if (v3 && v.status === "contacted" && !v.contacted_on) return "Pick the date contacted.";
+    if (v3 && v.status === "contacted" && !noted(v)) return "Add a note about the call.";
+    if (v3 && v.status === "follow_up" && !v.follow_up_at) return "Pick the follow-up date.";
     return null;
   }
 
-  /** Checks and saves the draft: the saved lead, or null (the problem is shown, or a question was declined). */
-  async function write(): Promise<LeadRow | null> {
-    const why = problem();
+  /** Checks and saves the draft: the saved lead, or null (the problem is shown, or a question was declined).
+   *  `status`: saved instead of the draft's (Quotation won, or leaving it, on the way to the quotation).
+   *  `note`: the note to add instead of the box's (Enter on a new lead). */
+  async function write(status?: LeadStatus, note?: string): Promise<LeadRow | null> {
+    const v = { ...d, ...(status ? { status } : {}), ...(note !== undefined ? { notes: note } : {}) };
+    const why = problem(v);
     if (why) { setError(why); return null; }
     setBusy(true); setError(null);
     try {
-      if (d.mobile && d.mobile !== (lead?.mobile ?? "")) {
-        const mine = rows.find((r) => r.mobile === d.mobile && r.id !== lead?.id);
+      if (v.mobile && v.mobile !== (lead?.mobile ?? "")) {
+        // Your leads as read (flow v3: one moved to Quotations through Quotation won is there, not here).
+        const mine = rows.find((r) => r.mobile === v.mobile && r.id !== lead?.id);
         if (mine && !(await askConfirm(`${mine.name} already has this mobile in your leads. Save anyway?`))) return null;
-        if (await filedElsewhere(d.mobile).catch(() => false)
+        if (await filedElsewhere(v.mobile).catch(() => false)
             && !(await askConfirm("This customer has already applied for a loan through another partner. Save the lead anyway?"))) return null;
       }
       return await saveLead(lead?.id ?? null, {
-        name: d.name, mobile: d.mobile || null, city: d.city || null,
-        kw: d.kw ? Number(d.kw) : null, project_cost: d.project_cost ? Number(d.project_cost) : null,
-        status: d.status, follow_up_at: d.follow_up_at || null, notes: d.notes || null,
-        owner_member_id: assign ? d.owner_member_id || null : lead?.owner_member_id ?? null,
-        source: d.source ?? lead?.source ?? null, referred_by: d.source ? d.referred_by : lead?.referred_by ?? null,
-        ...(v3 ? { contacted_on: d.contacted_on || null } : {}),
+        name: v.name, mobile: v.mobile || null, city: v.city || null,
+        kw: v.kw ? Number(v.kw) : null, project_cost: v.project_cost ? Number(v.project_cost) : null,
+        status: v.status, follow_up_at: v.follow_up_at || null,
+        ...(v3 ? (v.notes.trim() ? { note_add: v.notes.trim() } : {}) : { notes: v.notes || null }), // flow v3: the box's note is added (0169)
+        owner_member_id: assign ? v.owner_member_id || null : lead?.owner_member_id ?? null,
+        source: v.source ?? lead?.source ?? null, referred_by: v.source ? v.referred_by : lead?.referred_by ?? null,
+        ...(v3 ? { contacted_on: v.contacted_on || null } : {}),
       });
     } catch (e) { setError((e as Error).message || "Couldn't save the lead."); return null; }
     finally { setBusy(false); }
@@ -325,12 +365,15 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
     if (r) { onSaved(r); notify.success(lead ? "Lead saved" : "Lead added"); }
   }
 
-  // Make quotation (flow v3: also Quotation sent). Flow v3 saves the lead first when it is
-  // new or changed, so the quotation starts from what is on screen and links the lead.
-  async function quote() {
+  // Make quotation (flow v3: also Quotation sent / won). Flow v3 saves the lead first when it is
+  // new or changed, so the quotation starts from what is on screen and links the lead; Quotation
+  // won is saved with it. Quotation sent is the database's, set once the quotation is saved (0164),
+  // so a Quotation won lead still waiting for its quotation is saved at its step before (stepBefore).
+  async function quote(s?: "quoted" | "won") {
     if (!onQuote) return;
     if (flowLocked) { flowLock(); return; }
-    const r = v3 && (!lead || dirty) ? await write() : lead;
+    const status = s === "won" ? s : s === "quoted" && d.status === "won" ? stepBefore(d, noted(d)) : undefined;
+    const r = v3 && (!lead || dirty || status) ? await write(status) : lead;
     if (r) onQuote(r);
   }
 
@@ -349,6 +392,21 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
     setBusy(true); setError(null);
     try { await deleteLead(lead.id); onDeleted(lead.id); notify.success("Lead deleted"); }
     catch (e) { setError((e as Error).message || "Couldn't delete the lead."); setBusy(false); }
+  }
+
+  // Flow v3: Enter in Notes (0169). A saved lead gets only the note (the other edits wait for
+  // Save); a new lead is saved with it, as Save would, and the window stays on it.
+  async function addNote(text: string): Promise<boolean> {
+    if (lead) {
+      setNoting(true);
+      try { onNoted(await addLeadNote(lead.id, text), false); return true; } finally { setNoting(false); }
+    }
+    const r = await write(undefined, text);
+    if (!r) return false;
+    setStart(draftOf(r, source, v3));
+    onNoted(r, true);
+    notify.success("Lead added");
+    return true;
   }
 
   // ── The fields and actions (both windows) ──────────────────────────────────
@@ -384,7 +442,7 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
   const statusField = (
     <Field l="Status">
       <select className={input} value={d.status} onChange={(e) => pickStatus(e.target.value as LeadStatus)}>
-        {statusOptions.map((s) => <option key={s} value={s}>{LEAD_STATUS_LABEL[s]}</option>)}
+        {statusOptions.map((s) => <option key={s} value={s}>{leadStatusLabel(s, v3)}</option>)}
       </select>
     </Field>
   );
@@ -402,18 +460,25 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
   const waAction = lead?.mobile && <WhatsAppButton on={wa} onClick={() => whatsAppLead(lead.name, lead.mobile, org)} />;
   const quoteAction = onQuote && (flowLocked
     ? <LockedAction label="Make quotation" why={PLAN_LOCKED_MSG} onClick={flowLock} className={FLOW_LOCKED} />
-    : <button type="button" onClick={() => void quote()} disabled={busy} className={LINK}>Make quotation</button>);
+    : <button type="button" onClick={() => void quote()} disabled={busy || noting} className={LINK}>Make quotation</button>);
   const loanAction = lead && (lead.application_id
-    ? seeLoans && <button type="button" onClick={() => onGo(`/dashboard/${lead.application_id}`)} className={LINK}>Open loan</button>
+    ? seeLoans && <button type="button" onClick={() => onGo(`/dashboard/${lead.application_id}?from=leads`)} className={LINK}>Open loan</button>
     : (canLoan || loanLocked) && <button type="button" onClick={() => (loanLocked ? showLoanReview() : onGo(`/dashboard/apply/chat?lead=${lead.id}`))} className={LINK}>Apply for loan</button>);
   const deleteAction = !readOnly && lead && (canRemoveAny(getBusiness()) || (!!lead.owner_member_id && lead.owner_member_id === getBusiness()?.member?.id)) && (
     <button type="button" onClick={() => void remove()} disabled={busy} className="px-3 py-2 rounded-xl text-[13.5px] font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60">Delete</button>
   );
   const saveAction = !readOnly && (
-    <button type="button" onClick={() => void save()} disabled={busy} className="px-5 py-2.5 rounded-xl text-white text-[13.5px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
+    <button type="button" onClick={() => void save()} disabled={busy || noting} className="px-5 py-2.5 rounded-xl text-white text-[13.5px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
       {busy ? "Saving…" : "Save"}
     </button>
   );
+
+  // Flow v3: when a Quotation won lead moves to Quotations (0168).
+  const who = d.name.trim();
+  const wonNote = !v3 || d.status !== "won" ? null
+    : start.status !== "won" ? wonMoveText(who)
+    : lead?.won_at ? wonMoveText(who, wonMoveIn(lead) ?? 0)
+    : `Make the quotation to move ${who || "the lead"} to Quotations.`;
 
   if (!v3) return (
     <Modal onClose={onClose} closeOnBackdrop="mousedown" busy={busy} overlayClassName={OVERLAY.soft} className="bg-white rounded-2xl shadow-xl w-full max-w-[640px] max-h-[92vh] overflow-y-auto p-6" aria-labelledby={titleId}>
@@ -468,12 +533,14 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
           <h3 className={PANEL_TITLE}>Status</h3>
           <div className="grid sm:grid-cols-2 gap-3">
             {statusField}
+            {wonNote && <p className="sm:col-span-2 text-[13px] font-medium text-cc-green">{wonNote}</p>}
             {d.status === "contacted" && (
               <Field l="Date contacted"><DateField value={d.contacted_on} onChange={(v) => set("contacted_on", v)} className={input} max={today} /></Field>
             )}
             {followUpField}
             {ownerField}
-            <div className="sm:col-span-2">{notesField}</div>
+            <NotesBox className="sm:col-span-2" lines={noteLines(lead?.notes_log, lead?.notes)} value={d.notes}
+              onChange={(v) => set("notes", v)} onSave={addNote} readOnly={readOnly} />
           </div>
           {extras.length > 0 && (
             <dl className="grid grid-cols-2 gap-x-4 gap-y-3 mt-4 pt-4 border-t border-line">

@@ -10,6 +10,7 @@ import Input from "@/components/ui/Input";
 import Select from "@/components/ui/Select";
 import DatePicker from "@/components/ui/DatePicker";
 import { signLoanPath } from "@/lib/storage";
+import { PAN_UNSIGNED_TEAM } from "@/lib/id-checks";
 import { FormSection, FIELD_LABEL, GreenPill, TextAreaField, postLoanFiles } from "@/components/loan-form";
 import { CoappAadhaarPicker, DocSlot } from "./tiles";
 
@@ -28,11 +29,15 @@ export type Coapp = {
   pan_path: string | null;
   pan_uploaded_at: string | null;
   pan_signed_url: string | null;
+  // The PAN card carries the holder's signature (read with the PAN; 0166).
+  // null = not read / can't tell. An unsigned card is shown, never blocked.
+  pan_signed: boolean | null;
   // Co-applicant Aadhaar OCR (mirrors applicant KYC — Step 2 shape).
   aadhaar_name:   string;
   aadhaar_dob:    string;
   aadhaar_gender: string;
   aadhaar_number: string;              // full 12 digits
+  aadhaar_masked: string | null;       // the masked copy (on file, or read): kept when no full number is known
   aadhaar_care_of: string;
   aadhaar_address: string;
   aadhaar_front_path: string | null;
@@ -47,9 +52,9 @@ export type Coapp = {
 export const EMPTY_COAPP: Coapp = {
   pan: "", name: "", father_name: "", dob: "",
   relation: "", mobile: "", email: "",
-  pan_path: null, pan_uploaded_at: null, pan_signed_url: null,
+  pan_path: null, pan_uploaded_at: null, pan_signed_url: null, pan_signed: null,
   aadhaar_name: "", aadhaar_dob: "", aadhaar_gender: "",
-  aadhaar_number: "", aadhaar_care_of: "", aadhaar_address: "",
+  aadhaar_number: "", aadhaar_masked: null, aadhaar_care_of: "", aadhaar_address: "",
   aadhaar_front_path: null, aadhaar_back_path: null, aadhaar_face_path: null,
   aadhaar_front_signed_url: null, aadhaar_back_signed_url: null,
   aadhaar_uploading: false, aadhaar_error: null,
@@ -79,6 +84,8 @@ export function useCoappUploads(appId: string, setCoapp: Dispatch<SetStateAction
         pan_path:        data.storage_path ?? null,
         pan_uploaded_at: data.uploaded_at ?? null,
         pan_signed_url:  data.signed_url ?? null,
+        // Every new card is read for its signature (the old answer was the old card's).
+        pan_signed:      typeof data.fields?.signed === "boolean" ? data.fields.signed : null,
       }));
     } catch (e) {
       setCoappUploadError((e as Error)?.message || "Network error.");
@@ -116,6 +123,7 @@ export function useCoappUploads(appId: string, setCoapp: Dispatch<SetStateAction
         aadhaar_care_of: c.aadhaar_care_of || (f.care_of ?? ""),
         aadhaar_address: c.aadhaar_address || (f.address ?? ""),
         aadhaar_number:  c.aadhaar_number  || (f.aadhaar_number ?? ""),
+        aadhaar_masked:  f.aadhaar_masked ?? null,
         aadhaar_front_path: frontPath,
         aadhaar_back_path:  backPath,
         aadhaar_face_path:  data.storage_paths?.face  ?? null,
@@ -165,6 +173,7 @@ export default function CoappSection({ coapp, setCoapp, uploads, mobileConflict,
         {uploads.error && (
           <p className="mt-2 text-[12px] text-red-700">{uploads.error}</p>
         )}
+        {coapp.pan_signed === false && <p className="mt-2 text-[12.5px] font-medium text-red-600">{PAN_UNSIGNED_TEAM}</p>}
       </div>
 
       <div className="grid sm:grid-cols-2 gap-4">

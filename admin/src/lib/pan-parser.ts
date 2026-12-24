@@ -16,6 +16,9 @@ export type PanFields = {
   name:        string | null;
   father_name: string | null;
   dob:         string | null;   // freeform text; usually "DD/MM/YYYY"
+  // The cardholder's signature is on the card (Gemini only, 0166): null = can't
+  // tell. parsePanFields never sets it (OCR text can't show a signature).
+  signed?:     boolean | null;
 };
 
 // Format: 5 uppercase letters + 4 digits + 1 uppercase letter.

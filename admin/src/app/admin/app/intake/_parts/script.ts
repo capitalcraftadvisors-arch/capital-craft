@@ -5,7 +5,11 @@ import type { UploadSlot } from "@/components/chat/DocDock";
 import { MOBILE_RE, EMAIL_RE } from "@/lib/validators";
 import { professionsFor } from "@/lib/loan-form";
 import { CONSENT_POLICIES } from "@/lib/loan-labels";
-import { hasCoapp } from "./form-rules";
+import {
+  ADDRESS_STATUS_CHOICES, APPLICANT_WORK_CHOICES, BRAND_FIELDS, MARITAL_CHOICES, MIN_MONTHLY_INCOME,
+  YES_NO_CHOICES, brandChoices, brandErr, brandsFirst, coappWorkDetailsNeeded, isSpouse, toBool, workChoices,
+} from "@/lib/creditfair-fields";
+import { brandOtherFlag, hasCoapp } from "./form-rules";
 import { docTableComplete } from "./doc-slots";
 
 // A turn is one thing the chat asks/does. `when` gates conditional turns
@@ -18,8 +22,12 @@ export type Turn = {
   placeholder?: string;
   optional?: boolean;
   choices?: Choice[] | ((f: Form) => Choice[]); // a function when the options depend on an earlier answer
+  search?: boolean; // a long choice list: a search box over it (chat kit ChoiceSearch)
   validate?: (v: string) => string | null;
   when?: (f: Form) => boolean;
+  // A follow-up question (e.g. the Aadhaar-linked mobile after a "No"): ticked
+  // in the edit picker it is still asked only when its `when` holds.
+  keepWhen?: boolean;
   // docs turn:
   uploads?: UploadSlot[];
   extractRoute?: string;
@@ -36,6 +44,24 @@ export type Turn = {
 
 export const choicesOf = (t: Turn, f: Form): Choice[] => (typeof t.choices === "function" ? t.choices(f) : t.choices ?? []);
 
+// The Credit Fair details (lib/creditfair-fields): who asks what, and when.
+const optionalMobile = (v: string) => (!v.trim() || MOBILE_RE.test(v.trim()) ? null : "Enter a valid 10-digit mobile, or skip.");
+// A monthly income in digits, ₹1,000 or more, or blank.
+const optionalIncome = (v: string) => {
+  const s = v.trim();
+  if (!s) return null;
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return "Enter the amount in digits, e.g. 50000.";
+  return Number(s) >= MIN_MONTHLY_INCOME ? null : "Enter ₹1,000 or more, or skip.";
+};
+const spouseCoapp = (f: Form) => hasCoapp(f) && isSpouse(f.coapp_relation);
+// The co-applicant's employer and income: their work has an income, or the applicant's
+// work makes Credit Fair need them (a pensioner / not working applicant).
+const coappEarns = (f: Form) => hasCoapp(f) && coappWorkDetailsNeeded(f.coapp_employment_type, f.employment_type);
+// A typed brand (after "Other"), or blank to skip.
+const optionalBrand = (v: string) => (v.trim() ? brandErr(v) : null);
+// "Other" was picked for this brand (form-rules cfAnswerPatch): its name is asked next.
+const otherPicked = (field: string) => (f: Form) => f[brandOtherFlag(field)] === "1";
+
 // Is this doc turn's file already on the profile? Drives the standalone doc
 // turns' `when` gate (e.g. the bank statement self-skips once uploaded).
 function docProvided(turnId: string, f: Form): boolean {
@@ -49,7 +75,9 @@ export const SCRIPT: Turn[] = [
   // 2) Installation pincode (→ state / district / city lookup)
   { id: "install_pincode", bot: "Installation pincode?", kind: "pincode", field: "install_pincode" },
   // 3) Info sheet — paste the labeled RM sheet; parsed locally (no AI), confirmed, written.
-  { id: "info_sheet", bot: "Paste the applicant's info sheet here — I'll read the labels and fill in the details for you to confirm. (Or skip and add them later.)", kind: "paste", optional: true, docLabel: "Info sheet" },
+  //    Never for an application an EPC made (prefillFromApp _epc_made; pointers 23/12/2026).
+  { id: "info_sheet", bot: "Paste the applicant's info sheet here — I'll read the labels and fill in the details for you to confirm. (Or skip and add them later.)", kind: "paste", optional: true, docLabel: "Info sheet",
+    when: (f) => f._epc_made !== "1" },
   // 4) Residential / commercial (the sheet's "Place of installation: house" fills it)
   { id: "plant_use_type", bot: "Residential or commercial use?", kind: "choice", field: "plant_use_type",
     when: (f) => !(f.plant_use_type && f.plant_use_type.trim()), choices: [
@@ -73,6 +101,10 @@ export const SCRIPT: Turn[] = [
   { id: "borrower_email", bot: "Applicant's email? (optional)", kind: "text", field: "borrower_email", placeholder: "name@example.com", optional: true,
     when: (f) => !(f.borrower_email && f.borrower_email.trim()),
     validate: (v) => (!v.trim() || EMAIL_RE.test(v.trim()) ? null : "Enter a valid email, or skip.") },
+  // Credit Fair: is the applicant's mobile the one on their Aadhaar? A "No" asks for that number.
+  { id: "mobile_aadhaar_linked", bot: "Is the applicant's mobile linked to their Aadhaar?", kind: "choice", field: "mobile_aadhaar_linked", optional: true, choices: YES_NO_CHOICES },
+  { id: "aadhaar_linked_mobile", bot: "Aadhaar-linked mobile number?", kind: "text", field: "aadhaar_linked_mobile", placeholder: "10-digit mobile", optional: true, keepWhen: true,
+    when: (f) => f.mobile_aadhaar_linked === "false", validate: optionalMobile },
   // 4c) Co-applicant required? Asked when the decision hasn't been made yet (no
   //     flag, no co-applicant name on file). "Yes" reveals the co-applicant
   //     document slots in the table below and its detail turns.
@@ -99,6 +131,14 @@ export const SCRIPT: Turn[] = [
   { id: "coapp_relation", bot: "Co-applicant's relation to the applicant?", kind: "text", field: "coapp_relation", placeholder: "e.g. spouse", optional: true, when: hasCoapp },
   { id: "coapp_mobile", bot: "Co-applicant's mobile number?", kind: "text", field: "coapp_mobile", placeholder: "10-digit mobile", optional: true, when: hasCoapp, validate: (v) => (!v.trim() || MOBILE_RE.test(v.trim()) ? null : "Enter a valid 10-digit mobile, or skip.") },
   { id: "coapp_email", bot: "Co-applicant's email?", kind: "text", field: "coapp_email", placeholder: "name@example.com", optional: true, when: hasCoapp, validate: (v) => (!v.trim() || EMAIL_RE.test(v.trim()) ? null : "Enter a valid email, or skip.") },
+  // Credit Fair: the co-applicant's marital status (a spouse is married, not asked) and work.
+  { id: "coapp_marital_status", bot: "Co-applicant's marital status?", kind: "choice", field: "coapp_marital_status", optional: true, choices: MARITAL_CHOICES,
+    when: (f) => hasCoapp(f) && !isSpouse(f.coapp_relation) },
+  { id: "coapp_employment_type", bot: "Co-applicant's work?", kind: "choice", field: "coapp_employment_type", optional: true, when: hasCoapp,
+    choices: (f) => workChoices(toBool(f.coapp_earning)) },
+  { id: "coapp_organization_name", bot: "Co-applicant's employer / business name?", kind: "text", field: "coapp_organization_name", placeholder: "Name", optional: true, keepWhen: true, when: coappEarns },
+  { id: "coapp_monthly_income", bot: "Co-applicant's monthly income (₹)?", kind: "text", field: "coapp_monthly_income", placeholder: "e.g. 50000", optional: true, keepWhen: true, when: coappEarns,
+    validate: optionalIncome },
 
   // Bank statement — its own upload step (not one of the table's slots).
   // Asked when there's no statement, or one is on file but its details were never read.
@@ -106,24 +146,41 @@ export const SCRIPT: Turn[] = [
     uploads: [{ name: "file", label: "Bank statement" }], extractRoute: "extract-bank-statement", extraForm: { method: "manual_epdf" } },
 
   // 6) Quotation / proforma — its own step (never in the table; Gemini tags it "other").
-  { id: "quotation", bot: "Upload the quotation / proforma invoice — I'll read the project cost & size.", kind: "docs", docLabel: "Quotation / invoice",
+  { id: "quotation", bot: "Upload the quotation / proforma invoice. I'll read the project cost, size and brands.", kind: "docs", docLabel: "Quotation / invoice",
     uploads: [{ name: "proforma", label: "Quotation / invoice" }], extractRoute: "extract-loan-docs" },
+  // Credit Fair: the panel and inverter brand, always asked: the brand read from the
+  // quotation first, as the current answer (one tap keeps it, Skip keeps it too;
+  // 23/12/2026), then the full list with a search box, or typed after "Other".
+  { id: "panel_brand", bot: "Which solar panel brand?", kind: "choice", field: "panel_brand", optional: true, search: true,
+    choices: (f) => brandChoices("panel_brand", f.panel_brand) },
+  { id: "panel_brand_other", bot: "Name of the solar panel brand?", kind: "text", field: "panel_brand", placeholder: "Brand", optional: true, keepWhen: true,
+    when: otherPicked("panel_brand"), validate: optionalBrand },
+  { id: "inverter_brand", bot: "Which inverter brand?", kind: "choice", field: "inverter_brand", optional: true, search: true,
+    choices: (f) => brandChoices("inverter_brand", f.inverter_brand) },
+  { id: "inverter_brand_other", bot: "Name of the inverter brand?", kind: "text", field: "inverter_brand", placeholder: "Brand", optional: true, keepWhen: true,
+    when: otherPicked("inverter_brand"), validate: optionalBrand },
   { id: "loan_amount", bot: "Loan amount required (₹)?", kind: "text", field: "loan_amount_required", placeholder: "e.g. 250000",
     when: (f) => !(Number(f.loan_amount_required) > 0),
     validate: (v) => (!v.trim() || /^\d+(\.\d{1,2})?$/.test(v.trim()) ? null : "Enter the amount in digits, e.g. 250000 or 250000.50.") },
 
   // 11) Employment
-  { id: "employment_type", bot: "Employment type?", kind: "choice", field: "employment_type", choices: [
-    { value: "salaried", label: "Salaried" }, { value: "self_employed", label: "Self-employed" },
-  ] },
-  { id: "profession", bot: "Profession? (optional)", kind: "choice", field: "profession", optional: true, when: (f) => !!f.employment_type,
+  { id: "employment_type", bot: "Employment type?", kind: "choice", field: "employment_type", choices: APPLICANT_WORK_CHOICES },
+  { id: "profession", bot: "Profession? (optional)", kind: "choice", field: "profession", optional: true, keepWhen: true, when: (f) => professionsFor(f.employment_type).length > 0,
     choices: (f) => professionsFor(f.employment_type).map((p) => ({ value: p, label: p })) },
   { id: "profession_other", bot: "Please specify the profession.", kind: "text", field: "profession_other", placeholder: "e.g. Engineer", optional: true, when: (f) => f.profession === "Other" },
   // Employer / business name may already be filled from the sheet — skip when so.
   { id: "organization_name", bot: "Organization / business name? (optional)", kind: "text", field: "organization_name", placeholder: "Organization", optional: true, when: (f) => !(f.organization_name && f.organization_name.trim()) },
   // Digits only, like the loan amount (15/12/2026 — "6,00,000" was saved as nothing).
-  { id: "annual_income", bot: "Annual income (₹)? (optional)", kind: "text", field: "annual_income", placeholder: "e.g. 600000", optional: true,
-    validate: (v) => (!v.trim() || /^\d+(\.\d{1,2})?$/.test(v.trim()) ? null : "Enter the amount in digits, e.g. 600000 or 600000.50.") },
+  // Monthly, as Credit Fair asks it (23/12/2026 — was the annual income; old files keep theirs).
+  { id: "monthly_income", bot: "Monthly income (₹)? (optional)", kind: "text", field: "monthly_income", placeholder: "e.g. 50000", optional: true,
+    validate: optionalIncome },
+  // Credit Fair: marital status (a spouse co-applicant means married), and the house.
+  { id: "marital_status", bot: "Applicant's marital status?", kind: "choice", field: "marital_status", optional: true, choices: MARITAL_CHOICES,
+    when: (f) => !spouseCoapp(f) },
+  { id: "install_address_status", bot: "Is the installation property owned or rented?", kind: "choice", field: "install_address_status", optional: true, choices: ADDRESS_STATUS_CHOICES },
+  { id: "lives_at_install", bot: "Does the applicant live at the installation address?", kind: "choice", field: "lives_at_install", optional: true, choices: YES_NO_CHOICES },
+  { id: "home_address_status", bot: "Is the applicant's home owned or rented?", kind: "choice", field: "home_address_status", optional: true, choices: ADDRESS_STATUS_CHOICES, keepWhen: true,
+    when: (f) => f.lives_at_install === "false" },
 
   // Additional documents (optional)
   { id: "additional_docs", bot: "Any other documents to add? (optional — skip if none)", kind: "docs", docLabel: "Additional documents", optional: true,
@@ -142,6 +199,52 @@ export const SCRIPT: Turn[] = [
     { value: "on_grid", label: "On-Grid" }, { value: "off_grid", label: "Off-Grid" }, { value: "hybrid", label: "Hybrid" },
   ] },
 ];
+
+// The turn order before the Credit Fair turns came (23/12/2026). A chat saved
+// before then kept only its position in this list (cursor), not its turn.
+const SCRIPT_V1_IDS = [
+  "epc", "install_pincode", "info_sheet", "plant_use_type", "system_type", "borrower_mobile", "lead_owner_name",
+  "borrower_email", "coapp_needed", "doc_choice", "doc_table", "coapp_relation", "coapp_mobile", "coapp_email", "bank",
+  "quotation", "loan_amount", "employment_type", "profession", "profession_other", "organization_name", "annual_income",
+  "additional_docs", "consent", "loanconfig", "edit_borrower_email", "edit_system_type",
+];
+/** Where a saved chat resumes: on its saved turn (`turnId`, kept since 23/12/2026),
+ *  else on the turn its old position (`cursor`) pointed at. */
+export function resumeIndex(turnId: unknown, cursor: unknown): number {
+  const at = (id: unknown) => (typeof id === "string" && id ? SCRIPT.findIndex((t) => t.id === id) : -1);
+  const saved = at(turnId);
+  if (saved >= 0) return saved;
+  const n = Math.max(0, Math.floor(Number(cursor) || 0));
+  if (typeof turnId === "string") return Math.min(n, SCRIPT.length); // saved since then, past the last turn
+  // The old annual income question is now the monthly one.
+  const old = at(SCRIPT_V1_IDS[n] === "annual_income" ? "monthly_income" : SCRIPT_V1_IDS[n]);
+  return old >= 0 ? old : Math.min(n, SCRIPT.length);
+}
+const indexOf = (id: string) => SCRIPT.findIndex((t) => t.id === id);
+// The turns a new application walks (the edit-only ones after the loan configuration aren't).
+const CREATE_IDS = SCRIPT.slice(0, indexOf("loanconfig") + 1).map((t) => t.id);
+export const BRANDS_AT = indexOf("panel_brand");
+const BRANDS_END = indexOf("inverter_brand_other");
+/** The brand turns, in order (a new quotation reads the brands again, so they follow it). */
+export const BRAND_TURNS = SCRIPT.slice(BRANDS_AT, BRANDS_END + 1).map((t) => t.id);
+/** A chat saved before the brand turns came, on a later turn, without both brands
+ *  (lib/creditfair-fields brandsFirst): that turn's id, kept in `_resume_at` while
+ *  the brands are asked first. Else null. */
+export const resumeBrandsFirst = (turnId: unknown, at: number, f: Form) => brandsFirst(CREATE_IDS, turnId, at, f);
+/** Past the brand turns with `_resume_at` set: the turn to go back to (never behind
+ *  `idx`). Else null. */
+export function brandsDone(idx: number, f: Form): number | null {
+  if (!f._resume_at || idx <= BRANDS_END) return null;
+  return Math.max(idx, indexOf(f._resume_at));
+}
+/** A quotation replaced (✎) with the chat past the brand turns (on `idx`), whose read
+ *  changed a brand from `before`: that turn's id, kept in `_resume_at` while the brands
+ *  are asked again (the new read first). Else null. */
+export function brandsAgain(idx: number, before: Form, read: Form): string | null {
+  const at = SCRIPT[idx];
+  if (!at || idx <= BRANDS_END) return null;
+  return [...BRAND_FIELDS].some((b) => b in read && (read[b] ?? "") !== (before[b] ?? "")) ? at.id : null;
+}
 
 // The complete-step payloads, keyed by step. Persistence during the flow is via
 // update-fields (any order); these run in sequence only at final submit to walk
@@ -214,7 +317,7 @@ export function fieldLabel(t: Turn): string {
 }
 
 // Fields where we show the typed amount in words (Indian format) for confirmation.
-export const AMOUNT_FIELDS = new Set(["loan_amount_required", "annual_income", "total_project_cost", "monthly_bill_amount", "lead_loan_amount"]);
+export const AMOUNT_FIELDS = new Set(["loan_amount_required", "annual_income", "monthly_income", "coapp_monthly_income", "total_project_cost", "monthly_bill_amount", "lead_loan_amount"]);
 
 // The path column(s) that make a document turn "already present" in edit mode.
 const DOC_PATHS: Record<string, string[]> = {

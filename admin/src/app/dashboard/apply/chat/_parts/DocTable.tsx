@@ -1,23 +1,41 @@
 "use client";
 
 // Loan chat · the document table: one row per document, each read on pick
-// (Aadhaar, PAN, bill, quotation, bank statement) or uploaded (photos).
+// (Aadhaar, PAN, bill, quotation, bank statement / cheque / passbook) or uploaded (photos).
+// A PAN card read as unsigned isn't taken: the EPC uploads the signed one (a read
+// that can't tell never blocks). `billCheck`: when the name read off the e-bill
+// doesn't match that person, the EPC can tick that the bill is in their name (the
+// reading can be wrong); where the bill owner was asked for, Continue waits for it.
 
 import { useEffect, useRef, useState } from "react";
 import { authHeaders } from "@/lib/auth";
 import { openLoanDoc } from "@/lib/storage";
 import { PINCODE_RE } from "@/lib/validators";
 import { errText } from "@/lib/errors";
+import { BRAND_FIELDS, brandValue } from "@/lib/creditfair-fields";
+import { billHolderLabel, billNameNote, signedValue, unsignedPanText } from "@/lib/id-checks";
+import { isBillOwner, personName } from "@/lib/loan-roles";
 import { PARTNER_THEME as THEME } from "@/components/chat/theme";
 import type { Form } from "@/components/chat/types";
-import { AddFileButton, ContinueRow, DocSlotTable, FieldRows, ReadingLine, SlotFileChip } from "@/components/chat/DocSlotTable";
+import { AddFileButton, ConfirmCheck, ContinueRow, DocSlotTable, FieldRows, ReadingLine, SlotFileChip } from "@/components/chat/DocSlotTable";
 import { UNIT_DONE_KEY, UNIT_FIELDS, geoTagged, type Row, type Slot, type Unit } from "./doc-rows";
+import { hasCoapp, p1Of, p2Of } from "./roles";
 import ExtraDocs, { type ExtraKey } from "./ExtraDocs";
 import { readQuotation, SizeUnitToggle } from "./QuotationDock";
 
 type SlotFile = { file: File; thumb: string | null };
+// A PAN card read as unsigned: its message is shown and there's no "Try again" (Replace is the way on).
+class UnsignedPan extends Error {}
+// The e-bill name tick cleared (a new bill read, or the bill name changed).
+const NO_BILL_TICK: Form = { _bill_holder: "", ebill_name_confirmed: "" };
+// Whose names a read (by unit) or a name row (by field) changes: the tick given
+// for that person goes with them, as it confirmed the names they had.
+const PERSON_OF: Record<string, "p1" | "p2"> = {
+  aadhaar: "p1", pan: "p1", aadhaar_name: "p1", _pan_name: "p1", borrower_name: "p1",
+  coapp_aadhaar: "p2", coapp_pan: "p2", coapp_aadhaar_name: "p2", _coapp_pan_name: "p2", coapp_name: "p2",
+};
 
-export default function DocTable({ appId, form, rows, docRows = [], review = false, extras, onPatch, onDone }: { appId: string; form: Form; rows: Row[]; docRows?: { id: string; category: string; storage_path: string | null }[]; review?: boolean; extras?: { bills: boolean; only?: ExtraKey[] }; onPatch: (p: Form) => void; onDone: () => void }) {
+export default function DocTable({ appId, form, rows, docRows = [], review = false, extras, billCheck = null, onPatch, onDone }: { appId: string; form: Form; rows: Row[]; docRows?: { id: string; category: string; storage_path: string | null }[]; review?: boolean; extras?: { bills: boolean; only?: ExtraKey[] }; billCheck?: "p1" | "p2" | null; onPatch: (p: Form) => void; onDone: () => void }) {
   const [extrasBusy, setExtrasBusy] = useState(false);
   const [files, setFiles] = useState<Partial<Record<Slot, SlotFile>>>({});
   const [skipped, setSkipped] = useState<Partial<Record<Slot, boolean>>>({});
@@ -25,7 +43,7 @@ export default function DocTable({ appId, form, rows, docRows = [], review = fal
   // though a document is already on file (editing). The existing path is kept
   // until a new file is actually picked, so backing out never wipes a document.
   const [reopened, setReopened] = useState<Partial<Record<Slot, boolean>>>({});
-  const [reads, setReads] = useState<Partial<Record<Unit, { status: "reading" | "done" | "error"; error?: string }>>>({});
+  const [reads, setReads] = useState<Partial<Record<Unit, { status: "reading" | "done" | "error"; error?: string; noRetry?: boolean }>>>({});
   const filesRef = useRef<Partial<Record<Slot, SlotFile>>>({});
   const mounted = useRef(true);
   // Picked images preview via object URLs — free each one when its file is
@@ -57,9 +75,23 @@ export default function DocTable({ appId, form, rows, docRows = [], review = fal
   // nothing continues while any read is running — the next turns act on it.
   const rowSettled = (r: Row) => !!skipped[r.slot] || (!!files[r.slot] && reads[r.unit]?.status === "done") || unitPrefilled(r.unit);
   const reading = Object.values(reads).some((x) => x?.status === "reading");
+  // An unsigned PAN card holds the table until a signed one is read.
+  const unsigned = rows.some((r) => !skipped[r.slot] && reads[r.unit]?.noRetry);
+  // The e-bill name tick: the person the bill should be in the name of has a name that
+  // doesn't match the bill's (lib/loan-roles isBillOwner).
+  const who = billCheck === "p2" ? p2Of(form) : p1Of(form);
+  const whoName = personName(who);
+  const mismatch = !!billCheck && !reading && !!whoName && isBillOwner(who, form.ebill_name) === false;
+  const ticked = form._bill_holder === billCheck || (!form._bill_holder && form.ebill_name_confirmed === "true");
+  // Whom the tick on file is for: the person it was ticked for here, else (a filed
+  // loan being edited) the bill owner, the co-applicant when there is one.
+  const tickFor = form._bill_holder || (form.ebill_name_confirmed === "true" ? (hasCoapp(form) ? "p2" : "p1") : "");
+  const untick = (key: string): Form => (tickFor && PERSON_OF[key] === tickFor ? NO_BILL_TICK : {});
+  // Only where person 2 was asked for as the bill owner: their name matches, or the tick.
+  const mustTick = billCheck === "p2" && form._p2_role === "owner" && mismatch && !ticked;
   // In review mode every row is already uploaded (or optional), so Continue is
   // always available — the table is for checking/fixing, not forced completion.
-  const allSettled = review || (!reading && !extrasBusy && rows.every(rowSettled));
+  const allSettled = !unsigned && !mustTick && (review || (!reading && !extrasBusy && rows.every(rowSettled)));
 
   async function callRoute(unit: Unit, f: Partial<Record<Slot, SlotFile>>): Promise<Form> {
     const fileOf = (s: Slot) => { const x = f[s]?.file; if (!x) throw new Error("File missing — re-attach it."); return x; };
@@ -90,10 +122,12 @@ export default function DocTable({ appId, form, rows, docRows = [], review = fal
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j?.ok) throw new Error(j?.error || "Couldn't read the PAN.");
       const x = j.fields ?? {};
+      // An unsigned card isn't taken: nothing is patched, so the PAN on file (editing) stays.
+      if (x.signed === false) throw new UnsignedPan(unsignedPanText(x.name || (applicant ? form.aadhaar_name : form.coapp_aadhaar_name) || null));
       const mime = file.type.startsWith("image/") ? "image/jpeg" : file.type; // the route stores images as JPEG
       // A PAN with no readable date keeps the date of birth already on file.
-      if (applicant) return { borrower_pan: x.pan ?? "", borrower_father_name: x.father_name ?? "", _pan_name: x.name ?? "", ...(x.dob ? { borrower_dob: x.dob } : {}), borrower_pan_path: j.storage_path ?? "", borrower_pan_mime: mime, borrower_pan_file_name: file.name, _pan_url: j.signed_url ?? "" };
-      return { coapp_pan: x.pan ?? "", coapp_father_name: x.father_name ?? "", _coapp_pan_name: x.name ?? "", ...(x.dob ? { coapp_dob: x.dob } : {}), coapp_pan_path: j.storage_path ?? "", _coapp_pan_mime: mime, _coapp_pan_file_name: file.name, _coapp_pan_url: j.signed_url ?? "" };
+      if (applicant) return { borrower_pan: x.pan ?? "", borrower_father_name: x.father_name ?? "", _pan_name: x.name ?? "", ...(x.dob ? { borrower_dob: x.dob } : {}), borrower_pan_path: j.storage_path ?? "", borrower_pan_mime: mime, borrower_pan_file_name: file.name, _pan_url: j.signed_url ?? "", pan_signed: signedValue(x.signed) };
+      return { coapp_pan: x.pan ?? "", coapp_father_name: x.father_name ?? "", _coapp_pan_name: x.name ?? "", ...(x.dob ? { coapp_dob: x.dob } : {}), coapp_pan_path: j.storage_path ?? "", _coapp_pan_mime: mime, _coapp_pan_file_name: file.name, _coapp_pan_url: j.signed_url ?? "", coapp_pan_signed: signedValue(x.signed) };
     }
     // E-bill — extract-loan-docs (ebill side).
     if (unit === "ebill") {
@@ -103,28 +137,29 @@ export default function DocTable({ appId, form, rows, docRows = [], review = fal
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j?.ok) throw new Error(j?.error || "Couldn't read the bill.");
       const e = j.ebill?.fields ?? {}; const path = j.ebill?.storage_path ?? "";
-      // The bill's pincode pre-fills the installation pincode question.
+      // The bill's pincode pre-fills the installation pincode question. A new bill clears the e-bill name tick.
       const pin = String(e.pincode ?? "").trim();
-      return { ebill_path: path, monthly_bill_amount: e.monthly_bill_amount != null ? String(e.monthly_bill_amount) : "", discom_name: e.discom_name ?? "", ca_number: e.ca_number ?? "", ebill_address_line: e.ebill_address_line ?? "", ebill_name: e.ebill_name ?? "", ...(PINCODE_RE.test(pin) ? { install_pincode: pin } : {}) };
+      return { ebill_path: path, monthly_bill_amount: e.monthly_bill_amount != null ? String(e.monthly_bill_amount) : "", discom_name: e.discom_name ?? "", ca_number: e.ca_number ?? "", ebill_address_line: e.ebill_address_line ?? "", ebill_name: e.ebill_name ?? "", ...(PINCODE_RE.test(pin) ? { install_pincode: pin } : {}), ...NO_BILL_TICK };
     }
     // Quotation / proforma — extract-loan-docs (proforma side); reads project
-    // size + total cost. Used in the review table's Replace.
+    // size, total cost and the panel / inverter brand. Used in the review table's Replace.
     if (unit === "quotation") return readQuotation(appId, fileOf("quotation"));
-    // Bank statement — stored AND read (holder, bank, a/c no., IFSC, type), the
-    // same reader the team's chat uses, so the profile's Bank details fill in
-    // and the team never has to ask for it again. Saved with the application on submit.
+    // Bank statement, cheque or passbook photo — stored AND read (holder, bank, branch, a/c
+    // no., IFSC, type), the same reader the team's chat uses, so the profile's Bank details
+    // fill in and the team never has to ask for it again. Saved with the application on submit.
     if (unit === "bank") {
       const fd = new FormData();
       fd.append("file", fileOf("bank"));
       fd.append("method", "manual_epdf");
       const res = await fetch(`/api/admin/loan-app/${appId}/extract-bank-statement`, { method: "POST", headers: authHeaders(), body: fd });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok || !j?.ok) throw new Error(j?.error || "Couldn't read the bank statement.");
+      if (!res.ok || !j?.ok) throw new Error(j?.error || "Couldn't read the bank document.");
       const b = (j.fields ?? {}) as Record<string, string | null>;
       return {
         bank_statement_path: j.storage_path ?? "", bank_statement_method: j.method ?? "manual_epdf",
         bank_account_holder: b.account_holder ?? "", bank_name: b.bank_name ?? "", bank_account_no: b.account_no ?? "",
         bank_ifsc: b.ifsc ?? "", bank_account_type: b.account_type ?? "", bank_mobile: b.mobile ?? "", bank_email: b.email ?? "",
+        bank_branch: b.branch ?? "",
       };
     }
     // Photos — upload only (no OCR); replace keeps one row/slot.
@@ -153,10 +188,11 @@ export default function DocTable({ appId, form, rows, docRows = [], review = fal
     setReads((s) => ({ ...s, [unit]: { status: "reading" } }));
     try {
       const patch = await callRoute(unit, f);
-      onPatch(patch);
+      onPatch({ ...patch, ...untick(unit) });
       if (mounted.current) setReads((s) => ({ ...s, [unit]: { status: "done" } }));
     } catch (e) {
-      if (mounted.current) setReads((s) => ({ ...s, [unit]: { status: "error", error: errText(e, "Couldn't read that.") } }));
+      const rd = e instanceof UnsignedPan ? { status: "error" as const, error: e.message, noRetry: true } : { status: "error" as const, error: errText(e, "Couldn't read that.") };
+      if (mounted.current) setReads((s) => ({ ...s, [unit]: rd }));
     }
   }
 
@@ -195,7 +231,7 @@ export default function DocTable({ appId, form, rows, docRows = [], review = fal
     if (rd?.status === "reading") return <ReadingLine theme={THEME} />;
     if (rd?.status === "error") {
       const canRetry = rows.find((r) => r.unit === unit)!.parts.every((p) => filesRef.current[p]);
-      return <span className="flex flex-wrap items-center gap-2 text-[11.5px]"><span className="text-red-600">{rd.error || "Couldn't read that."}</span>{canRetry && <button onClick={() => void run(unit, filesRef.current)} className="text-navy font-semibold hover:underline">Try again</button>}</span>;
+      return <span className="flex flex-wrap items-center gap-2 text-[11.5px]"><span className="text-red-600">{rd.error || "Couldn't read that."}</span>{canRetry && !rd.noRetry && <button onClick={() => void run(unit, filesRef.current)} className="text-navy font-semibold hover:underline">Try again</button>}</span>;
     }
     if (unitDone(unit)) {
       const build = UNIT_FIELDS[unit];
@@ -204,7 +240,8 @@ export default function DocTable({ appId, form, rows, docRows = [], review = fal
         ? <button onClick={() => void openLoanDoc(appId, tgt)} className="text-navy text-[11px] font-semibold hover:underline">View current file</button>
         : null;
       return build
-        ? <div className="flex flex-col gap-1.5">{viewLink}<FieldRows theme={THEME} fields={build(form).map((x) => { const value = form[x.field] || ""; return { ...x, value, ok: !!value }; })} onEdit={(field, value) => onPatch({ [field]: value })} />
+        ? <div className="flex flex-col gap-1.5">{viewLink}<FieldRows theme={THEME} fields={build(form).map((x) => { const value = form[x.field] || ""; return { ...x, value, ok: !!value }; })}
+            onEdit={(field, value) => onPatch({ [field]: BRAND_FIELDS.has(field) ? brandValue(value) : value, ...(field === "ebill_name" ? NO_BILL_TICK : untick(field)) })} />
             {unit === "quotation" && <SizeUnitToggle form={form} onPatch={onPatch} />}</div>
         : <span className="flex items-center gap-2 text-[11.5px] text-navy font-medium">Uploaded ✓{viewLink && <>· {viewLink}</>}</span>;
     }
@@ -215,8 +252,15 @@ export default function DocTable({ appId, form, rows, docRows = [], review = fal
     <div className="flex flex-col gap-2">
       {/* An edit step for the any-number uploads alone has no table rows. */}
       {rows.length > 0 && <DocSlotTable theme={THEME} rows={rows} skipped={skipped} onToggleSkip={toggleSkip} cell={cell} strip={(r) => strip(r.unit)} />}
+      {mismatch && billCheck && (
+        <ConfirmCheck theme={THEME} note={billNameNote(form.ebill_name)} label={billHolderLabel(whoName)} checked={ticked}
+          onChange={(v) => onPatch(v ? { _bill_holder: billCheck, ebill_name_confirmed: "true" } : NO_BILL_TICK)} />
+      )}
       {extras && <ExtraDocs appId={appId} form={form} docRows={docRows} bills={extras.bills} only={extras.only} onPatch={onPatch} onBusy={setExtrasBusy} />}
-      <ContinueRow theme={THEME} label="Continue →" onClick={onDone} disabled={!allSettled} hint={reading || extrasBusy ? "" : "Add or tick “Don't have it” for every row to continue."} />
+      <ContinueRow theme={THEME} label="Continue →" onClick={onDone} disabled={!allSettled}
+        hint={unsigned ? "Upload the signed PAN card to continue."
+          : mustTick ? "Tick the box, or upload the documents of the person named on the bill."
+          : reading || extrasBusy ? "" : "Add or tick “Don't have it” for every row to continue."} />
     </div>
   );
 }

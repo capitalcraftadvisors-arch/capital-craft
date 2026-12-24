@@ -5,6 +5,9 @@
 // "doc_name" returns { ok, name } — a short title for any document (Gemini
 // only: with no name the caller keeps the file's own name).
 //
+// "pan" also returns `signed` (0166): the card carries the holder's signature,
+// true / false; null when Gemini can't tell or the Vision fallback read it.
+//
 // Unified server-side OCR for the client (EPC onboarding + loan apply flows)
 // that previously called the Deno Edge Functions directly. Gemini reads the
 // document faithfully (PRIMARY); on ANY Gemini failure this route PROXIES the
@@ -82,7 +85,7 @@ export async function POST(req: NextRequest) {
       if (g) {
         return NextResponse.json({
           ok: true, source: "gemini", raw_text: JSON.stringify(g),
-          pan: g.pan, name: g.name, father_name: g.father_name, dob: g.dob,
+          pan: g.pan, name: g.name, father_name: g.father_name, dob: g.dob, signed: g.signed ?? null,
         });
       }
     } else if (type === "gst") {
@@ -124,7 +127,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         ok: true, source: "vision", raw_text: rawText,
         pan: isValidPan(cand) ? cand : null,
-        name: parsed.name, father_name: parsed.father_name, dob: parsed.dob,
+        name: parsed.name, father_name: parsed.father_name, dob: parsed.dob, signed: null,
       });
     }
     if (type === "gst") {

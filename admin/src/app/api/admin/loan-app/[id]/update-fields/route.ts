@@ -23,8 +23,16 @@
 //   • bill_on_applicant_name = true ("No co-applicant") clears every
 //     co-applicant column in the same write; the co-applicant's files are filed
 //     as "other" rows first, so they stay on the loan.
+//   • Credit Fair details (23/12/2026, migration 0165): the choice columns take
+//     only the shared values (lib/creditfair-fields), monthly incomes are
+//     ₹1,000 or more, and an answer that makes a detail not apply clears it
+//     (cfClearCols — e.g. "lives at the site" clears the home status).
+//   • The PAN cards signed + the e-bill name tick (23/12/2026, migration 0166,
+//     lib/id-checks): "true" / "false", "" → null; "No co-applicant" clears the
+//     co-applicant's flag with the rest. A tick saved here stamps
+//     ebill_name_confirmed_by "team" (an untick clears it).
 //
-// Returns: { ok, updated: string[] } | { ok:false, error, updated?, rejected? }
+// Returns: { ok, updated: string[], values } | { ok:false, error, updated?, rejected? }
 
 import { NextRequest, NextResponse } from "next/server";
 import { err, dbAs, requireLogin, numOrNull } from "@/lib/api";
@@ -37,6 +45,10 @@ import { fileAsOtherRows } from "@/lib/loan-docs-refile";
 import { isOwnLoanPath } from "@/lib/loan-docs-server";
 import { LOAN_PATH_COLUMNS } from "@/lib/loan-doc-checklist";
 import { errText } from "@/lib/errors";
+import { BILL_TICK_BY } from "@/lib/id-checks";
+import {
+  ADDRESS_STATUSES, BRAND_MAX, EMPLOYMENT_TYPES, MARITAL_STATUSES, MIN_MONTHLY_INCOME, NAME_MAX, cfClearCols,
+} from "@/lib/creditfair-fields";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -58,11 +70,22 @@ const TEXT_COLS = new Set([
   "employment_type", "profession", "profession_other", "organization_name",
   "bank_statement_method", "bank_statement_path",
   "bank_account_holder", "bank_name", "bank_account_no", "bank_ifsc", "bank_account_type", "bank_mobile", "bank_email",
+  // Credit Fair details (0165).
+  "aadhaar_linked_mobile", "marital_status", "coapp_marital_status", "coapp_employment_type", "coapp_organization_name",
+  "install_address_status", "home_address_status", "panel_brand", "inverter_brand", "bank_branch",
 ]);
 const NUM_COLS = new Set([
   "project_size", "total_project_cost", "loan_amount_required", "monthly_bill_amount", "annual_income",
   "roi_percent", "central_subsidy", "state_subsidy", "selected_tenure_years", "selected_monthly_emi", "selected_subsidy_emi",
+  "monthly_income", "coapp_monthly_income",
 ]);
+// A monthly income is ₹1,000 or more (as the Partner Portal checks it).
+const INCOME_COLS = new Set(["monthly_income", "coapp_monthly_income"]);
+// Free text kept to the length the profile and Credit Fair take.
+const TEXT_CAP: Record<string, number> = {
+  panel_brand: BRAND_MAX, inverter_brand: BRAND_MAX, bank_branch: BRAND_MAX,
+  organization_name: NAME_MAX, coapp_organization_name: NAME_MAX,
+};
 // Real DATE / timestamp columns. The Aadhaar DOBs are text — DOB_TEXT_COLS.
 const DATE_COLS = new Set([
   "borrower_dob",
@@ -71,7 +94,11 @@ const DATE_COLS = new Set([
 // 15/12/2026: aadhaar_dob / coapp_dob were DATE_COLS here (ISO, and a year-only
 // DOB became NULL) and coapp_aadhaar_dob wasn't allowed at all (an edit was dropped).
 const DOB_TEXT_COLS = new Set(["aadhaar_dob", "coapp_dob", "coapp_aadhaar_dob"]);
-const BOOL_COLS = new Set(["bill_on_applicant_name"]);
+const BOOL_COLS = new Set([
+  "bill_on_applicant_name", "mobile_aadhaar_linked", "lives_at_install",
+  // The PAN cards are signed + the e-bill name tick (0166, lib/id-checks).
+  "pan_signed", "coapp_pan_signed", "ebill_name_confirmed",
+]);
 // consent_policies is no longer written here (15/12/2026): consent goes through
 // complete-step-1, which stamps it once with the full list.
 
@@ -85,7 +112,19 @@ const COAPP_AADHAAR_INVALID = "Co-applicant Aadhaar number must be exactly 12 di
 // Format checks — the lib/validators rules complete-step-1..4 and loan-apply use.
 const digits = (s: string) => s.replace(/\D/g, "");
 const compact = (s: string) => s.replace(/\s/g, "").toUpperCase();
+// One of the shared Credit Fair choice lists (lib/creditfair-fields), exactly.
+const oneOf = (values: readonly string[]) => new RegExp(`^(?:${values.join("|")})$`);
+const MARITAL_RE = oneOf(MARITAL_STATUSES);
+const ADDRESS_RE = oneOf(ADDRESS_STATUSES);
+const WORK_RE = oneOf(EMPLOYMENT_TYPES);
 const CHECKS: Record<string, { clean?: (s: string) => string; re: RegExp; error: string }> = {
+  aadhaar_linked_mobile:  { clean: digits, re: MOBILE_RE,   error: "Aadhaar-linked mobile is invalid." },
+  marital_status:         {                re: MARITAL_RE,  error: "Marital status is invalid." },
+  coapp_marital_status:   {                re: MARITAL_RE,  error: "Co-applicant marital status is invalid." },
+  employment_type:        {                re: WORK_RE,     error: "Employment type is invalid." },
+  coapp_employment_type:  {                re: WORK_RE,     error: "Co-applicant work is invalid." },
+  install_address_status: {                re: ADDRESS_RE,  error: "Installation property status is invalid." },
+  home_address_status:    {                re: ADDRESS_RE,  error: "Home status is invalid." },
   borrower_pan:    { clean: compact, re: PAN_RE,     error: "Applicant PAN is invalid." },
   coapp_pan:       { clean: compact, re: PAN_RE,     error: "Co-applicant PAN is invalid." },
   borrower_mobile: { clean: digits,  re: MOBILE_RE,  error: "Applicant mobile is invalid." },
@@ -107,6 +146,8 @@ const COAPP_CLEAR = [
   ...COAPP_FILE_COLS, "coapp_aadhaar_face_path",
   ...["name", "dob", "gender", "number", "number_masked", "care_of", "address"].map((f) => `coapp_aadhaar_${f}`),
   "coapp_earning", "coapp_monthly_income", "coapp_role_reason", // 0091
+  "coapp_marital_status", "coapp_employment_type", "coapp_organization_name", // 0165
+  "coapp_pan_signed", // 0166
 ];
 
 const PATH_COLS = new Set<string>(LOAN_PATH_COLUMNS);
@@ -126,13 +167,15 @@ function coerce(key: string, raw: unknown): unknown {
   }
   if (BOOL_COLS.has(key)) {
     if (typeof raw === "boolean") return raw;
-    if (raw === "yes") return true;
-    if (raw === "no") return false;
+    // The chats send "true" / "false" (23/12/2026 — Boolean("false") was true).
+    if (raw === "yes" || raw === "true") return true;
+    if (raw === "no" || raw === "false") return false;
     if (raw === "" || raw == null) return null;
     return Boolean(raw);
   }
   const s = String(raw ?? "").trim();
-  return s ? s : null;
+  const cap = TEXT_CAP[key];
+  return s ? (cap ? s.slice(0, cap) : s) : null;
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
@@ -157,6 +200,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         val = chk.clean ? chk.clean(val) : val;
         if (!chk.re.test(val as string)) { rejected.push({ key: k, error: chk.error }); continue; }
       }
+      if (INCOME_COLS.has(k) && typeof val === "number" && val < MIN_MONTHLY_INCOME) {
+        rejected.push({ key: k, error: "Monthly income must be ₹1,000 or more." }); continue;
+      }
       // A document path must be this loan's own file (15/12/2026 — any stored
       // object could be attached; lib/loan-docs-server isOwnLoanPath).
       if (PATH_COLS.has(k) && typeof val === "string" && !isOwnLoanPath(appId, val)) {
@@ -176,6 +222,15 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       patch[col] = n.number;
       patch[maskedCol] = n.masked;
     }
+
+    // An answer that makes a detail not apply clears it in the same write (the
+    // mobile is the Aadhaar one, lives at the site, no work): lib/creditfair-fields.
+    // The co-applicant's employer and income go with their work only when this save
+    // also names the applicant's (a pensioner's co-applicant keeps them); the chat and
+    // the Credit Fair card send those clears themselves, worked out on the whole loan.
+    for (const c of cfClearCols(patch)) patch[c] = null;
+    // Who gave the e-bill name tick (0166): one saved here is the team's; an untick clears it.
+    if ("ebill_name_confirmed" in patch) patch[BILL_TICK_BY] = patch.ebill_name_confirmed === true ? "team" : null;
 
     const supabase = dbAs(token);
     const clearCoapp = patch.bill_on_applicant_name === true;
@@ -215,7 +270,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
       // Best-effort edit trail naming what changed (15/12/2026 — one "Updated N
       // details" line per answer said nothing). A "No co-applicant" shows as the flag.
-      const shown = saved.filter((k) => !k.endsWith("_masked") && !(clearCoapp && COAPP_CLEAR.includes(k)));
+      const shown = saved.filter((k) => !k.endsWith("_masked") && k !== BILL_TICK_BY && !(clearCoapp && COAPP_CLEAR.includes(k)));
       const detail = `Updated ${shown.length} detail${shown.length === 1 ? "" : "s"} via chatbot: ${shown.join(", ")}`;
       await logLoanActivityServer(supabase, appId, "field_edit", claims.business_id ?? null, { detail });
     }
@@ -226,7 +281,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         { status: 400 },
       );
     }
-    return NextResponse.json({ ok: true, updated: saved });
+    // `values` = each column as written (coerced, cleared ones null), so a caller
+    // can patch the loan it holds without reading it again.
+    return NextResponse.json({ ok: true, updated: saved, values: Object.fromEntries(saved.map((k) => [k, patch[k]])) });
   } catch (e) {
     const msg = errText(e);
     console.error("[update-fields] error:", msg);

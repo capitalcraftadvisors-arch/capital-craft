@@ -40,7 +40,8 @@ export function ReadCardFrame({ theme, icon = "📄", title = "Read from the doc
 
 /**
  * The value rows (no wrapper — the card's column holds them). A row with a
- * `field` can be changed: `onSave(field, value)`. `ok: false` shows "not found";
+ * `field` can be changed: `onSave(field, value)`. `ok: false` shows "not found" (an `optional` one a dash),
+ * a `warn` value shows in red (an unsigned PAN);
  * `display` (if set) is shown instead of `value` — the editor always starts
  * from `value`.
  */
@@ -64,7 +65,8 @@ export function EditableRows({ theme, rows, onSave }: {
           ) : (
             <span className="flex items-center gap-2 min-w-0">
               {f.ok
-                ? <span className="text-text font-medium text-right break-words">{f.display ?? f.value}</span>
+                ? <span className={`${f.warn ? "text-red-600" : "text-text"} font-medium text-right break-words`}>{f.display ?? f.value}</span>
+                : f.optional ? <span className="text-text-muted">—</span>
                 : <span className="text-amber-600 text-[12px] italic">not found</span>}
               {f.field && (
                 <button onClick={() => { setEditKey(`${i}:${f.field}`); setVal(f.ok ? f.value : ""); }} className={`opacity-60 hover:opacity-100 ${theme.accentText} text-[11px] hover:underline shrink-0`} aria-label="Edit">✎</button>

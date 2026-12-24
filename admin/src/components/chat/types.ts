@@ -17,8 +17,11 @@ export type Choice = { value: string; label: string; sub?: string };
 /** The chat's answers so far — every value kept as a string. */
 export type Form = Record<string, string>;
 
-/** One value read off a document. `field` = the form key it fills (then it is editable). */
-export type Fetched = { label: string; value: string; ok: boolean; field?: string };
+/** One value read off a document. `field` = the form key it fills (then it is editable).
+ *  `optional` = a value many documents don't print (the panel / inverter brand, asked
+ *  next anyway): empty, it shows a plain dash, not "not found", and isn't a read gap.
+ *  `warn` = a value to act on, shown in red, e.g. an unsigned PAN. */
+export type Fetched = { label: string; value: string; ok: boolean; field?: string; optional?: boolean; warn?: boolean };
 
 /** The card shown right after a read (ConfirmCard): the values, a note, the thumbnails; `edit` = replacing an earlier document. */
 export type ReadConfirm = { fields: Fetched[]; note: string; thumbs: (string | null)[]; edit?: boolean };

@@ -14,9 +14,11 @@
 // rooftop, any other documents) → earning (Yes / No) → role decision (lib/loan-roles):
 // a second person's Aadhaar + PAN only when the first can't be the sole
 // applicant (bill owner over 60 / under 21 / not earning, or the bill in someone
-// else's name) → the roles, stated in one line → relation + whose mobile (only
-// with a co-applicant) → applicant photo + bank statement → quotation → review →
-// the details not on any document (email, pincode, system type) → loan
+// else's name) → the roles, stated in one line → relation, whose mobile, email,
+// marital status, work + monthly income (only with a co-applicant) → applicant
+// photo + bank statement / cheque / passbook → quotation → review → the details not on any document
+// (email, Aadhaar-linked mobile, marital status, work + monthly income, house
+// status, pincode, system type) → loan
 // amount → tenure → lead owner → consent → success. Swapping roles is the
 // Capital Craft team's (admin profile), not the EPC's. All uploads/OCR run
 // against the EPC's own token; RLS scopes writes. Roles are decided here and
@@ -43,15 +45,17 @@ import { supabase } from "@/lib/supabase";
 import { clearChatDraft, loadChatDraft, saveChatDraft, withoutThumbs } from "@/lib/chat-draft";
 import { fetchLeads, linkLeadLoan } from "@/lib/leads";
 import { EMAIL_RE, PINCODE_RE } from "@/lib/validators";
+import { BRAND_FIELDS, BRAND_LATER, cfClearCols, isEarningWork, MIN_MONTHLY_INCOME, OTHER_BRAND, toBool } from "@/lib/creditfair-fields";
 // The chat kit (src/components/chat) — this chat's navy palette is PARTNER_THEME.
 import { PARTNER_THEME as THEME } from "@/components/chat/theme";
 import type { Choice, FileReceipt, Form } from "@/components/chat/types";
 import { useScrollToBottom } from "@/components/chat/hooks";
+import { ChoiceSearch } from "@/components/chat/ChoiceSearch";
 import { ChatDock, ChatError, ChatMessages } from "@/components/chat/ChatFrame";
 import { PartnerChatHeader, PartnerComposer, PartnerTypingBubble } from "@/components/chat/PartnerChrome";
 // This chat's own pieces (./_parts): the role decision, the script, the document rows and the docks.
 import { hasCoapp, p1Of, p2Of, yesNo } from "./_parts/roles";
-import { EDIT_INTRO, PICK_LABEL, SCRIPT, dobErr, nowLabel, rowsOf, uidGen, type Turn } from "./_parts/script";
+import { BRANDS_AT, EDIT_INTRO, PICK_LABEL, SCRIPT, choicesOf, dobErr, nowLabel, resumeBrandsFirst, resumeIndex, rowsOf, uidGen, type Turn } from "./_parts/script";
 import { APPLICANT_ROWS, COAPP_ROWS, QUOTATION_ROW, type Unit } from "./_parts/doc-rows";
 import { EXTRA_PICK, type ExtraKey } from "./_parts/ExtraDocs";
 import DocTable from "./_parts/DocTable";
@@ -68,8 +72,10 @@ const leadOwnerKey = () => `cc.leadOwner.${getBusiness()?.id ?? ""}`;
 // The application being filled in (one at a time per login, in this browser): a
 // refresh or a closed tab comes back to it, up to the last answer (lib/chat-draft).
 const draftKey = () => { const b = getBusiness(); return `cc_chat:loan:${b?.id ?? ""}:${b?.member?.id ?? "owner"}`; };
+// `turn` is the turn's id (since 23/12/2026): it places the chat, so turns added
+// since don't shift a draft (lib resumeIndex; `idx` is kept for older drafts).
 type LoanChatDraft = {
-  appId: string; msgs: Msg[]; form: Form; idx: number; undo: { msgs: Msg[]; form: Form; idx: number }[];
+  appId: string; msgs: Msg[]; form: Form; idx: number; turn?: string; undo: { msgs: Msg[]; form: Form; idx: number; turn?: string }[];
   subsidyCase: "subsidy" | "non_subsidy"; centralSub: string; tenure: number | null;
   lead?: string | null; // ?lead=<id> it was started from — the same lead continues this draft
 };
@@ -78,7 +84,13 @@ function lastLeadOwner(field: string): string {
 }
 
 // Fields whose typed amount is echoed in Indian words (amountInWords) under the input.
-const AMOUNT_FIELDS = new Set(["loan_amount_required"]);
+const AMOUNT_FIELDS = new Set(["loan_amount_required", "monthly_income", "coapp_monthly_income"]);
+// An answer as stored, with the answers it makes unneeded set to "" (lib/creditfair-fields
+// cfClearCols: the Aadhaar-linked number once the mobile is linked, and so on).
+const answerPatch = (field: string, value: string, f: Form): Form =>
+  ({ [field]: value, ...Object.fromEntries(cfClearCols({ [field]: value }, f).map((k) => [k, ""])) });
+// A monthly income as sent: one kept from an older file below today's minimum stays as stored.
+const incomeOf = (v?: string) => (v && Number(v) >= MIN_MONTHLY_INCOME ? v : undefined);
 
 export default function EpcLoanChatPage() {
   return (
@@ -177,7 +189,16 @@ function ChatInner() {
         if (d?.appId) {
           const { data } = await supabase().from("epc_applications").select("status").eq("id", d.appId).maybeSingle();
           if ((data as { status?: string } | null)?.status === "draft") {
-            setAppId(d.appId); setMsgs(d.msgs); setForm(d.form); setIdx(d.idx); setUndoStack(d.undo ?? []);
+            const at = resumeIndex(d.turn, d.idx);
+            // A draft saved before the brand turns came, past them: the brands first, then
+            // back to its turn (brands_back), whose question is asked again after them.
+            const back = resumeBrandsFirst(d.turn, at, d.form);
+            const asked = back ? `${back}:${d.form._pass || 0}` : "";
+            setAppId(d.appId);
+            setMsgs(back ? d.msgs.filter((m) => !(m.from === "bot" && m._id === asked)) : d.msgs);
+            setForm(back ? { ...d.form, _resume_at: back } : d.form);
+            setIdx(back ? BRANDS_AT : at);
+            setUndoStack((d.undo ?? []).map(({ turn: t, ...u }) => ({ ...u, idx: resumeIndex(t, u.idx) })));
             setSubsidyCase(d.subsidyCase ?? "subsidy"); setCentralSub(d.centralSub ?? ""); setTenure(d.tenure ?? null);
             leadRef.current = d.lead ?? null;
             const nm = await fetchEpcName();
@@ -241,8 +262,9 @@ function ChatInner() {
   // chat survives a refresh; cleared when the application is submitted.
   useEffect(() => {
     if (!ready || editMode || !appId || done) return;
-    const base = { appId, msgs: withoutThumbs(msgs), form, idx, subsidyCase, centralSub, tenure, lead: leadRef.current };
-    saveChatDraft(draftKey(), { ...base, undo: undoStack.map((s) => ({ ...s, msgs: withoutThumbs(s.msgs) })) }, { ...base, undo: [] });
+    const turnOf = (i: number) => SCRIPT[i]?.id ?? "";
+    const base = { appId, msgs: withoutThumbs(msgs), form, idx, turn: turnOf(idx), subsidyCase, centralSub, tenure, lead: leadRef.current };
+    saveChatDraft(draftKey(), { ...base, undo: undoStack.map((s) => ({ ...s, msgs: withoutThumbs(s.msgs), turn: turnOf(s.idx) })) }, { ...base, undo: [] });
   }, [ready, editMode, appId, done, msgs, form, idx, undoStack, subsidyCase, centralSub, tenure]);
 
   // Seed the loan-config defaults on arrival. When editing, prefer the values
@@ -291,6 +313,8 @@ function ChatInner() {
 
   // A when-stripped clone of a SCRIPT turn (edit mode always asks a chosen turn).
   const cloneTurn = (id: string): Turn => { const t = SCRIPT.find((x) => x.id === id)!; return { ...t, when: undefined }; };
+  // A SCRIPT turn as it is, its `when` kept (the follow-ups of a chosen turn).
+  const keepTurn = (id: string): Turn => SCRIPT.find((x) => x.id === id)!;
   // Build the edit script from the ticked picker keys: intro → selected docs →
   // co-applicant → quotation → details → loan → consent.
   function buildEditScript(keys: string[]): Turn[] {
@@ -299,15 +323,28 @@ function ChatInner() {
     const unitOn = (u: Unit) => has(u) || has(u + "_front") || has(u + "_back");
     const turns: Turn[] = [...EDIT_INTRO];
     const appUnits = (["aadhaar", "pan", "ebill", "rooftop", "selfie", "bank"] as Unit[]).filter(unitOn);
-    if (appUnits.length) turns.push({ id: "doc_table", bot: "Re-upload the selected document(s) — details are read again automatically.", kind: "doc_table", rows: APPLICANT_ROWS.filter((r) => appUnits.includes(r.unit)) });
+    // The e-bill name tick comes with a new bill or a new ID (the names compared change);
+    // the bill owner is the co-applicant when there is one.
+    const billOwner = (f: Form): "p1" | "p2" => (hasCoapp(f) ? "p2" : "p1");
+    const namesChange = appUnits.some((u) => u === "aadhaar" || u === "pan" || u === "ebill");
+    if (appUnits.length) turns.push({ id: "doc_table", bot: "Re-upload the selected document(s) — details are read again automatically.", kind: "doc_table", rows: APPLICANT_ROWS.filter((r) => appUnits.includes(r.unit)), billCheck: namesChange ? billOwner : undefined });
     const coUnits = (["coapp_aadhaar", "coapp_pan"] as Unit[]).filter(unitOn);
-    if (coUnits.length) turns.push({ id: "coapp_docs", bot: "Re-upload the co-applicant document(s).", kind: "coapp_docs", rows: COAPP_ROWS.filter((r) => coUnits.includes(r.unit)) });
+    if (coUnits.length) turns.push({ id: "coapp_docs", bot: "Re-upload the co-applicant document(s).", kind: "coapp_docs", rows: COAPP_ROWS.filter((r) => coUnits.includes(r.unit)), billCheck: billOwner });
     const extras = (Object.keys(EXTRA_PICK) as ExtraKey[]).filter((k) => has(EXTRA_PICK[k]));
     if (extras.length) turns.push({ id: "extra_docs", bot: "Add the documents below.", kind: "doc_table", rows: [], extras });
     if (has("coapp_mobile")) turns.push(cloneTurn("coapp_mobile"));
     if (has("coapp_email")) turns.push(cloneTurn("coapp_email"));
     if (has("quotation")) turns.push(cloneTurn("quotation"));
+    // The brands: both picked again; a typed one only after "Other". A new quotation
+    // reads them again, so they follow it (the new read first, as the current answer).
+    if (has("brands") || has("quotation")) turns.push(cloneTurn("panel_brand"), keepTurn("panel_brand_other"), cloneTurn("inverter_brand"), keepTurn("inverter_brand_other"));
     if (has("borrower_email")) turns.push(cloneTurn("borrower_email"));
+    // The Credit Fair details: the first turn of each row is always asked, its follow-ups when they apply.
+    if (has("aadhaar_mobile")) turns.push(cloneTurn("aadhaar_linked"), keepTurn("aadhaar_mobile"));
+    // A spouse co-applicant makes both married (relation_marital), and neither is asked.
+    if (has("marital_status")) turns.push(keepTurn("relation_marital"), keepTurn("marital"), keepTurn("coapp_marital"));
+    if (has("work")) turns.push(cloneTurn("work"), ...["company", "income", "coapp_work", "coapp_company", "coapp_income"].map(keepTurn));
+    if (has("home")) turns.push(cloneTurn("house"), keepTurn("lives_there"), keepTurn("home_status"));
     if (has("install_pincode")) turns.push(cloneTurn("install_pincode"));
     if (has("system_type")) turns.push(cloneTurn("system_type"));
     if (has("plant_use_type")) turns.push(cloneTurn("plant_use_type"));
@@ -382,7 +419,11 @@ function ChatInner() {
     if (turn.validate === dobErr) v = fmtDate(toIsoDate(v));
     if (turn.id === "coapp_mobile" && v === form.borrower_mobile) { setError("Co-applicant mobile can't be the same as the applicant's."); return; }
     if (turn.id === "applicant_mobile" && v === form.coapp_mobile) { setError("Applicant mobile can't be the same as the co-applicant's."); return; }
-    const next = turn.field ? { ...form, [turn.field]: v } : form;
+    // The two emails differ, as the submit checks (the co-applicant's is asked first).
+    const sameEmail = (other?: string) => hasCoapp(form) && !!other && v.toLowerCase() === other.trim().toLowerCase();
+    if (turn.id === "coapp_email" && sameEmail(form.borrower_email)) { setError("Co-applicant email can't be the same as the applicant's."); return; }
+    if (turn.id === "borrower_email" && sameEmail(form.coapp_email)) { setError("Applicant email can't be the same as the co-applicant's."); return; }
+    const next = turn.field ? { ...form, ...answerPatch(turn.field, v, form) } : form;
     // The mobile creates the draft (once) before the document step.
     if (turn.id === "borrower_mobile" && !appId) {
       const ok = await register(next);
@@ -396,13 +437,16 @@ function ChatInner() {
 
   async function submitNumber() {
     if (!turn) return;
+    // The loan amount is checked against the project cost; any other amount by its own rule.
+    const loan = turn.field === "loan_amount_required";
+    if (!loan && turn.validate) { const e = turn.validate(input); if (e) { setError(e); return; } }
     const n = Number(amountInput(input));
     if (!Number.isFinite(n) || n <= 0) { setError("Enter a valid amount."); return; }
     const cost = Number(form.total_project_cost) || 0;
-    if (cost > 0 && n > cost) { setError(`Loan amount can't exceed the project cost (₹${cost.toLocaleString("en-IN")}).`); return; }
+    if (loan && cost > 0 && n > cost) { setError(`Loan amount can't exceed the project cost (₹${cost.toLocaleString("en-IN")}).`); return; }
     pushUndo();
-    pushUser(`₹${n.toLocaleString("en-IN")}`, undefined, turn.id, String(n));
-    if (turn.field) merge({ [turn.field]: String(n) });
+    pushUser(fmtRupees(n), undefined, turn.id, String(n));
+    if (turn.field) merge(answerPatch(turn.field, String(n), form));
     advance();
   }
 
@@ -432,7 +476,11 @@ function ChatInner() {
     if (!turn?.field) return;
     pushUndo();
     pushUser(c.label, undefined, turn.id);
-    const next = { ...form, [turn.field]: c.value };
+    // The "Other" brand leaves the brand empty: it is typed next. "Add later" leaves it
+    // empty too and moves on (`_<field>_later` skips the typed turn).
+    const brand = BRAND_FIELDS.has(turn.field);
+    const value = brand && (c.value === OTHER_BRAND || c.value === BRAND_LATER) ? "" : c.value;
+    const next = { ...form, ...answerPatch(turn.field, value, form), ...(brand ? { [`_${turn.field}_later`]: c.value === BRAND_LATER ? "1" : "" } : {}) };
     goTo(turn.next?.(next), next);
   }
 
@@ -536,6 +584,9 @@ function ChatInner() {
           borrower_pan_path: form.borrower_pan_path || undefined,
           borrower_pan_mime: form.borrower_pan_mime || undefined,
           borrower_pan_file_name: form.borrower_pan_file_name || undefined,
+          // The PAN cards' signature as read (0166): the applicant's with a PAN read here.
+          pan_signed: form.borrower_pan_path ? toBool(form.pan_signed) : undefined,
+          coapp_pan_signed: form.coapp_pan_path ? toBool(form.coapp_pan_signed) : null,
           applicant_earning: yesNo(form.applicant_earning) ?? undefined,
           // E-bill
           ebill_path: form.ebill_path || null,
@@ -544,6 +595,11 @@ function ChatInner() {
           ca_number: form.ca_number || null,
           ebill_address_line: form.ebill_address_line || null,
           ebill_name: form.ebill_name || null,
+          // The tick "This e-bill is in <name>'s name" (0166), with a bill on file: true when
+          // ticked in this chat (_bill_holder), false when not ticked; a tick already on file
+          // and kept is not sent, so who gave it stays (the route stamps a new one "epc").
+          ebill_name_confirmed: !form.ebill_path ? undefined
+            : form.ebill_name_confirmed !== "true" ? false : form._bill_holder ? true : undefined,
           // Quotation + rooftop
           proforma_invoice_path: form.proforma_invoice_path || null,
           rooftop_photo_path: form.rooftop_photo_path || null,
@@ -586,6 +642,26 @@ function ChatInner() {
           bank_account_holder: form.bank_account_holder || undefined, bank_name: form.bank_name || undefined,
           bank_account_no: form.bank_account_no || undefined, bank_ifsc: form.bank_ifsc || undefined,
           bank_account_type: form.bank_account_type || undefined, bank_mobile: form.bank_mobile || undefined, bank_email: form.bank_email || undefined,
+          // The branch follows the statement on file (none read from a new one → cleared).
+          bank_branch: form.bank_statement_path ? form.bank_branch || null : undefined,
+          // The Credit Fair details (0165), each only when set. A work type kept from
+          // an older file that isn't one of today's choices stays as stored.
+          mobile_aadhaar_linked: toBool(form.mobile_aadhaar_linked) ?? undefined,
+          aadhaar_linked_mobile: form.aadhaar_linked_mobile || undefined,
+          marital_status: form.marital_status || undefined,
+          coapp_marital_status: form.coapp_marital_status || undefined,
+          employment_type: isEarningWork(form.employment_type) ? form.employment_type : undefined,
+          organization_name: form.organization_name || undefined,
+          monthly_income: incomeOf(form.monthly_income),
+          coapp_employment_type: form.coapp_employment_type || undefined,
+          coapp_organization_name: form.coapp_organization_name || undefined,
+          coapp_monthly_income: incomeOf(form.coapp_monthly_income),
+          install_address_status: form.install_address_status || undefined,
+          lives_at_install: toBool(form.lives_at_install) ?? undefined,
+          home_address_status: form.home_address_status || undefined,
+          // The brands follow the quotation on file (a new one naming none, left empty → cleared).
+          panel_brand: form.proforma_invoice_path ? form.panel_brand || null : form.panel_brand || undefined,
+          inverter_brand: form.proforma_invoice_path ? form.inverter_brand || null : form.inverter_brand || undefined,
         }),
       });
       const j = await res.json().catch(() => ({}));
@@ -672,7 +748,7 @@ function ChatInner() {
                   <div className="text-[11.5px] text-navy-ink px-4">₹{amt.toLocaleString("en-IN")} — <span className="font-medium">{amountInWords(amt)} rupees</span></div>
                 )}
                 {/* The loan as a share of the project cost read from the quotation. */}
-                {amt > 0 && pctOf(amt, form.total_project_cost) && (
+                {turn.field === "loan_amount_required" && amt > 0 && pctOf(amt, form.total_project_cost) && (
                   <div className="text-[11.5px] text-navy-ink px-4">
                     <span className="font-semibold">{pctOf(amt, form.total_project_cost)}</span> of the project cost ({fmtRupees(Number(form.total_project_cost))})
                   </div>
@@ -681,19 +757,25 @@ function ChatInner() {
             );
           })()}
 
-          {turn.kind === "choice" && (
-            <div className="grid sm:grid-cols-2 gap-2">
-              {turn.choices!.map((c) => {
-                // In edit mode, highlight + tag the value already on the application.
-                const current = !!turn.field && form[turn.field!] === c.value;
-                return (
-                  <button key={c.value || c.label} onClick={() => void choose(c)} className={["text-left px-4 py-3 rounded-xl border bg-white hover:border-navy hover:bg-navy-soft transition", current ? "border-navy bg-navy-soft" : "border-line"].join(" ")}>
-                    <div className="text-[14px] font-semibold text-text flex items-center gap-2">{c.label}{current && <span className="text-[10px] font-semibold text-navy bg-navy-tint rounded-full px-2 py-0.5">Current</span>}</div>{c.sub && <div className="text-[12px] text-text-muted">{c.sub}</div>}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {turn.kind === "choice" && (() => {
+            const grid = (list: Choice[]) => (
+              <div className="grid sm:grid-cols-2 gap-2">
+                {list.map((c) => {
+                  // In edit mode, highlight + tag the value already on the application.
+                  const current = !!turn.field && form[turn.field!] === c.value;
+                  return (
+                    <button key={c.value || c.label} onClick={() => void choose(c)} className={["text-left px-4 py-3 rounded-xl border bg-white hover:border-navy hover:bg-navy-soft transition", current ? "border-navy bg-navy-soft" : "border-line"].join(" ")}>
+                      <div className="text-[14px] font-semibold text-text flex items-center gap-2">{c.label}{current && <span className="text-[10px] font-semibold text-navy bg-navy-tint rounded-full px-2 py-0.5">Current</span>}</div>{c.sub && <div className="text-[12px] text-text-muted">{c.sub}</div>}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+            // A long list (the brands) gets a search box; "Other" and "Add later" always show.
+            return turn.search
+              ? <ChoiceSearch key={turn.id} theme={THEME} choices={choicesOf(turn, form)} pinned={[OTHER_BRAND, BRAND_LATER]} onPick={(c) => void choose(c)}>{grid}</ChoiceSearch>
+              : grid(choicesOf(turn, form));
+          })()}
 
           {turn.kind === "consent" && (
             <div className="flex gap-2 flex-wrap">
@@ -725,6 +807,7 @@ function ChatInner() {
           {turn.kind === "doc_table" && appId && (
             <DocTable
               key={"applicant-docs-" + idx} appId={appId} form={form} docRows={docRows} rows={rowsOf(turn, form) ?? APPLICANT_ROWS} onPatch={merge} onDone={finishDocTable}
+              billCheck={turn.billCheck?.(form) ?? null}
               // The first table (applying) also takes any other documents, and more bills /
               // rooftop photos for commercial; an edit step opens just the granted ones.
               extras={turn.extras ? { bills: form.plant_use_type === "commercial", only: turn.extras }
@@ -736,7 +819,7 @@ function ChatInner() {
               even on a file saved without one (15/12/2026 — the stored "no co-applicant"
               flag was re-sent, hiding the new documents). */}
           {turn.kind === "coapp_docs" && appId && (
-            <DocTable key={"coapp-docs-" + idx} appId={appId} form={form} docRows={docRows} rows={rowsOf(turn, form) ?? COAPP_ROWS}
+            <DocTable key={"coapp-docs-" + idx} appId={appId} form={form} docRows={docRows} rows={rowsOf(turn, form) ?? COAPP_ROWS} billCheck={turn.billCheck?.(form) ?? null}
               onPatch={(p) => merge(p.coapp_aadhaar_front_path || p.coapp_pan_path ? { ...p, _has_coapp: "1" } : p)}
               onDone={() => { pushUndo(); advance(); }} />
           )}
@@ -749,7 +832,7 @@ function ChatInner() {
                 ...(hasCoapp(form) ? COAPP_ROWS : []),
                 QUOTATION_ROW,
               ]}
-              review onPatch={merge} onDone={() => { pushUndo(); advance(); }}
+              review billCheck={turn.billCheck?.(form) ?? null} onPatch={merge} onDone={() => { pushUndo(); advance(); }}
             />
           )}
 

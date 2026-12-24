@@ -2,7 +2,7 @@
 
 // Loan application step tracker card.
 //
-// Reusable across all Steps 2-6. Renders:
+// Reusable across all Steps 1-6. Renders:
 //   - Application ID (display or fallback to short uuid)
 //   - Customer/EPC name
 //   - Created date
@@ -21,6 +21,10 @@
 // currentStep is 1-based. Steps below currentStep render as "done"
 // (green), the currentStep renders as "active" (green ring + fill),
 // steps above render as "pending" (grey).
+//
+// With `onStep`, every other step up to `reached` (the furthest step the
+// application has got to; default currentStep) is a button that opens it: the
+// page saves first, then moves (pointers 23/12/2026). Later steps stay plain.
 
 import { fmtDate } from "@/lib/dates";
 
@@ -31,6 +35,10 @@ type Props = {
   createdAt?: string | Date | null;
   currentStep: number;
   totalSteps?: number;
+  /** A step was picked (the page saves, then opens it). */
+  onStep?: (n: number) => void;
+  /** The furthest step the application has reached (steps after it stay plain). */
+  reached?: number;
 };
 
 const STEP_LABELS = [
@@ -49,6 +57,8 @@ export default function LoanAppStepTracker({
   createdAt,
   currentStep,
   totalSteps = 6,
+  onStep,
+  reached,
 }: Props) {
   const total = Math.max(1, totalSteps);
   const clamped = Math.min(Math.max(currentStep, 1), total);
@@ -87,7 +97,8 @@ export default function LoanAppStepTracker({
       {/* Divider */}
       <div className="mt-5 mb-5 h-px bg-line" />
 
-      {/* Tracker row */}
+      {/* Tracker row. The connector is drawn behind, from the circle to the
+          next step, so a step's button holds just its circle and label. */}
       <ol className="flex items-start gap-1">
         {Array.from({ length: total }, (_, i) => {
           const stepNum = i + 1;
@@ -95,22 +106,38 @@ export default function LoanAppStepTracker({
             stepNum < clamped ? "done" :
             stepNum === clamped ? "active" : "pending";
           const label = STEP_LABELS[i] ?? `Step ${stepNum}`;
-          return (
-            <li key={stepNum} className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
-                <StepCircle state={state} num={stepNum} />
-                {stepNum < total && <ConnectorLine done={state === "done"} />}
-              </div>
-              <p
+          const clickable = !!onStep && stepNum !== clamped && stepNum <= (reached ?? clamped);
+          const body = (
+            <>
+              <StepCircle state={state} num={stepNum} />
+              <span
                 className={[
-                  "mt-1.5 text-[11px] leading-tight",
+                  "block mt-1.5 text-[11px] leading-tight",
                   state === "active" ? "text-cc-ink font-semibold" :
                   state === "done"   ? "text-cc-green" :
                                        "text-text-muted",
+                  clickable ? "group-hover:underline" : "",
                 ].join(" ")}
               >
                 {label}
-              </p>
+              </span>
+            </>
+          );
+          return (
+            <li key={stepNum} className="flex-1 min-w-0 relative" aria-current={stepNum === clamped ? "step" : undefined}>
+              {stepNum < total && <ConnectorLine done={state === "done"} />}
+              {clickable ? (
+                <button
+                  type="button"
+                  onClick={() => onStep?.(stepNum)}
+                  aria-label={`Go to ${label}`}
+                  className="group w-full flex flex-col items-start text-left rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-cc-green/40"
+                >
+                  {body}
+                </button>
+              ) : (
+                <div className="flex flex-col items-start">{body}</div>
+              )}
             </li>
           );
         })}
@@ -144,11 +171,12 @@ function StepCircle({ state, num }: { state: "done" | "active" | "pending"; num:
   );
 }
 
+// From the circle's right edge (its 28px + the old 8px gap) to the next step, at the circle's middle.
 function ConnectorLine({ done }: { done: boolean }) {
   return (
     <span
       className={[
-        "flex-1 h-0.5 rounded-full",
+        "absolute left-9 right-0 top-[13px] h-0.5 rounded-full pointer-events-none",
         done ? "bg-cc-green" : "bg-line",
       ].join(" ")}
       aria-hidden

@@ -121,7 +121,7 @@ export default function BillToQuote({ quotes, tpl, template, prefill = null, onC
     const handed: QuotePrefill = {
       name: d.name, mobile: d.mobile, address: d.address, kw: doc.kw, discom: d.discom, state: d.state, k_number: d.k_number, cost: fig.total || null,
       pincode: d.pincode, sanctioned_kw: d.sanctioned_kw, domestic: d.domestic,
-      city: prefill?.city, email: prefill?.email, lead_id: prefill?.lead_id,
+      city: prefill?.city, email: prefill?.email, lead_id: prefill?.lead_id, lead_won: prefill?.lead_won,
     };
     if (onCustom) { onCustom(handed); return; }
     handQuotePrefill(handed);

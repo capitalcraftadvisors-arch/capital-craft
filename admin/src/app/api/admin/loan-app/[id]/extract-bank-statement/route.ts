@@ -16,7 +16,8 @@
 //   4. Upload to applications/{id}/bank_statement/ (a `path` is read in place).
 //   5. Run Vision DOCUMENT_TEXT_DETECTION + parseBankStatement to pull
 //      the retrieved-bank-info fields (best-effort — every field can be
-//      null and the Step 4 UI lets admin fill in what OCR misses).
+//      null and the Step 4 UI lets admin fill in what OCR misses). A branch
+//      the statement doesn't print comes from the IFSC (lib/ifsc-branch).
 //   6. Return { fields, storage_path, signed_url, uploaded_at }.
 //      NO DB write here — Step 4's Next button calls complete-step-4
 //      with the confirmed values.
@@ -27,6 +28,7 @@ import { UUID_RE } from "@/lib/validators";
 import { downloadBuffer } from "@/lib/gcs";
 import { extractBankStatement, type BankStatementFields } from "@/lib/bank-statement";
 import { geminiExtractBankStatement } from "@/lib/doc-extractors";
+import { branchFromIfsc } from "@/lib/ifsc-branch";
 import { readDoc, saveOcrRaw, signedUrlOrNull, storeLoanFile } from "@/lib/extract-server";
 import { ACCEPTED } from "@/lib/upload-rules";
 import { errText } from "@/lib/errors";
@@ -95,13 +97,15 @@ export async function POST(
     const { fields, rawText, visionError, source } = await readDoc<BankStatementFields>(
       { buffer: output, mime },
       {
-        account_holder: null, bank_name: null, account_no: null,
+        account_holder: null, bank_name: null, branch: null, account_no: null,
         ifsc: null, account_type: null, mobile: null, email: null,
       },
       geminiExtractBankStatement,
       extractBankStatement,
       "[extract-bank-statement] vision error:",
     );
+    // No branch printed → from a valid IFSC (only the code is sent; null on any failure).
+    if (!fields.branch && fields.ifsc) fields.branch = await branchFromIfsc(fields.ifsc);
 
     const signed = await signedUrlOrNull(path);
 

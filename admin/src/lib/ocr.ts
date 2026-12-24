@@ -49,6 +49,8 @@ export type PanOcrResult =
       name: string | null;
       father_name: string | null;
       dob: string | null;
+      // The card carries the holder's signature (0166); null = can't tell.
+      signed?: boolean | null;
     }
   | { ok: false; error: string };
 
@@ -59,7 +61,7 @@ export async function extractPan(file: File): Promise<PanOcrResult> {
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ type: "pan", imageBase64: base64, mimeType: file.type }),
   });
-  // The route already returns { ok, raw_text, pan, name, father_name, dob }
+  // The route already returns { ok, raw_text, pan, name, father_name, dob, signed }
   // with the PAN validated and the name/father/DOB parsed server-side.
   return res.json();
 }

@@ -4,6 +4,8 @@
 //   - Doc Sent  → pick a lender not yet sent docs, or type-to-add a new one.
 //   - Approve   → pick which lender approved (from those already sent docs).
 //   - Reject    → pick which lender rejected + capture the date + a reason.
+// initialKey / initialReason pre-fill it (Credit Fair's rejection, from the loan
+// profile's Credit Fair box); the page gives it a new key for each, so it re-mounts.
 
 import { useId, useState } from "react";
 import Button from "@/components/ui/Button";
@@ -19,6 +21,7 @@ const CUSTOM = "__custom__";
 
 export default function LoanLenderPickerModal({
   open, title, subtitle, options, allowAdd, needReason, needDate, confirmLabel, tone = "blue", onClose, onConfirm,
+  initialKey, initialReason,
 }: {
   open: boolean;
   title: string;
@@ -31,10 +34,13 @@ export default function LoanLenderPickerModal({
   tone?: "blue" | "green" | "red";
   onClose: () => void;
   onConfirm: (lender: PickerLender, reason?: string, date?: string) => void | Promise<void>;
+  /** The lender picked to begin with (only when it is one of the options). */
+  initialKey?: string;
+  initialReason?: string;
 }) {
-  const [sel, setSel] = useState("");
+  const [sel, setSel] = useState(() => (initialKey && options.some((o) => o.key === initialKey) ? initialKey : ""));
   const [custom, setCustom] = useState("");
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(initialReason ?? "");
   const [date, setDate] = useState<string>(() => localIsoDate(new Date()));
   const [busy, setBusy] = useState(false);
   const uid = useId(); // ids that tie the heading and labels to the pop-up and its fields

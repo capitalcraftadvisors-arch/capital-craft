@@ -1,7 +1,7 @@
 // Intake chat — the document table's fixed slots, read units, profile path columns and "read from the document" rows.
 
 import type { Fetched, Form } from "@/components/chat/types";
-import { frow, hasCoapp } from "./form-rules";
+import { frow, hasCoapp, signedRow } from "./form-rules";
 
 // ── Document-slot table ──────────────────────────────────────────────────────
 // The intake documents as fixed, labeled slots. Each ROW is one upload box; a
@@ -50,12 +50,13 @@ export const DOC_ROW_PATH: Record<DocSlot, string> = {
 };
 // Editable "read from the document" rows for a unit, from the current form — the
 // same field mapping the old per-doc review cards used. Photo units have none.
+// A PAN also shows whether the card is signed (signedRow).
 export const DOC_UNIT_FIELDS: Partial<Record<DocUnit, (f: Form) => Fetched[]>> = {
   aadhaar: (f) => [frow("Name", f.aadhaar_name || f.borrower_name, "aadhaar_name"), frow("DOB", f.aadhaar_dob, "aadhaar_dob"), frow("Gender", f.aadhaar_gender, "aadhaar_gender"), frow("Aadhaar", f.aadhaar_number, "aadhaar_number"), frow("Address", f.aadhaar_address, "aadhaar_address")],
-  applicant_pan: (f) => [frow("PAN", f.borrower_pan, "borrower_pan"), frow("Name", f.borrower_name, "borrower_name"), frow("Father", f.borrower_father_name, "borrower_father_name")],
+  applicant_pan: (f) => [frow("PAN", f.borrower_pan, "borrower_pan"), frow("Name", f.borrower_name, "borrower_name"), frow("Father", f.borrower_father_name, "borrower_father_name"), ...signedRow(f.pan_signed)],
   ebill: (f) => [frow("Monthly bill (₹)", f.monthly_bill_amount, "monthly_bill_amount"), frow("DISCOM", f.discom_name, "discom_name"), frow("Bill name", f.ebill_name, "ebill_name"), frow("CA number", f.ca_number, "ca_number")],
   coapp_aadhaar: (f) => [frow("Name", f.coapp_aadhaar_name || f.coapp_name, "coapp_aadhaar_name"), frow("DOB", f.coapp_aadhaar_dob, "coapp_aadhaar_dob"), frow("Aadhaar", f.coapp_aadhaar_number, "coapp_aadhaar_number"), frow("Address", f.coapp_aadhaar_address, "coapp_aadhaar_address")],
-  coapp_pan: (f) => [frow("PAN", f.coapp_pan, "coapp_pan"), frow("Name", f.coapp_name, "coapp_name"), frow("Father", f.coapp_father_name, "coapp_father_name")],
+  coapp_pan: (f) => [frow("PAN", f.coapp_pan, "coapp_pan"), frow("Name", f.coapp_name, "coapp_name"), frow("Father", f.coapp_father_name, "coapp_father_name"), ...signedRow(f.coapp_pan_signed)],
 };
 
 // Friendly per-unit label — used in the combined-PDF (single) review list.

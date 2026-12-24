@@ -19,6 +19,14 @@
 // DOBs through toDobText. With no co-applicant (bill_on_applicant_name not
 // false) every co-applicant column is cleared — the co-applicant's files are
 // filed as "other" rows first, so they stay on the loan.
+//
+// Since 23/12/2026: the co-applicant's PAN signed flag (coapp_pan_signed, 0166)
+// is written with the co-applicant when sent and cleared with it. The panel /
+// inverter brand read from a quotation uploaded here fills an EMPTY brand only:
+// a brand already set (read before, picked in a chat or typed) is never overwritten.
+// A page that uploaded a new e-bill or edited its name sends ebill_name_confirmed:
+// null, which clears the chats' e-bill name tick and who gave it (0166): the tick
+// confirmed the bill and name it was given for. Not sent (the team chat): kept.
 
 import { NextRequest, NextResponse } from "next/server";
 import { err, dbAs, requireLogin, loadLoanRow, strOrNull, numOrNull } from "@/lib/api";
@@ -29,6 +37,7 @@ import { toDobText } from "@/lib/dates";
 import { fileAsOtherRows } from "@/lib/loan-docs-refile";
 import { logLoanActivityServer } from "@/lib/loan-activity-server";
 import { errText } from "@/lib/errors";
+import { BRAND_FIELDS, brandValue } from "@/lib/creditfair-fields";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -114,6 +123,8 @@ export async function POST(
     let coapp_aadhaar_front_path:    string | null = null;
     let coapp_aadhaar_back_path:     string | null = null;
     let coapp_aadhaar_face_path:     string | null = null;
+    // undefined = not sent: the stored flag stays.
+    let coapp_pan_signed: boolean | null | undefined;
 
     if (bill_on_applicant_name === false) {
       coapp_pan         = strOrNull(b.coapp_pan)?.toUpperCase() ?? null;
@@ -135,6 +146,7 @@ export async function POST(
       coapp_aadhaar_front_path    = strOrNull(b.coapp_aadhaar_front_path);
       coapp_aadhaar_back_path     = strOrNull(b.coapp_aadhaar_back_path);
       coapp_aadhaar_face_path     = strOrNull(b.coapp_aadhaar_face_path);
+      if ("coapp_pan_signed" in b) coapp_pan_signed = typeof b.coapp_pan_signed === "boolean" ? b.coapp_pan_signed : null;
 
       // Admin-only route — co-applicant fields optional; reject only
       // present-and-invalid values.
@@ -151,15 +163,23 @@ export async function POST(
       ? b.rooftop_photo_gps as Record<string, unknown>
       : null;
 
+    // The brands read from the quotation, when the page sends them.
+    const brandsRead = [...BRAND_FIELDS].map((c) => [c, brandValue(b[c])] as const).filter(([, v]) => v);
+
     // ── Persist + advance ─────────────────────────────────
     const supabase = dbAs(token);
 
     // With a co-applicant: the stored Aadhaar number (a masked one keeps it).
-    // Without: the co-applicant files about to be cleared.
+    // Without: the co-applicant files about to be cleared. A brand sent: the
+    // stored one, so only an empty brand is filled.
     const app = await loadLoanRow(supabase, appId, "id, current_step, borrower_mobile, borrower_email, " + (
-      bill_on_applicant_name === false ? "coapp_aadhaar_number" : "coapp_pan_path, coapp_aadhaar_front_path, coapp_aadhaar_back_path"));
+      bill_on_applicant_name === false ? "coapp_aadhaar_number" : "coapp_pan_path, coapp_aadhaar_front_path, coapp_aadhaar_back_path")
+      + brandsRead.map(([c]) => `, ${c}`).join(""));
     if (app instanceof Response) return app;
     if ((app.current_step ?? 1) < 3) return err("Complete Step 2 before Step 3.", 409);
+    const brandPatch: Record<string, string> = {};
+    for (const [c, v] of brandsRead) if (!String(app[c] ?? "").trim()) brandPatch[c] = v;
+    const untick = "ebill_name_confirmed" in b && b.ebill_name_confirmed === null;
 
     // 15/12/2026: a masked value was kept IN coapp_aadhaar_number (the full column).
     if (bill_on_applicant_name === false) {
@@ -227,8 +247,14 @@ export async function POST(
         coapp_aadhaar_front_path,
         coapp_aadhaar_back_path,
         coapp_aadhaar_face_path,
-        // The 0091 co-applicant details go with the co-applicant.
-        ...(bill_on_applicant_name === false ? {} : { coapp_earning: null, coapp_monthly_income: null, coapp_role_reason: null }),
+        // The 0091 / 0165 / 0166 co-applicant details go with the co-applicant.
+        ...(bill_on_applicant_name === false ? (coapp_pan_signed === undefined ? {} : { coapp_pan_signed }) : {
+          coapp_earning: null, coapp_monthly_income: null, coapp_role_reason: null,
+          coapp_marital_status: null, coapp_employment_type: null, coapp_organization_name: null,
+          coapp_pan_signed: null,
+        }),
+        ...brandPatch,
+        ...(untick ? { ebill_name_confirmed: null, ebill_name_confirmed_by: null } : {}),
         rooftop_photo_path,
         rooftop_photo_uploaded_at,
         // GPS is written when the caller sends it, or when there's no rooftop

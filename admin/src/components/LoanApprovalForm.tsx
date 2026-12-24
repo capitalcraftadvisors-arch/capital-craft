@@ -12,6 +12,10 @@
 //
 // The table itself lives in @/components/ApprovalDetailsTable — that's the
 // single place to change its fields (stored as jsonb, so no migration).
+//
+// `suggest` (the loan profile's Credit Fair box, "Fill approval"): what Credit Fair
+// told us, pre-filled into a fresh approval only. The team still checks and saves
+// it here, so every rule below and the Pendings check stay.
 
 import { useEffect, useId, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -39,7 +43,7 @@ const choiceBtn = (on: boolean, onCls = "bg-cc-green text-white border-cc-green"
 ].join(" ");
 
 export default function LoanApprovalForm({
-  loan, lender, lenderLabel, editMode, hasSanctionLetter, hasDisbursementAdvice, onSaved, onCancel,
+  loan, lender, lenderLabel, editMode, hasSanctionLetter, hasDisbursementAdvice, onSaved, onCancel, suggest,
 }: {
   loan: Loan;
   lender: string;               // the approving lender's key ("" → the saved one)
@@ -49,6 +53,11 @@ export default function LoanApprovalForm({
   hasDisbursementAdvice?: boolean; // a disbursement_advice doc is already on file
   onSaved: () => void;
   onCancel?: () => void;
+  /** Credit Fair's decision to pre-fill a fresh approval with (lib/creditfair-events cfApprovalPrefill). */
+  suggest?: {
+    approved_loan_amount: number | null; approved_tenure_years: number | null; approved_emi: number | null;
+    roi: number | null; approval_date: string; credit_ntc: boolean;
+  } | null;
 }) {
   const lenders = useLenders();
   const [details, setDetails] = useState<ApprovalDetails>({});
@@ -66,33 +75,36 @@ export default function LoanApprovalForm({
     // the applicant asked for. Prefill from what was saved whenever this
     // application ALREADY has approval details — arrived via Edit, or just
     // re-opened — so nothing has to be re-typed (e.g. only adding the credit
-    // score later). Only a genuinely fresh, first-time approval starts blank,
-    // so a pre-filled value can never be saved by accident.
+    // score later). A fresh, first-time approval starts blank, so a pre-filled
+    // value can never be saved by accident — except what the team asked for
+    // with "Fill approval" (`suggest`), which they check before saving.
     const existing = (loan.approval_details ?? null) as ApprovalDetails | null;
     const hasSaved = !!(existing && (existing.approved_loan_amount != null || existing.approved_tenure_years != null || existing.approved_emi != null));
     const editing = editMode != null || hasSaved;
     const today = todayIST();
+    const hint = editing ? null : suggest ?? null;
     setDetails({
       // On EDIT, restore EVERY previously-saved field (roi, approval_date,
       // approved_* …); only the "applied" snapshots refresh from the application.
       ...(editing && existing ? existing : {}),
+      ...(hint?.roi != null ? { roi: hint.roi } : {}),
       approved_by: lender || loan.approved_lender || existing?.approved_by || null,
       applied_loan_amount:   loan.loan_amount_required ?? existing?.applied_loan_amount ?? null,
-      approved_loan_amount:  editing ? (existing?.approved_loan_amount ?? null) : null,
+      approved_loan_amount:  editing ? (existing?.approved_loan_amount ?? null) : (hint?.approved_loan_amount ?? null),
       applied_tenure_years:  loan.selected_tenure_years ?? existing?.applied_tenure_years ?? null,
-      approved_tenure_years: editing ? (existing?.approved_tenure_years ?? null) : null,
+      approved_tenure_years: editing ? (existing?.approved_tenure_years ?? null) : (hint?.approved_tenure_years ?? null),
       tentative_emi:         loan.selected_monthly_emi ?? existing?.tentative_emi ?? null,
-      approved_emi:          editing ? (existing?.approved_emi ?? null) : null,
-      approval_date:         (editing ? existing?.approval_date : null) ?? today,
+      approved_emi:          editing ? (existing?.approved_emi ?? null) : (hint?.approved_emi ?? null),
+      approval_date:         (editing ? existing?.approval_date : hint?.approval_date || null) ?? today,
     });
     // A letter already on file opens the upload slot, so it shows as filled.
     setSanctionChoice(loan.sanction_letter_unavailable ? "unavailable" : hasSanctionLetter ? "upload" : null);
     setAdviceOpen(!!hasDisbursementAdvice);
     setCreditScore(loan.credit_score != null ? String(loan.credit_score) : "");
-    setCreditNtc(loan.credit_ntc === true);
-    // Re-seed only when the lender / mode changes — not on every loan re-read.
+    setCreditNtc(loan.credit_ntc === true || hint?.credit_ntc === true);
+    // Re-seed only when the lender / mode / suggestion changes — not on every loan re-read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loan.id, lender, editMode]);
+  }, [loan.id, lender, editMode, suggest]);
 
   async function save() {
     if (saving) return;

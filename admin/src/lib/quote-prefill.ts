@@ -3,7 +3,8 @@
 // that opens next — the standard editor or the EPC's custom template — through
 // the tab's sessionStorage (one use, a few minutes at most), so no customer
 // detail goes into the address bar. lead_id (flow v3): the lead it was made from —
-// saved on the quotation, which moves the lead to Quotations (0164).
+// saved on the quotation, which marks the lead Quotation sent (0164); lead_won says a
+// Quotation won lead's move (0168).
 
 import { useEffect, useState } from "react";
 import { withAutoItems, type QuoteDoc } from "./quote-calc";
@@ -17,6 +18,7 @@ export type QuotePrefill = {
   discom?: string | null; state?: string | null; k_number?: string | null;
   sanctioned_kw?: number | null; domestic?: boolean | null; // from the bill
   lead_id?: string | null;
+  lead_won?: boolean | null; // flow v3: the lead is Quotation won; once this quotation is saved it moves to Quotations in 5 minutes (0168)
 };
 
 const KEY = "cc.quotePrefill";

@@ -9,6 +9,8 @@
 //   SlotFileChip   an attached file: thumbnail / 📄 + "Replace"
 //   ReadingLine    "◌ Reading…"
 //   FieldRows      the small editable "label … value ✎" rows under a read unit
+//                  (a `warn` value in red)
+//   ConfirmCheck   one tick the user confirms under the table (the e-bill name tick)
 //   ContinueRow    the "Done / Continue →" button + the hint shown while it's off
 //
 // ONLY the markup is shared. What a slot reads, when a row counts as done,
@@ -98,7 +100,8 @@ export function ReadingLine({ theme }: { theme: ChatTheme }) {
 
 /**
  * Small editable read-out rows. A row with a `field` can be changed (✎) —
- * `onEdit(field, value)`; `ok: false` shows "not found".
+ * `onEdit(field, value)`; `ok: false` shows "not found" (an `optional` one a dash);
+ * a `warn` value shows in red.
  * (dashboard/apply/chat builds its rows as { label, field, value, ok: !!value }.)
  */
 export function FieldRows({ theme, fields, onEdit }: { theme: ChatTheme; fields: Fetched[]; onEdit: (field: string, value: string) => void }) {
@@ -118,12 +121,29 @@ export function FieldRows({ theme, fields, onEdit }: { theme: ChatTheme; fields:
             </span>
           ) : (
             <span className="flex items-center gap-2 min-w-0">
-              {f.ok ? <span className="text-text font-medium text-right break-words">{f.value}</span> : <span className="text-amber-600 text-[11.5px] italic">not found</span>}
+              {f.ok ? <span className={`${f.warn ? "text-red-600" : "text-text"} font-medium text-right break-words`}>{f.value}</span>
+                : f.optional ? <span className="text-text-muted">—</span>
+                : <span className="text-amber-600 text-[11.5px] italic">not found</span>}
               {f.field && <button onClick={() => { setEditKey(`${i}:${f.field}`); setVal(f.ok ? f.value : ""); }} className={`opacity-60 hover:opacity-100 ${theme.accentText} text-[11px] hover:underline shrink-0`} aria-label="Edit">✎</button>}
             </span>
           )}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** One tick the user confirms under a document table (the e-bill name tick). `note` = one muted line above it. */
+export function ConfirmCheck({ theme, label, note, checked, onChange }: {
+  theme: ChatTheme; label: string; note?: string; checked: boolean; onChange: (v: boolean) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      {note && <p className="text-[11.5px] text-text-muted">{note}</p>}
+      <label className="flex items-start gap-2 text-[13px] text-text cursor-pointer">
+        <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className={`mt-0.5 w-4 h-4 ${theme.checkbox} cursor-pointer shrink-0`} />
+        {label}
+      </label>
     </div>
   );
 }

@@ -1,13 +1,21 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
-import { useParams } from "next/navigation";
+// Partner Portal · an EPC's own loan (Projects or Leads → Open loan, ?from=): the customer's
+// details in the loan profile's 7 sections (components/view/loan-profile, the
+// same the team sees), read-only, then the documents.
+
+import { useEffect, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
 import AuthGuard from "@/components/AuthGuard";
 import Card from "@/components/ui/Card";
 import StatusBadge from "@/components/StatusBadge";
+import { KV, SectionCard, StepBlock, type FieldRow } from "@/components/view/ViewKit";
+import { loanProfileCards } from "@/components/view/loan-profile";
 import { supabase } from "@/lib/supabase";
 import { getDocumentUrl, openDocument } from "@/lib/storage";
 import { fmtDate } from "@/lib/dates";
+import { hasCoapp } from "@/lib/loan-doc-checklist";
+import { appliedAmount, capacity, type AppRow } from "../_parts/rows";
 
 type App = Record<string, any>;
 type Doc = { id: string; category: string; storage_path: string; mime_type: string | null; file_name: string | null };
@@ -22,6 +30,10 @@ export default function LoanDetailPage() {
 
 function Inner() {
   const params = useParams<{ id: string }>();
+  // Back to where it was opened from: Leads, else Projects.
+  const back = useSearchParams().get("from") === "leads"
+    ? { href: "/dashboard/leads", label: "← Back to Leads" }
+    : { href: "/dashboard/projects", label: "← Back to Projects" };
   const [app, setApp] = useState<App | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
@@ -46,13 +58,16 @@ function Inner() {
   }, [params.id]);
 
   if (!app) return null;
+  const cards = loanProfileCards(app, { hasCoapp: hasCoapp(app), kw: capacity(app as AppRow) });
+  // Every value in full (wrapped), so nothing is cut short on a phone.
+  const kv = (r: FieldRow) => <KV key={r.k} k={r.k} v={r.v} copy={r.copy} wrap valueClass={r.valueClass} />;
 
   return (
     <main className="min-h-screen bg-bg-soft">
       <header className="border-b border-line bg-white">
         <div className="max-w-container mx-auto px-7 h-16 flex items-center justify-between">
           <a href="/dashboard" className="font-display font-bold text-[20px] grad-text">Capital Craft</a>
-          <a href="/dashboard" className="text-[13px] text-text-muted hover:text-text">← Back to dashboard</a>
+          <a href={back.href} className="text-[13px] text-text-muted hover:text-text">{back.label}</a>
         </div>
       </header>
 
@@ -61,34 +76,27 @@ function Inner() {
           <div>
             <h1 className="font-display text-[26px] sm:text-[30px] font-bold">{app.borrower_name || "Untitled"}</h1>
             <p className="text-text-mid mt-1">
-              {app.loan_amount ? `₹${Number(app.loan_amount).toLocaleString("en-IN")}` : "—"} &middot; created {fmtDate(app.created_at)}
+              {appliedAmount(app as AppRow)} &middot; created {fmtDate(app.created_at)}
             </p>
           </div>
           <StatusBadge status={app.status} />
         </div>
 
-        <Section title="Borrower">
-          <Row k="Mobile" v={app.borrower_mobile} />
-          <Row k="Email" v={app.borrower_email} />
-          <Row k="PAN" v={app.borrower_pan} />
-          <Row k="DOB" v={app.borrower_dob} />
-          <Row k="Address" v={app.borrower_address} />
-          <Row k="City / State / Pincode" v={[app.borrower_city, app.borrower_state, app.borrower_pincode].filter(Boolean).join(", ") || null} />
-        </Section>
-
-        <Section title="Loan & system">
-          <Row k="Loan amount" v={app.loan_amount && `₹${Number(app.loan_amount).toLocaleString("en-IN")}`} />
-          <Row k="Tenure" v={app.tenure_months && `${app.tenure_months} months`} />
-          <Row k="System capacity" v={app.system_capacity_kw && `${app.system_capacity_kw} kW`} />
-          <Row k="System cost" v={app.system_cost && `₹${Number(app.system_cost).toLocaleString("en-IN")}`} />
-          <Row k="Down payment" v={app.down_payment && `₹${Number(app.down_payment).toLocaleString("en-IN")}`} />
-          <Row k="Install address" v={app.install_address} />
-        </Section>
-
-        <Section title="Credit context">
-          <Row k="Monthly income" v={app.monthly_income && `₹${Number(app.monthly_income).toLocaleString("en-IN")}`} />
-          <Row k="Employment type" v={app.employment_type} />
-        </Section>
+        {/* Two cards side by side from md (equal height per row), the
+            co-applicant across both with its two columns; one column on phones. */}
+        <div className="grid gap-4 md:grid-cols-2">
+          {cards.map((c) => (
+            <div key={c.key} className={c.cols.length > 1 ? "grid md:col-span-2" : "grid"}>
+              <SectionCard title={c.title} icon={c.icon} accent="navy">
+                {c.cols.length > 1 ? (
+                  <div className="grid gap-x-10 gap-y-5 md:grid-cols-2">
+                    {c.cols.map((col) => <StepBlock key={col.title} title={col.title}>{col.rows.map(kv)}</StepBlock>)}
+                  </div>
+                ) : c.cols[0].rows.map(kv)}
+              </SectionCard>
+            </div>
+          ))}
+        </div>
 
         <Card className="p-6">
           <h3 className="font-display font-semibold text-[16px] mb-3">Documents</h3>
@@ -116,22 +124,5 @@ function Inner() {
         </Card>
       </section>
     </main>
-  );
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <Card className="p-6">
-      <h3 className="font-display font-semibold text-[16px] mb-3">{title}</h3>
-      <dl className="grid gap-1.5">{children}</dl>
-    </Card>
-  );
-}
-function Row({ k, v }: { k: string; v: ReactNode }) {
-  return (
-    <div className="flex gap-4 text-[13px]">
-      <dt className="text-text-muted min-w-[160px]">{k}</dt>
-      <dd className="text-text">{v || <span className="text-text-muted">—</span>}</dd>
-    </div>
   );
 }

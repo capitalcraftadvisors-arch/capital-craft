@@ -27,7 +27,7 @@ import Select from "@/components/ui/Select";
 import { supabase } from "@/lib/supabase";
 import {
   StepHeader, StepLoading, StepNotFound, StepTracker, StepTitle, StepNav,
-  FormSection, H18, FIELD_LABEL, RadioDot, EPC_JOIN, saveStep, type EpcNames,
+  FormSection, H18, FIELD_LABEL, RadioDot, EPC_JOIN, saveStep, stepPath, type EpcNames,
 } from "@/components/loan-form";
 import { amountInput, fmtRupees } from "@/lib/money";
 // EMI + subsidy math shared with the EPC apply flow — see lib/emi.ts.
@@ -150,8 +150,9 @@ function Inner() {
     }));
   }, [roiValid, loanAmount, roiNum, subsidyPrincipal]);
 
-  async function saveAndNext() {
-    if (!loan) return; // admin-only flow: never block on missing fields
+  // Saves the step, then opens step `to` (a tracker step) or the review.
+  async function saveAndGo(to?: number) {
+    if (!loan || saving) return; // admin-only flow: never block on missing fields
     setSaveError(null);
     setSaving(true);
     try {
@@ -166,7 +167,7 @@ function Inner() {
         selected_subsidy_emi:  chosen?.subsidy ?? null,
       });
       if (error) { setSaveError(error); setSaving(false); return; }
-      router.push(`/admin/app/${loan.id}/step-6`);
+      router.push(stepPath(loan.id, to ?? 6));
     } catch (e) {
       setSaveError((e as Error)?.message || "Network error.");
       setSaving(false);
@@ -181,7 +182,7 @@ function Inner() {
       <StepHeader step={5} backTo={`/admin/app/${params.id}/step-4`} />
 
       <section className="max-w-[900px] mx-auto px-5 sm:px-7 py-8 space-y-6">
-        <StepTracker loan={loan} step={5} />
+        <StepTracker loan={loan} step={5} onStep={(t) => void saveAndGo(t)} />
 
         <StepTitle title="Loan Offers">
           Set the subsidy inputs, then pick a tenure. Monthly EMI and
@@ -344,7 +345,7 @@ function Inner() {
           error={saveError}
           roomyError
           prevTo={`/admin/app/${loan.id}/step-4`}
-          onNext={saveAndNext}
+          onNext={() => void saveAndGo()}
           saving={saving}
           nextLabel="Save & Continue"
         />

@@ -30,7 +30,7 @@ import { markCustomTemplateSeen } from "@/components/partner/CustomTemplateBanne
 import { isFlowV3, type QuoteTemplate } from "@/lib/quotation-template";
 import { handQuotePrefill, type QuotePrefill } from "@/lib/quote-prefill";
 import { customerFormHref } from "@/lib/customer-quotes";
-import { leadQuoted } from "@/lib/leads";
+import { leadQuoted, wonMoveText } from "@/lib/leads";
 import type { QuoteRow } from "@/lib/quotes";
 
 type Template = "simple" | "custom";
@@ -65,11 +65,11 @@ export default function NewQuoteChooser({ segment, tpl, prefill = null, fromBill
   const pick = (t: Template) => { setTemplate(t); if (fromBill) setBill(true); };
   const fill = () => (template === "custom" ? custom(prefill) : go(simpleHref));
   const readBill = () => (planLocked(me, "bill_photo") ? showPlanLock("Quotation from bill photo") : setBill(true));
-  // A Simple quotation from the bill is saved: a lead's move is said first, then its editor opens.
+  // A Simple quotation from the bill is saved: a Quotation won lead's move is said first, then its editor opens.
   const created = (r: QuoteRow) => {
     const href = `/dashboard/quotes/${r.id}`;
-    if (!prefill?.lead_id) { router.push(href); return; }
-    leadQuoted(prefill.lead_id);
+    if (prefill?.lead_id) leadQuoted(prefill.lead_id);
+    if (!prefill?.lead_won) { router.push(href); return; }
     setMoved({ name: r.customer_name, href });
   };
 
@@ -158,13 +158,13 @@ export default function NewQuoteChooser({ segment, tpl, prefill = null, fromBill
   );
 }
 
-/** Flow v3: a quotation made from a lead is saved, and the database has moved the lead to Quotations (0164). */
+/** Flow v3: a quotation made from a Quotation won lead is saved: the lead moves to Quotations in 5 minutes (0168). */
 export function LeadMoved({ name, onClose }: { name: string; onClose: () => void }) {
   const titleId = useId();
   return (
     <Modal onClose={onClose} closeOnEscape overlayClassName={OVERLAY.softTop} className="w-full max-w-[400px] bg-white rounded-2xl shadow-xl p-6 text-center" aria-labelledby={titleId}>
       <div className="flex justify-center"><SuccessTick size={44} /></div>
-      <p id={titleId} className="mt-4 text-[15px] font-semibold text-cc-ink leading-snug">{name.trim() || "The"} lead is moved to Quotations under My Business</p>
+      <p id={titleId} className="mt-4 text-[15px] font-semibold text-cc-ink leading-snug">{wonMoveText(name)}</p>
       <button type="button" onClick={onClose} autoFocus className="mt-5 px-6 py-2.5 rounded-xl text-white text-[13.5px] font-semibold" style={{ background: NAVY }}>OK</button>
     </Modal>
   );

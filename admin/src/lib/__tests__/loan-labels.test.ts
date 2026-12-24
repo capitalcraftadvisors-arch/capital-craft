@@ -11,7 +11,14 @@ describe("loan labels", () => {
   });
 
   it("names each employment type", () => {
-    expect(EMPLOYMENT_LABEL).toEqual({ salaried: "Salaried", self_employed: "Self-employed" });
+    expect(EMPLOYMENT_LABEL).toEqual({
+      salaried: "Salaried",
+      self_employed: "Self-employed",
+      professional: "Professional (Doctor / CA / Lawyer)",
+      pensioner: "Pensioner",
+      housewife: "Homemaker",
+      unemployed: "Not working",
+    });
   });
 });
 

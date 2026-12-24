@@ -84,6 +84,15 @@ export async function hydrateLoanForm(id: string): Promise<HydratedLoan> {
   S("bill_on_applicant_name", a.bill_on_applicant_name); S("coapp_role_reason", a.coapp_role_reason);
   S("applicant_earning", a.applicant_earning); S("monthly_income", a.monthly_income);
   S("coapp_earning", a.coapp_earning); S("coapp_monthly_income", a.coapp_monthly_income);
+  // The Credit Fair details (0165; absent from select("*") before it, so skipped).
+  S("mobile_aadhaar_linked", a.mobile_aadhaar_linked); S("aadhaar_linked_mobile", a.aadhaar_linked_mobile);
+  S("marital_status", a.marital_status); S("coapp_marital_status", a.coapp_marital_status);
+  S("employment_type", a.employment_type); S("organization_name", a.organization_name);
+  S("coapp_employment_type", a.coapp_employment_type); S("coapp_organization_name", a.coapp_organization_name);
+  S("install_address_status", a.install_address_status); S("lives_at_install", a.lives_at_install); S("home_address_status", a.home_address_status);
+  S("panel_brand", a.panel_brand); S("inverter_brand", a.inverter_brand); S("bank_branch", a.bank_branch);
+  // The PAN cards signed + the e-bill name tick (0166, lib/id-checks; absent before it, so skipped).
+  S("pan_signed", a.pan_signed); S("coapp_pan_signed", a.coapp_pan_signed); S("ebill_name_confirmed", a.ebill_name_confirmed);
   // Photo + bank statement live in user_application_docs (not columns) — surface
   // their paths so the picker/doc-table know they exist.
   const rows = ((docs ?? []) as LoanDocRow[]);

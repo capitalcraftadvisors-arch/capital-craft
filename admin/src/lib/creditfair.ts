@@ -3,12 +3,34 @@
 // routes); env is read only inside functions, so tests can import it.
 //
 // Settings (Cloud Run; none of them in the repo):
-//   CREDITFAIR_ENV            uat | live
-//   CREDITFAIR_BASE_URL       https://… (UAT: https://mconnectuat.creditfair.in)
-//   CREDITFAIR_SECRET_KEY     secret (Secret Manager) — swapped for a token at /get-token
-//   CREDITFAIR_TOKEN_TTL_SEC  optional, how long a token is reused (default 1800, 60..86400)
-// Any one missing → cfConfig() is null and a route replies 503 CF_NOT_SET_UP.
-// "live" works only on a build that talks to the PROD database.
+//   CREDITFAIR_ENV              uat | live
+//   CREDITFAIR_BASE_URL         https://… (UAT: https://mconnectuat.creditfair.in)
+//   CREDITFAIR_SECRET_KEY_UAT   the secret key (Secret Manager, same name) swapped for a
+//   CREDITFAIR_SECRET_KEY_LIVE  token at /get-token: the one of CREDITFAIR_ENV
+//                               (CF_SECRET_KEY_ENV), else the old CREDITFAIR_SECRET_KEY,
+//                               so a laptop set to uat never picks up a live key
+//   CREDITFAIR_TOKEN_TTL_SEC    optional, how long a token is reused (default 1800, 60..86400)
+//   CREDITFAIR_PRODUCT_NAME     optional, Create Customer productName (up to 40 characters)
+//   CREDITFAIR_CENTRE_ID        optional, Create Customer centreID (a whole number)
+// Any one of the first three missing → cfConfig() is null and a route replies 503
+// CF_NOT_SET_UP. "live" works only on a build that talks to the PROD database and
+// never with the UAT address; "uat" only on a build that talks to another database
+// (TEST, where the UAT webhooks are stored), so each database holds one env's rows
+// (lib/creditfair-steps cfDbEnv).
+//
+// Where each key comes from (24/12/2026, stage3-5-spec.md section 1). Never print a key:
+//   localhost (UAT through the relay below; the laptop is on the TEST database, where
+//   UAT webhook events are stored too): in the .env.local of the folder `npm run dev`
+//   runs in, CREDITFAIR_ENV=uat, CREDITFAIR_RELAY_URL, CREDITFAIR_RELAY_KEY and
+//   CREDITFAIR_SECRET_KEY_UAT, each copied from Secret Manager in PowerShell without
+//   showing it, one line per secret:
+//     $v = gcloud secrets versions access latest --secret=CREDITFAIR_SECRET_KEY_UAT; Add-Content -Path .env.local -Value "CREDITFAIR_SECRET_KEY_UAT=$v"; Remove-Variable v
+//   (the same with CREDITFAIR_RELAY_KEY). .env.local is git-ignored; never commit it.
+//   live (only on "deploy"): Cloud Run
+//     "--update-secrets=CREDITFAIR_SECRET_KEY_LIVE=CREDITFAIR_SECRET_KEY_LIVE:latest"
+//     "--update-env-vars=CREDITFAIR_ENV=live,CREDITFAIR_BASE_URL=<the live base Credit Fair gives>"
+//   Until then the PROD server has no CREDITFAIR_ENV, so cfConfig() is null. Never set
+//   the PROD server to uat: its rows would be in PROD and the UAT events in TEST.
 //
 // UAT from a laptop (relay mode): Credit Fair's UAT takes calls only from our fixed
 // IP, the PROD server. With CREDITFAIR_ENV=uat and, in the laptop's .env.local only
@@ -23,16 +45,21 @@
 // Calls: cfFetch() signs in (one token per server instance, kept in memory,
 // never stored), times out, signs in again once on 401 / 403, and retries a GET
 // once on a network error or 5xx. A POST is never repeated otherwise: Create
-// Customer refuses the same customer for 3 months.
+// Customer refuses the same customer for 3 months. A refusal whose words are about
+// the sign-in (CF_AUTH_TEXT_RE) drops the kept token, so the next call signs in
+// again; only a GET is then sent again at once.
 //
 // Never log or store request / reply bodies, tokens or customer details.
 // Status from Credit Fair arrives only by webhook (lib/creditfair-webhook) —
-// never poll.
+// never poll; fetch-loan-status runs only on the team's Refresh click.
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { PROD_SUPABASE_URL, SUPABASE_URL } from "./supabase-config";
+import { SUPABASE_URL } from "./supabase-config";
+import { isProdSupabase, urlHost } from "./creditfair-steps";
 import { errText } from "./errors";
+
+export { isProdSupabase };
 
 export type CfEnv = "uat" | "live";
 export const CF_ENVS: readonly CfEnv[] = ["uat", "live"];
@@ -91,16 +118,17 @@ export const CF_RELAY_TIMEOUT_MS = 60_000;
 // done at Credit Fair while the laptop reports no answer.
 const RELAY_WAIT_MS = CF_RELAY_TIMEOUT_MS + 30_000;
 
-function hostOf(url: string): string | null {
-  try { return new URL(url).hostname; } catch { return null; }
-}
+/** Credit Fair's UAT (the relay's only address; a "uat" server without the relay calls it straight). */
+export const CF_UAT_BASE = "https://mconnectuat.creditfair.in";
+const UAT_HOST = urlHost(CF_UAT_BASE);
 
-/** The URL is the PROD Supabase project's (lib/supabase-config). Live Credit Fair
- *  pairs only with it, so a TEST build can never send to live. */
-export function isProdSupabase(url: string | null | undefined): boolean {
-  const host = hostOf(String(url ?? "").trim());
-  return !!host && host === hostOf(PROD_SUPABASE_URL);
-}
+/** How long one document upload may take (the relay's own limit still applies there). */
+export const CF_UPLOAD_TIMEOUT_MS = 90_000;
+
+/** How long one claimed step's call can run at most: a POST in relay mode signs in and is sent,
+ *  then once more after a 401 / 403 (each wait at least RELAY_WAIT_MS). 0167's 7 minutes
+ *  (lib/creditfair-steps CF_SENDING_STALE_MS) must stay longer. */
+export const CF_LONGEST_CALL_MS = 2 * (RELAY_WAIT_MS + Math.max(RELAY_WAIT_MS, CF_UPLOAD_TIMEOUT_MS));
 
 /** An https address with no login, query or #part, without its trailing "/"; else null. */
 export function httpsBase(v: string | undefined): string | null {
@@ -129,11 +157,20 @@ function relayOf(envVars: NodeJS.ProcessEnv): { url: string; key: string } | nul
   return url && key ? { url, key } : "bad";
 }
 
-/** The Credit Fair settings, or null when any is missing (no fallback). */
+/** The env var holding each env's secret key (the Secret Manager name too). */
+export const CF_SECRET_KEY_ENV: Record<CfEnv, string> = { uat: "CREDITFAIR_SECRET_KEY_UAT", live: "CREDITFAIR_SECRET_KEY_LIVE" };
+
+/** The Credit Fair settings, or null when any is missing or they don't pair: live only on
+ *  the PROD database and never at the UAT address; uat only on another database, and
+ *  straight (no relay) only at the UAT address. The secret key is the env's own
+ *  (CF_SECRET_KEY_ENV), else the old CREDITFAIR_SECRET_KEY. */
 export function cfConfig(envVars: NodeJS.ProcessEnv = process.env): CfConfig | null {
   const env = (envVars.CREDITFAIR_ENV ?? "").trim().toLowerCase();
-  const secretKey = (envVars.CREDITFAIR_SECRET_KEY ?? "").trim();
-  if (!isCfEnv(env) || !secretKey) return null;
+  if (!isCfEnv(env)) return null;
+  const secretKey = (envVars[CF_SECRET_KEY_ENV[env]] ?? "").trim() || (envVars.CREDITFAIR_SECRET_KEY ?? "").trim();
+  if (!secretKey) return null;
+  // Each database holds one env's rows: the UAT webhooks are stored in TEST.
+  if ((env === "live") !== isProdSupabase(SUPABASE_URL)) return null;
   const tokenTtlSec = ttlOf(envVars.CREDITFAIR_TOKEN_TTL_SEC);
   if (env === "uat") {
     const relay = relayOf(envVars);
@@ -142,8 +179,30 @@ export function cfConfig(envVars: NodeJS.ProcessEnv = process.env): CfConfig | n
   }
   const baseUrl = httpsBase(envVars.CREDITFAIR_BASE_URL);
   if (!baseUrl) return null;
-  if (env === "live" && !isProdSupabase(SUPABASE_URL)) return null;
+  // An env label with the other env's address would file one env's applications as the other's.
+  if ((env === "uat") !== isUatHost(baseUrl)) return null;
   return { env, baseUrl, secretKey, tokenTtlSec };
+}
+
+/** Credit Fair's UAT address (CF_UAT_BASE), or another of theirs named "uat" (api-uat.…). */
+export function isUatHost(url: string): boolean {
+  const host = urlHost(url);
+  return !!host && (host === UAT_HOST || /(^|[.-])uat([.-]|$)/i.test(host));
+}
+
+/** Create Customer's productName and centreID: plain settings (not secrets), null
+ *  when blank or not usable (Credit Fair hasn't given them yet). */
+export type CfCreateOpts = { productName: string | null; centreId: number | null };
+
+const PRODUCT_NAME_MAX = 40;
+
+export function cfCreateOpts(envVars: NodeJS.ProcessEnv = process.env): CfCreateOpts {
+  const product = (envVars.CREDITFAIR_PRODUCT_NAME ?? "").trim();
+  const centre = (envVars.CREDITFAIR_CENTRE_ID ?? "").trim();
+  return {
+    productName: product && product.length <= PRODUCT_NAME_MAX ? product : null,
+    centreId: /^\d{1,9}$/.test(centre) ? Number(centre) : null,
+  };
 }
 
 // The relay key on every call in relay mode; nothing otherwise.
@@ -314,6 +373,9 @@ export async function cfToken(cfg: CfConfig, opts: { fresh?: boolean } = {}): Pr
 
 // ── Calls ───────────────────────────────────────────────────────────
 
+/** Credit Fair's words for a refused sign-in token (their HTTP status may still be 200 / 400). */
+export const CF_AUTH_TEXT_RE = /\btoken\b|unauthori[sz]|not authori[sz]|authenticat/i;
+
 /** One Credit Fair call. Answers their reply in one shape (ok false on an error
  *  reply); throws CreditFairError only when there was no reply at all or the
  *  sign-in failed. */
@@ -362,8 +424,32 @@ export async function cfFetch<T = unknown>(
       continue;
     }
     const parsed = parseLenientJson(await res.text().catch(() => ""));
-    return normaliseCfReply<T>(res.status, parsed?.value ?? null, Date.now() - started);
+    const reply = normaliseCfReply<T>(res.status, parsed?.value ?? null, Date.now() - started);
+    // A refusal about the sign-in that didn't come as 401 / 403 (an expired token answered
+    // with a returnCode): the kept token goes, so the next call signs in again. Only a GET
+    // is sent again now; a POST is never repeated on its own.
+    if (!reply.ok && CF_AUTH_TEXT_RE.test(reply.returnText ?? "")) {
+      const key = tokenKey(cfg);
+      if (tokens.get(key)?.token === token) tokens.delete(key);
+      if (method === "GET" && !signedInAgain) {
+        signedInAgain = true;
+        fresh = true;
+        continue;
+      }
+    }
+    return reply;
   }
+}
+
+/** One call to a listed endpoint: its method, the query appended (URLSearchParams,
+ *  so every value is encoded), cfFetch underneath. */
+export function cfCall<T = unknown>(
+  cfg: CfConfig,
+  endpoint: CfEndpoint,
+  opts: { body?: unknown; query?: Record<string, string>; timeoutMs?: number } = {},
+): Promise<CfResult<T>> {
+  const query = opts.query && Object.keys(opts.query).length ? `?${new URLSearchParams(opts.query).toString()}` : "";
+  return cfFetch<T>(cfg, endpoint.path + query, { method: endpoint.method, body: opts.body, timeoutMs: opts.timeoutMs });
 }
 
 // ── Call log (lender_api_calls, migration 0165) ─────────────────────

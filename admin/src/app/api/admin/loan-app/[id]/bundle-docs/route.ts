@@ -38,6 +38,10 @@
 //   - a file a new one replaced in a *_path column is deleted when nothing else
 //     on the loan still holds it;
 //   - a stored name carries the stored type's extension (.jpg for an image).
+//
+// Since 23/12/2026 (0166): a PAN is read with its signature (pan_signed /
+// coapp_pan_signed), a new e-bill clears the e-bill name tick, and the applicant /
+// co-applicant are told apart by the shared name matcher (lib/name-match).
 
 import { NextRequest, NextResponse } from "next/server";
 import sharp from "sharp";
@@ -54,6 +58,10 @@ import { isValidPan, isValidIfsc, isValidAadhaar } from "@/lib/doc-validation";
 import { errText } from "@/lib/errors";
 import { DOC_CATEGORY, LOAN_PATH_COLUMNS } from "@/lib/loan-doc-checklist";
 import { deleteUnusedLoanFiles, nameForMime, replaceDocRow } from "@/lib/loan-docs-server";
+import { branchFromIfsc } from "@/lib/ifsc-branch";
+import { BRAND_MAX } from "@/lib/creditfair-fields";
+import { nameTokens } from "@/lib/name-match";
+import { BILL_TICK_BY, ID_CHECK_COLUMNS, signedValue } from "@/lib/id-checks";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -93,10 +101,11 @@ const ALLOWED_TYPES = new Set<DocType>([...Object.keys(FILING) as DocType[], "ot
 // A per-type normalized field bag (subset filled per type).
 type Normalized = {
   pan?: string | null; name?: string | null; father_name?: string | null; dob?: string | null;
+  signed?: boolean | null; // a PAN card carries the holder's signature (0166)
   aadhaar_number?: string | null; gender?: string | null; care_of?: string | null; address?: string | null;
   monthly_bill_amount?: number | null; discom_name?: string | null; ca_number?: string | null;
   ebill_address_line?: string | null; ebill_name?: string | null;
-  account_holder?: string | null; bank_name?: string | null; account_no?: string | null;
+  account_holder?: string | null; bank_name?: string | null; branch?: string | null; account_no?: string | null;
   ifsc?: string | null; account_type?: string | null; mobile?: string | null; email?: string | null;
 };
 
@@ -117,6 +126,7 @@ function normalizeFields(raw: Record<string, unknown>): Normalized {
     name: str(raw.name),
     father_name: str(raw.father_name),
     dob: str(raw.dob),
+    signed: typeof raw.signed === "boolean" ? raw.signed : null,
     aadhaar_number: aadhaarDigits.length === 12 && isValidAadhaar(aadhaarDigits) ? aadhaarDigits : null,
     gender: normGender(str(raw.gender)),
     care_of: str(raw.care_of),
@@ -128,6 +138,7 @@ function normalizeFields(raw: Record<string, unknown>): Normalized {
     ebill_name: str(raw.ebill_name),
     account_holder: str(raw.account_holder),
     bank_name: str(raw.bank_name),
+    branch: str(raw.branch)?.slice(0, BRAND_MAX) ?? null,
     account_no: (str(raw.account_no) || "").replace(/\s/g, "") || null,
     ifsc: isValidIfsc(ifscRaw) ? ifscRaw : null,
     account_type: str(raw.account_type),
@@ -165,6 +176,8 @@ function applyDoc(
       if (f.name) { form._pan_name = f.name; form.borrower_name = f.name; setDb("borrower_name", f.name); }
       if (f.father_name) { setDb("borrower_father_name", f.father_name); form.borrower_father_name = f.father_name; }
       if (f.dob) form.borrower_dob = f.dob; // DOB flows to DB via the client's coerced update-fields path
+      // A new card: its own signed flag, null when the read can't tell (never the old card's).
+      db.pan_signed = f.signed ?? null; form.pan_signed = signedValue(f.signed);
       return `PAN ${f.pan || "—"}${f.name ? " · " + f.name : ""}`;
     }
     case "applicant_aadhaar_front": {
@@ -189,12 +202,15 @@ function applyDoc(
       if (f.ca_number) { setDb("ca_number", f.ca_number); form.ca_number = f.ca_number; }
       if (f.ebill_address_line) { setDb("ebill_address_line", f.ebill_address_line); form.ebill_address_line = f.ebill_address_line; }
       if (f.ebill_name) { setDb("ebill_name", f.ebill_name); form.ebill_name = f.ebill_name; }
+      // A new bill clears the e-bill name tick (0166), as the per-file read does.
+      db.ebill_name_confirmed = null; db[BILL_TICK_BY] = null; form.ebill_name_confirmed = "";
       return `E-bill${f.monthly_bill_amount != null ? " ₹" + f.monthly_bill_amount : ""}${f.discom_name ? " · " + f.discom_name : ""}`;
     }
     case "bank_statement": {
       setDb("bank_statement_method", "manual_epdf"); form.bank_statement_method = "manual_epdf";
       if (f.account_holder) { setDb("bank_account_holder", f.account_holder); form.bank_account_holder = f.account_holder; }
       if (f.bank_name) { setDb("bank_name", f.bank_name); form.bank_name = f.bank_name; }
+      if (f.branch) { setDb("bank_branch", f.branch); form.bank_branch = f.branch; }
       if (f.account_no) { setDb("bank_account_no", f.account_no); form.bank_account_no = f.account_no; }
       if (f.ifsc) { setDb("bank_ifsc", f.ifsc); form.bank_ifsc = f.ifsc; }
       if (f.account_type) { setDb("bank_account_type", f.account_type); form.bank_account_type = f.account_type; }
@@ -210,6 +226,7 @@ function applyDoc(
       if (f.name) { setDb("coapp_name", f.name); form.coapp_name = f.name; }
       if (f.father_name) { setDb("coapp_father_name", f.father_name); form.coapp_father_name = f.father_name; }
       if (f.dob) form.coapp_dob = f.dob;
+      db.coapp_pan_signed = f.signed ?? null; form.coapp_pan_signed = signedValue(f.signed);
       form._has_coapp = "1";
       return `Co-app PAN ${f.pan || "—"}${f.name ? " · " + f.name : ""}`;
     }
@@ -274,6 +291,7 @@ async function compressImage(input: Buffer): Promise<Buffer> {
 // ── Combined classify + extract schema/prompt (ONE call per file) ────────────
 const STR = { type: "STRING", nullable: true } as const;
 const NUM = { type: "NUMBER", nullable: true } as const;
+const BOOL = { type: "BOOLEAN", nullable: true } as const;
 const BUNDLE_SCHEMA = {
   type: "OBJECT",
   properties: {
@@ -284,7 +302,7 @@ const BUNDLE_SCHEMA = {
         properties: {
           source_index: NUM, type: STR, page_start: NUM, page_end: NUM,
           // PAN
-          pan: STR, father_name: STR,
+          pan: STR, father_name: STR, signed: BOOL,
           // shared (PAN + Aadhaar)
           name: STR, dob: STR,
           // Aadhaar
@@ -292,7 +310,7 @@ const BUNDLE_SCHEMA = {
           // e-bill
           monthly_bill_amount: NUM, discom_name: STR, ca_number: STR, pincode: STR, ebill_address_line: STR, ebill_name: STR,
           // bank
-          account_holder: STR, bank_name: STR, account_no: STR, ifsc: STR, account_type: STR, mobile: STR, email: STR,
+          account_holder: STR, bank_name: STR, branch: STR, account_no: STR, ifsc: STR, account_type: STR, mobile: STR, email: STR,
         },
       },
     },
@@ -303,10 +321,11 @@ const BUNDLE_PROMPT =
   "For each entry set: source_index = the 0-based number of the FILE the document came from; page_start and page_end = the 1-indexed page range within THAT file (use 1 and 1 for a single-page image); type = EXACTLY one of: applicant_pan, applicant_aadhaar_front, applicant_aadhaar_back, ebill, bank_statement, rooftop_photo, applicant_photo, coapp_pan, coapp_aadhaar_front, coapp_aadhaar_back, other; and the fields for that type. " +
   "Most files contain exactly one document (one entry). A single file (e.g. a combined PDF) may contain several — then return one entry per document, all with that file's source_index. " +
   "Extract ONLY what is literally printed; if a field is absent, return null — never guess or invent. Fields per type: " +
-  "PAN card (applicant_pan / coapp_pan): pan = 10-char PAN, name = cardholder name, father_name, dob. " +
+  "PAN card (applicant_pan / coapp_pan): pan = 10-char PAN, name = cardholder name, father_name, dob, " +
+  "signed = true when the cardholder's signature is on the card (in its signature area, or signed by hand on the card or on the copy), false when there is no signature (an e-PAN printout with no signature is false), null when you can't tell. " +
   "Aadhaar (applicant_aadhaar_front / applicant_aadhaar_back / coapp_aadhaar_front / coapp_aadhaar_back): the FRONT carries name, aadhaar_number (12 digits), dob, gender (Male/Female/Transgender); the BACK carries care_of (S/O, D/O, W/O, C/O) and address (full, ending with the 6-digit PIN). Return the front and back as SEPARATE documents when both are present. " +
   "Electricity bill (ebill): monthly_bill_amount (plain number), discom_name, ca_number (consumer/CA/account number), pincode, ebill_address_line, ebill_name (name the bill is in). " +
-  "Bank statement / passbook / cancelled cheque (bank_statement): account_holder, bank_name, account_no, ifsc (11-char), account_type (Savings/Current), mobile, email. " +
+  "Bank statement / passbook / cancelled cheque (bank_statement): account_holder, bank_name, branch (the branch name as printed, never the branch code or IFSC), account_no, ifsc (11-char), account_type (Savings/Current), mobile, email. " +
   "A rooftop or solar-site photograph is rooftop_photo. A person's passport-style face photo is applicant_photo. " +
   "A quotation / proforma invoice / cost estimate is 'other' (it is handled separately). Classify anything you cannot place as 'other'. " +
   "The first PAN/Aadhaar person is the applicant; a clearly second person's PAN/Aadhaar is the co-applicant (coapp_*).";
@@ -314,14 +333,10 @@ const BUNDLE_PROMPT =
 type RawDoc = Record<string, unknown> & { type?: string; page_start?: number; page_end?: number; source_index?: number };
 
 // ── Name-based applicant / co-applicant assignment ───────────────────────────
-// Normalize a person's name for fuzzy matching: lowercase, strip honorifics,
-// drop punctuation, collapse whitespace.
+// Normalize a person's name for fuzzy matching: the shared matcher's words
+// (lib/name-match: titles and a W/O part dropped, spellings folded), one space apart.
 function normPersonName(s: string | null | undefined): string {
-  if (!s) return "";
-  return String(s).toLowerCase()
-    .replace(/\b(m\/s|mr|mrs|ms|smt|shri|sri|kumari|km|dr|late)\.?\b/g, " ")
-    .replace(/[^a-z\s]/g, " ")
-    .replace(/\s+/g, " ").trim();
+  return nameTokens(s).join(" ");
 }
 // Rough similarity between two NORMALIZED names. Higher = closer; <=0 means "no
 // meaningful signal" so the caller keeps Gemini's own applicant/co-app guess.
@@ -557,6 +572,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           catch (e) { console.warn("[bundle-docs] face crop:", (e as Error)?.message); }
         }
 
+        // A bank statement without a printed branch: from its IFSC (only the code is sent).
+        if (type === "bank_statement" && !extraRow && !p.fields.branch && p.fields.ifsc) p.fields.branch = await branchFromIfsc(p.fields.ifsc);
+
         const dDb: Record<string, unknown> = {};
         const dForm: Record<string, string> = {};
         const summary = applyDoc(type, path, p.fields, dDb, dForm, facePath);
@@ -597,7 +615,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       if (upErr) {
         console.warn("[bundle-docs] update retry (dropping dates):", upErr.message);
         const safe = { ...dbPatch };
-        for (const k of Object.keys(safe)) if (/_uploaded_at$|_dob$/.test(k)) delete safe[k];
+        // …and without the PAN signed flags, on a database without 0166.
+        for (const k of Object.keys(safe)) if (/_uploaded_at$|_dob$/.test(k) || ([...ID_CHECK_COLUMNS, BILL_TICK_BY] as string[]).includes(k)) delete safe[k];
         ({ error: upErr } = await supabase.from("epc_applications").update(safe).eq("id", appId));
         if (upErr) console.error("[bundle-docs] epc_applications update failed:", upErr.message);
       }

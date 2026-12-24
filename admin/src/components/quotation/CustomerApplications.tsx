@@ -10,7 +10,9 @@
 // "+ New quotation" asks the template every time (NewQuoteChooser): Custom = this
 // form; Simple = the standard editor, whose quotation the database lists here
 // (epc_quote_id) with the PCR and agreement made the same way. A quotation made
-// from a lead moves the lead to Quotations (0164) and says so.
+// from a lead links it (the lead shows Quotation sent in Leads, 0164); from a Quotation
+// won lead it says the lead moves here in 5 minutes (0168). Each row's follow-up date is
+// picked in its Follow-up column (0168).
 // Tools → Edit (the forms, one tab per made document), Email (each made document,
 // from Sustera's own Gmail) and WhatsApp (a ready message with the document's link;
 // on phones the PDF itself via Share).
@@ -20,10 +22,10 @@ import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { getBusiness, authHeaders } from "@/lib/auth";
 import { canWork, portalV2 } from "@/lib/epc-roles";
-import { fmtDateTime } from "@/lib/dates";
+import { fmtDate, fmtDateTime, localIsoDate } from "@/lib/dates";
 import { fmtRupees } from "@/lib/money";
 import {
-  CUSTOMER_COLS, customerDocAt, customerDocBody, customerFullName, fetchCustomerRecords, keepCustomerRecords, keptCustomerRecords,
+  CUSTOMER_COLS, customerDocAt, customerDocBody, customerFullName, fetchCustomerRecords, keepCustomerRecords, keptCustomerRecords, saveCustomerFollowUp,
   type CustomerDoc, type CustomerRecord,
 } from "@/lib/customer-quotes";
 import { INDIA_STATES } from "@/lib/india-states";
@@ -33,12 +35,13 @@ import { useQuotePrefill, type QuotePrefill } from "@/lib/quote-prefill";
 import { downloadQuotePdf } from "@/lib/quotes";
 import { PAYMENT_LABEL, PAYMENT_MODES, projectsChanged } from "@/lib/projects";
 import { dashboardChanged } from "@/lib/dashboard-v2";
-import { leadQuoted } from "@/lib/leads";
+import { followUpTone, leadQuoted } from "@/lib/leads";
 import { notify } from "@/lib/notify";
 import { EMAIL_RE } from "@/lib/validators";
 import { waTel, waUrl, WA_LANGS, type WaLang } from "@/lib/wa-link";
 import { ChipField } from "@/components/EmailComposerModal";
 import Modal, { OVERLAY, BACKDROP, FULL_PANEL } from "@/components/ui/Modal";
+import DateField from "@/components/ui/DateField";
 import { NAVY as PAGE_NAVY } from "@/components/partner/PartnerShell";
 import NewQuoteChooser, { LeadMoved } from "@/components/partner/NewQuoteChooser";
 import { BillButton } from "@/components/partner/BillToQuote";
@@ -208,7 +211,7 @@ export default function CustomerApplications({ tpl, onSerial }: { tpl: QuoteTemp
   const [ask, setAsk] = useState<{ row: Row; doc: Doc } | null>(null);
   const [form, setForm] = useState<{ doc: Doc; row: Row | null; prefill?: QuotePrefill | null } | null>(null);
   const [choose, setChoose] = useState<"new" | "bill" | null>(null); // the template choice, then the details or the bill
-  const [moved, setMoved] = useState<string | null>(null);           // a lead's name, moved here
+  const [moved, setMoved] = useState<string | null>(null);           // a Quotation won lead's name: it moves here in 5 minutes
   const [mail, setMail] = useState<Row | null>(null);
   const [wa, setWa] = useState<Row | null>(null);
   const handed = useQuotePrefill();
@@ -261,12 +264,22 @@ export default function CustomerApplications({ tpl, onSerial }: { tpl: QuoteTemp
     } else if (!before || r.pcr_at !== before.pcr_at || r.agreement_at !== before.agreement_at) {
       dashboardChanged(); // a document made: the dashboard's counts
     }
-    if (lead) { leadQuoted(lead); setMoved(name); }
+    if (lead) { leadQuoted(lead); if (form?.prefill?.lead_won) setMoved(name); }
     setForm(null);
     void download(r, doc);
   }
 
   const needle = q.trim().toLowerCase();
+  const today = localIsoDate(new Date());
+  // A quotation's follow-up date (0168): saved as it is picked; the row is kept here, with no re-read.
+  async function followUp(r: Row, v: string) {
+    const at = v || null;
+    if (at === r.follow_up_at) return;
+    const put = (x: string | null) => setRows((old) => old.map((y) => (y.id === r.id ? { ...y, follow_up_at: x } : y)));
+    put(at); setError(null);
+    try { await saveCustomerFollowUp(r.id, at); }
+    catch (e) { put(r.follow_up_at); setError((e as Error)?.message || "Couldn't save the follow-up date."); }
+  }
   const filtered = useMemo(() => (rows ?? []).filter((r) => !needle ||
     [customerFullName(r.data), r.data.contact, r.data.quote_no, r.data.city, r.data.address, r.data.k_number]
       .some((v) => (v || "").toLowerCase().includes(needle))), [rows, needle]);
@@ -286,18 +299,19 @@ export default function CustomerApplications({ tpl, onSerial }: { tpl: QuoteTemp
       {error && <p className="text-[13px] text-red-600 mb-3">{error}</p>}
 
       <ListCard>
-        <table className="w-full text-[13.5px] min-w-[1000px]">
+        <table className="w-full text-[13.5px] min-w-[1100px]">
           <thead className={LIST_THEAD}>
             <tr className={LIST_HEAD_ROW}>
               <th className="px-4 py-3 font-semibold">Name</th><th className="px-3 py-3 font-semibold">Project</th>
               <th className="px-3 py-3 font-semibold">Installation site</th><th className="px-3 py-3 font-semibold">Created on</th>
+              <th className="px-3 py-3 font-semibold">Follow-up</th>
               <th className="px-3 py-3 font-semibold">Action</th><th className="px-3 py-3 font-semibold">Tools</th>
             </tr>
           </thead>
           <tbody>
-            {!rows ? <tr><td colSpan={6} className="px-5 py-8 text-center text-text-muted">{error ? "—" : "Loading…"}</td></tr>
-              : rows.length === 0 ? <tr><td colSpan={6} className="px-5 py-12 text-center text-text-muted">No quotations yet.</td></tr>
-              : filtered.length === 0 ? <tr><td colSpan={6} className="px-5 py-12 text-center text-text-muted">No customers match your search.</td></tr>
+            {!rows ? <tr><td colSpan={7} className="px-5 py-8 text-center text-text-muted">{error ? "—" : "Loading…"}</td></tr>
+              : rows.length === 0 ? <tr><td colSpan={7} className="px-5 py-12 text-center text-text-muted">No quotations yet.</td></tr>
+              : filtered.length === 0 ? <tr><td colSpan={7} className="px-5 py-12 text-center text-text-muted">No customers match your search.</td></tr>
               : filtered.map((r) => {
                 const share = shareDocs(r);
                 return (
@@ -315,6 +329,13 @@ export default function CustomerApplications({ tpl, onSerial }: { tpl: QuoteTemp
                       {r.data.address && <div className="text-[11.5px] text-text-muted mt-0.5 max-w-[220px] truncate" title={r.data.address}>{r.data.address}</div>}
                     </td>
                     <td className="px-3 py-3.5 whitespace-nowrap text-text-mid">{fmtDateTime(r.created_at)}</td>
+                    <td className="px-3 py-2.5 w-[150px]">
+                      {work ? (
+                        <DateField value={r.follow_up_at ?? ""} onChange={(v) => void followUp(r, v)} placeholder="—"
+                          ariaLabel={`Follow-up date, ${customerFullName(r.data)}`}
+                          className={`bg-transparent border-0 outline-none py-1 pr-7 text-[13.5px] ${followUpTone(r.follow_up_at, today)}`} />
+                      ) : <span className={`whitespace-nowrap ${followUpTone(r.follow_up_at, today)}`}>{fmtDate(r.follow_up_at)}</span>}
+                    </td>
                     <td className="px-3 py-2.5">
                       {DOCS.map((d) => {
                         const done = made(r, d.key);
@@ -447,7 +468,7 @@ function CustomerForm({ doc: start, row, quoteNo, prefill, onQuote, onClose, onS
           ...(doc === "pcr" && !row.pcr_at ? { pcr_at: now } : {}),
           ...(doc === "agreement" && !row.agreement_at ? { agreement_at: now } : {}),
         }).eq("id", row.id).select(CUSTOMER_COLS).single()
-      // From a lead: its id goes with it (the database moves the lead to Quotations, 0164).
+      // From a lead: its id goes with it (the database marks the lead Quotation sent, 0164; its follow-up date comes too, 0168).
       : await table.insert(prefill?.lead_id ? { data: f, lead_id: prefill.lead_id } : { data: f }).select(CUSTOMER_COLS).single();
     setBusy(false);
     if (e || !data) { setError(e?.message || "Couldn't save."); return; }

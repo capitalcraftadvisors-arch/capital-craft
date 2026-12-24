@@ -75,8 +75,8 @@ function QuoteEditor({ params }: { params: { id: string } }) {
   const [invoicing, setInvoicing] = useState<QuoteRow | null>(null);
   useEffect(() => { if (invoices) fetchSubscription().then((s) => setInvOn(hasFeature(s, "invoices")), () => {}); }, [invoices]);
   const pre = useQuotePrefill(); // a new quotation made from a lead or a bill
-  // Flow v3: the lead it is made from, saved with it on the first save (the database
-  // moves the lead to Quotations, 0164), which then says so.
+  // Flow v3: the lead it is made from, saved with it on the first save (the database marks the
+  // lead Quotation sent, 0164); a Quotation won lead's move is said (0168).
   const [leadId, setLeadId] = useState<string | null>(null);
   const [moved, setMoved] = useState<string | null>(null);
   // Undo: earlier versions of the quotation (a burst of typing = one step; a
@@ -205,7 +205,7 @@ function QuoteEditor({ params }: { params: { id: string } }) {
       const saved = await saveQuote(row?.id ?? null, doc!, row?.status ?? "draft", epcState, row ? null : leadId);
       if (!row) window.history.replaceState(null, "", `/dashboard/quotes/${saved.id}`);
       setRow(saved); setDirty(false);
-      if (!row && leadId) { leadQuoted(leadId); setLeadId(null); setMoved(saved.customer_name); }
+      if (!row && leadId) { leadQuoted(leadId); setLeadId(null); if (pre?.lead_won) setMoved(saved.customer_name); }
       if (announce) notify.success(`Quotation ${saved.quote_no} saved`);
       return saved;
     } catch (e) { setError((e as Error)?.message || "Couldn't save."); return null; }
