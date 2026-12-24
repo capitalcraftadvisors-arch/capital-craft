@@ -21,6 +21,11 @@ export function err(message: string, status = 400) {
   return NextResponse.json({ ok: false, error: message }, { status });
 }
 
+/** A reply with no body (routes that tell a caller nothing, e.g. 404 for a wrong key). */
+export function emptyReply(status: number, headers?: Record<string, string>) {
+  return new NextResponse(null, { status, headers });
+}
+
 /** A request-body value as trimmed text, or null when missing / blank. */
 export function strOrNull(v: unknown): string | null {
   if (v == null) return null;
@@ -58,9 +63,11 @@ export async function loadLoanRow(
   return data as Record<string, any>;
 }
 
-/** A Supabase client with no login (the anon role) — for public routes only. */
-export function publicDb(): SupabaseClient {
-  return createClient(SUPABASE_URL, SUPABASE_ANON, {
+/** A Supabase client with no login (the anon role) — for public routes only.
+ *  `project`: another Supabase project's URL + anon key (the Credit Fair UAT
+ *  webhook stores into TEST, lib/creditfair-webhook webhookDb); default this app's own. */
+export function publicDb(project?: { url: string; anonKey: string }): SupabaseClient {
+  return createClient(project?.url ?? SUPABASE_URL, project?.anonKey ?? SUPABASE_ANON, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }

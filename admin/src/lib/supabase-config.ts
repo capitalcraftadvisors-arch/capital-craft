@@ -8,8 +8,11 @@
 // TEST project) is honoured. The anon key is public by design — it ships in the
 // browser bundle; RLS and the caller's JWT decide what any request may do.
 
+/** The production project (the fallback below). lib/creditfair pairs live Credit Fair with it only. */
+export const PROD_SUPABASE_URL = "https://hpebydmrpimyuxgsgtmu.supabase.co";
+
 export const SUPABASE_URL =
-  process.env.NEXT_PUBLIC_SUPABASE_URL || "https://hpebydmrpimyuxgsgtmu.supabase.co";
+  process.env.NEXT_PUBLIC_SUPABASE_URL || PROD_SUPABASE_URL;
 
 export const SUPABASE_ANON =
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
