@@ -88,7 +88,7 @@ const AMOUNT_FIELDS = new Set(["loan_amount_required", "monthly_income", "coapp_
 // An answer as stored, with the answers it makes unneeded set to "" (lib/creditfair-fields
 // cfClearCols: the Aadhaar-linked number once the mobile is linked, and so on).
 const answerPatch = (field: string, value: string, f: Form): Form =>
-  ({ [field]: value, ...Object.fromEntries(cfClearCols({ [field]: value }, f).map((k) => [k, ""])) });
+  ({ [field]: value, ...Object.fromEntries(cfClearCols({ [field]: value }).map((k) => [k, ""])) });
 // A monthly income as sent: one kept from an older file below today's minimum stays as stored.
 const incomeOf = (v?: string) => (v && Number(v) >= MIN_MONTHLY_INCOME ? v : undefined);
 

@@ -15,12 +15,12 @@
 
 import type { CfPreviewSection } from "./creditfair-steps";
 import {
-  CF_PREFERRED_LANGUAGE, cfAadhaar12, cfAccountType, cfAddresses, cfAddressStatuses, cfCoappAddress, cfDiscom,
-  cfEmploymentStatus, cfFatherName, cfGender, cfInstallAddress, cfIsoDob, cfKw, cfMaritalStatuses, cfMonthlyIncome,
-  cfPermAddress, cfProfessionType, cfSolarPowerType, cfTypeOfCustomer, cfUpDistrict, cfVendor, type CfAddress, type CfLoan,
+  CF_PREFERRED_LANGUAGE, cfAadhaar12, cfAccountType, cfAddresses, cfAddressStatuses, cfCoappAddress, cfCoappWork, cfDiscom,
+  cfEmploymentStatus, cfFatherName, cfGender, cfInstallAddress, cfIsoDob, cfKw, cfMaritalStatuses, cfMonthlyIncome, cfNoGenderCode,
+  cfApplicantCompany, cfPermAddress, cfProfessionType, cfSolarPowerType, cfTypeOfCustomer, cfUpDistrict, cfVendor, type CfAddress, type CfLoan,
   type CfProfessionType,
 } from "./creditfair-map";
-import { ADDRESS_STATUS_LABEL, coappWorkDetailsNeeded, toBool, workTypeOf } from "./creditfair-fields";
+import { ADDRESS_STATUS_LABEL, toBool, workTypeOf } from "./creditfair-fields";
 import { hasCoapp } from "./loan-doc-checklist";
 import { EMPLOYMENT_LABEL } from "./loan-labels";
 import { maskAadhaar } from "./aadhaar-mask";
@@ -74,6 +74,17 @@ function addressProblems(l: CfLoan): string[] {
   return out.length ? out : ["The addresses can't be read."];
 }
 
+// Credit Fair has no gender code for transgender (their answer, 25/12/2026).
+/** What stops the loan going whatever is filled in: a gender Credit Fair has no code for. */
+export function cfGenderProblems(l: CfLoan): string[] {
+  const out: string[] = [];
+  if (cfNoGenderCode(l.aadhaar_gender)) out.push(CF_NO_GENDER_CODE);
+  if (hasCoapp(l) && cfNoGenderCode(l.coapp_aadhaar_gender)) out.push(`${CF_NO_GENDER_CODE} (co-applicant)`);
+  return out;
+}
+
+export const CF_NO_GENDER_CODE = "Credit Fair takes only male or female";
+
 // ── Create Customer ─────────────────────────────────────────────────
 
 /** POST createCustomer. `problems`: anything that can't be made (the route then sends nothing). */
@@ -82,6 +93,7 @@ export function cfCreateCustomerBody(l: CfLoan, input: CfCreateInput): CfBuild {
   const linked = toBool(l.mobile_aadhaar_linked);
   const addresses: CfAddress[] | null = cfAddresses(l);
   if (!addresses) problems.push(...addressProblems(l));
+  problems.push(...cfGenderProblems(l));
   const marital = cfMaritalStatuses(l);
   const ebill = discomOf(l);
   const body: Record<string, unknown> = {
@@ -127,7 +139,7 @@ export function cfCreateCustomerBody(l: CfLoan, input: CfCreateInput): CfBuild {
     profession: {
       professionType: cfProfessionType(l.employment_type, l.profession),
       professionDetails: {
-        company: orNull(l.organization_name), companyEmail: null, companyPhone: null,
+        company: cfApplicantCompany(l), companyEmail: null, companyPhone: null,
         monthlyIncome: cfMonthlyIncome(l.monthly_income, l.annual_income),
         designation: null, department: null, companyAddress: null, landmark: null, city: null, state: null, pincode: null,
       },
@@ -143,9 +155,8 @@ export function cfCreateCustomerBody(l: CfLoan, input: CfCreateInput): CfBuild {
 
 // ── Update Application (co-applicant) ──────────────────────────────
 
-/** POST updateApplication with the co-applicant (also Stage 5's "Send co-applicant"). Their
- *  table types monthlyIncome as text. The employer goes only when Credit Fair needs it
- *  (coappWorkDetailsNeeded), else null. */
+/** POST updateApplication with the co-applicant (also Stage 5's "Send co-applicant"). The
+ *  company name and monthly income go every time (cfCoappWork). */
 export function cfCoApplicantBody(l: CfLoan, applicationNo: string): CfBuild {
   const problems: string[] = [];
   if (!hasCoapp(l)) problems.push("This loan has no co-applicant.");
@@ -153,8 +164,8 @@ export function cfCoApplicantBody(l: CfLoan, applicationNo: string): CfBuild {
   if (!addr) problems.push("The co-applicant's address can't be read.");
   const status = cfAddressStatuses(l).coapp;
   if (!status) problems.push("The house details are missing.");
-  const work = coappWorkDetailsNeeded(l.coapp_employment_type, l.employment_type);
-  const income = cfMonthlyIncome(l.coapp_monthly_income, null);
+  if (cfNoGenderCode(l.coapp_aadhaar_gender)) problems.push(`${CF_NO_GENDER_CODE} (co-applicant)`);
+  const work = cfCoappWork(l);
   const sameAsCity = !!addr && addr.line2.toLowerCase() === addr.city.toLowerCase();
   return {
     body: {
@@ -178,9 +189,9 @@ export function cfCoApplicantBody(l: CfLoan, applicationNo: string): CfBuild {
         employmentStatus: cfEmploymentStatus(l.coapp_employment_type),
         designation: null,
         workExperience: null,
-        companyName: work ? orNull(l.coapp_organization_name) : null,
+        companyName: work.companyName,
         taxResidency: "Domestic",
-        monthlyIncome: income == null ? null : String(income),
+        monthlyIncome: work.monthlyIncome,
       },
     },
     problems,
@@ -360,6 +371,8 @@ export function cfOfferBody(applicationNo: string, offerId: string): Record<stri
 const EMPTY = "—";
 const show = (v: unknown): string => text(v) || EMPTY;
 const rupeesOr = (v: unknown): string => (num(v) == null ? EMPTY : fmtRupees(num(v)));
+// A brand sent as "Other" shows ours beside it.
+const brandShown = (sent: unknown, ours: unknown): string => (sent === "Other" && text(ours) ? `Other (${text(ours)})` : show(sent));
 const yesNo = (v: unknown): string => (v === true ? "Yes" : v === false ? "No" : EMPTY);
 const GENDER_LABEL: Record<string, string> = { M: "Male", F: "Female" };
 const MARITAL_SHOWN: Record<string, string> = { M: "Married", S: "Single" };
@@ -439,8 +452,8 @@ export function cfPreviewSections(l: CfLoan): CfPreviewSection[] {
   sections.push(
     { title: "Solar system", rows: [
       ["System size", kw == null ? EMPTY : `${kw} kW`],
-      ["Panel brand", show(c.panelToBeInstalled)],
-      ["Inverter brand", show(c.inverterToBeInstalled)],
+      ["Panel brand", brandShown(c.panelToBeInstalled, l.panel_brand)],
+      ["Inverter brand", brandShown(c.inverterToBeInstalled, l.inverter_brand)],
       ["Project cost", rupeesOr(c.grossProjectValue)],
       ["Subsidy", rupeesOr(c.subsidyAmount)],
       ["Monthly electricity bill", rupeesOr(c.monthlyPowerBill)],

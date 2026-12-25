@@ -18,9 +18,16 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { NAVY, SectionGate } from "@/components/partner/PartnerShell";
-import { input, decimal, digits, Field } from "@/components/quotation/form-kit";
+import { input, decimal, digits, Field, useBrandOptions } from "@/components/quotation/form-kit";
+import SearchableSelect from "@/components/quotation/SearchableSelect";
+import LeadFiles, { type PendingLeadFiles } from "@/components/partner/LeadFiles";
+import { BRAND_FIELDS, INVERTER_BRANDS, MODULE_BRANDS } from "@/lib/quotation-brands";
+import { fetchLeadDocs, uploadLeadDoc, LEAD_DOCS, type LeadDoc, type LeadDocCategory } from "@/lib/lead-docs";
 import DateField from "@/components/ui/DateField";
-import Modal, { FULL_PANEL, OVERLAY } from "@/components/ui/Modal";
+import Modal, { OVERLAY } from "@/components/ui/Modal";
+import {
+  RECORD_ACTION, RECORD_ACTION_OFF, RECORD_DANGER, RECORD_PRIMARY, RecordBody, RecordCard, RecordChip, RecordFacts, RecordFooter, RecordHeader, RecordWindow,
+} from "@/components/partner/RecordWindow";
 import WhatsAppButton from "@/components/partner/WhatsAppButton";
 import NewQuoteChooser from "@/components/partner/NewQuoteChooser";
 import NotesBox from "@/components/partner/NotesBox";
@@ -39,15 +46,14 @@ import { tel, words } from "@/lib/gozerobils";
 import { fetchMembers, type MemberRow } from "@/lib/members";
 import { fmtDate, localIsoDate } from "@/lib/dates";
 import { noteLines } from "@/lib/notes-log";
-import { fmtRupees } from "@/lib/money";
 import { MOBILE_RE } from "@/lib/validators";
 import { askConfirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
 import {
   fetchLeads, saveLead, addLeadNote, deleteLead, leadsChanged, filedElsewhere, isDue,
   inLeads, nextLeadMove, wonMoveIn, wonMoveText, leadStatusLabel, followUpTone,
-  LEAD_STATUSES, LEAD_STATUSES_V3, LEAD_STATUS_LABEL, LEAD_STATUS_PILL, LEAD_SOURCES, LEAD_SOURCE_LABEL,
-  type LeadMeta, type LeadRow, type LeadStatus, type LeadSource,
+  LEAD_STATUSES, LEAD_STATUSES_V3, LEAD_STATUS_LABEL, LEAD_STATUS_PILL, LEAD_SOURCES, LEAD_SOURCE_LABEL, CONNECTION_PHASES, CONNECTION_LABEL,
+  type ConnectionPhase, type LeadMeta, type LeadRow, type LeadStatus, type LeadSource,
 } from "@/lib/leads";
 
 type Filter = "all" | "due" | LeadStatus;
@@ -65,7 +71,7 @@ const upsert = (rows: LeadRow[], r: LeadRow) =>
  *  (the database then marks it Quotation sent) and brings a Meta enquiry's pincode and state; a
  *  Quotation won lead's move is said once its quotation is saved (0168). */
 function prefillOf(r: LeadRow, v3: boolean): QuotePrefill {
-  const base = { name: r.name, mobile: r.mobile, city: r.city, kw: r.kw, cost: r.project_cost };
+  const base = { name: r.name, mobile: r.mobile, city: r.city, kw: r.kw, phase: r.connection_phase, panel_brand: r.panel_brand, inverter_brand: r.inverter_brand };
   return v3 ? { ...base, lead_id: r.id, lead_won: r.status === "won", pincode: r.meta?.pincode ?? null, state: r.meta?.state ?? null } : base;
 }
 
@@ -191,7 +197,6 @@ function Leads() {
                 <th className="px-4 py-3 font-semibold">Customer</th>
                 <th className="px-4 py-3 font-semibold">City</th>
                 <th className="px-4 py-3 font-semibold text-right">Size</th>
-                <th className="px-4 py-3 font-semibold text-right">Project cost</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
                 <th className="px-4 py-3 font-semibold">Follow-up</th>
                 {showRef && <th className="px-4 py-3 font-semibold">Reference from</th>}
@@ -209,7 +214,6 @@ function Leads() {
                     </td>
                     <td className="px-4 py-3 text-text-mid">{r.city || "—"}</td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">{r.kw ? `${+Number(r.kw).toFixed(2)} kW` : "—"}</td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">{r.project_cost ? fmtRupees(r.project_cost) : "—"}</td>
                     <td className="px-4 py-3"><span className={`px-2.5 py-1 rounded-full text-[12px] font-semibold whitespace-nowrap ${LEAD_STATUS_PILL[r.status]}`}>{leadStatusLabel(r.status, v3)}</span></td>
                     <td className={`px-4 py-3 whitespace-nowrap ${tone}`}>{r.follow_up_at ? fmtDate(r.follow_up_at) : "—"}</td>
                     {showRef && <td className="px-4 py-3 text-text-mid">{r.referred_by || "—"}</td>}
@@ -252,16 +256,18 @@ function Leads() {
   );
 }
 
-type Draft = { name: string; mobile: string; city: string; kw: string; project_cost: string; status: LeadStatus;
-  follow_up_at: string; contacted_on: string; notes: string; owner_member_id: string; source: LeadSource | null; referred_by: string };
+type Draft = { name: string; mobile: string; city: string; kw: string; status: LeadStatus;
+  follow_up_at: string; contacted_on: string; notes: string; owner_member_id: string; source: LeadSource | null; referred_by: string;
+  phase: ConnectionPhase | ""; panel_brand: string; inverter_brand: string }; // 0171, optional
 
 const draftOf = (lead: LeadRow | null, source: LeadSource | null, v3: boolean): Draft => ({
   name: lead?.name ?? "", mobile: lead?.mobile ?? "", city: lead?.city ?? "",
-  kw: lead?.kw != null ? String(lead.kw) : "", project_cost: lead?.project_cost != null ? String(lead.project_cost) : "",
+  kw: lead?.kw != null ? String(lead.kw) : "",
   status: lead?.status ?? "new", follow_up_at: lead?.follow_up_at ?? "", contacted_on: lead?.contacted_on ?? "",
   notes: v3 ? "" : lead?.notes ?? "", // flow v3: the box for a new note (the saved ones are in notes_log, 0169)
   owner_member_id: lead ? lead.owner_member_id ?? "" : getBusiness()?.member?.id ?? "", // a new lead: the person adding it
   source: source && lead ? sourceOf(lead) : source, referred_by: lead?.referred_by ?? "",
+  phase: lead?.connection_phase ?? "", panel_brand: lead?.panel_brand ?? "", inverter_brand: lead?.inverter_brand ?? "",
 });
 /** Flow v3: where a lead stands before its quotation (Follow up with its date, Contacted with its
  *  call and a note, else New), never a status that says the quotation is made. */
@@ -272,8 +278,6 @@ const META_ROWS: [keyof LeadMeta, string][] = [
   ["monthly_bill", "Monthly bill"], ["looking_for", "Looking for"], ["pincode", "Pincode"], ["timeline", "Timeline"],
 ];
 // Flow v3's full window: a card per column.
-const PANEL = "min-w-0 rounded-2xl bg-white border border-line p-4 sm:p-5";
-const PANEL_TITLE = "text-[13px] font-semibold text-cc-ink mb-3";
 const LINK = "text-navy hover:underline disabled:opacity-60";
 
 // `source`: flow v3 asks where the lead came from (a new one starts on the open tab); null = not asked.
@@ -304,6 +308,12 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
   const owners = lead?.owner_member_id && !members.some((m) => m.id === lead.owner_member_id) && lead.owner
     ? [...members, { id: lead.owner_member_id, name: lead.owner.name } as MemberRow] : members;
   const flowLocked = planLocked(getBusiness(), "flow");
+  const brands = useBrandOptions();
+  const [files, setFiles] = useState<LeadDoc[] | null>(lead ? null : []);
+  const [pending, setPending] = useState<PendingLeadFiles>({});
+  useEffect(() => {
+    if (lead?.id) fetchLeadDocs(lead.id).then(setFiles, (e) => { setFiles([]); setError((e as Error).message); });
+  }, [lead?.id]);
   // Flow v3: the lead has its quotation once it is Quotation sent (the database sets it when the
   // quotation is made, 0164) or Quotation won with its time stamped (0168).
   const hasQuote = start.status === "quoted" || (start.status === "won" && !!lead?.won_at);
@@ -349,15 +359,29 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
       }
       return await saveLead(lead?.id ?? null, {
         name: v.name, mobile: v.mobile || null, city: v.city || null,
-        kw: v.kw ? Number(v.kw) : null, project_cost: v.project_cost ? Number(v.project_cost) : null,
+        kw: v.kw ? Number(v.kw) : null,
         status: v.status, follow_up_at: v.follow_up_at || null,
         ...(v3 ? (v.notes.trim() ? { note_add: v.notes.trim() } : {}) : { notes: v.notes || null }), // flow v3: the box's note is added (0169)
         owner_member_id: assign ? v.owner_member_id || null : lead?.owner_member_id ?? null,
         source: v.source ?? lead?.source ?? null, referred_by: v.source ? v.referred_by : lead?.referred_by ?? null,
         ...(v3 ? { contacted_on: v.contacted_on || null } : {}),
-      });
+        connection_phase: v.phase || null, panel_brand: v.panel_brand.trim() || null, inverter_brand: v.inverter_brand.trim() || null,
+      }).then(async (r) => { if (!lead) await uploadPending(r.id); return r; });
     } catch (e) { setError((e as Error).message || "Couldn't save the lead."); return null; }
     finally { setBusy(false); }
+  }
+
+  // A new lead's files, once it is saved: each one that fails says so (the lead is saved).
+  async function uploadPending(leadId: string) {
+    const picked = Object.entries(pending) as [LeadDocCategory, File][];
+    if (!picked.length) return;
+    const done: LeadDoc[] = [];
+    for (const [cat, file] of picked) {
+      try { done.push(await uploadLeadDoc(leadId, cat, file)); }
+      catch (e) { notify.error(`${LEAD_DOCS.find((x) => x.key === cat)?.label}: ${(e as Error).message}`); }
+    }
+    setPending({});
+    setFiles(done);
   }
 
   async function save() {
@@ -417,7 +441,7 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
           <div className="flex gap-1.5">
             {LEAD_SOURCES.map((x) => (
               <button key={x} type="button" onClick={() => set("source", x)} aria-pressed={d.source === x}
-                className={["flex-1 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold border", d.source === x ? "text-white border-transparent" : "bg-white border-line text-text-mid"].join(" ")}
+                className={["flex-1 px-3 py-2.5 rounded-xl text-[14.5px] font-semibold border", d.source === x ? "text-white border-transparent" : "bg-white border-line text-text-mid"].join(" ")}
                 style={d.source === x ? { background: NAVY } : undefined}>
                 {LEAD_SOURCE_LABEL[x]}
               </button>
@@ -427,7 +451,7 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
       </Field>
       {d.source === "reference"
         ? <Field l="Reference from"><input className={input} value={d.referred_by} onChange={(e) => set("referred_by", e.target.value)} placeholder="Name" /></Field>
-        : <div className="hidden sm:block" />}
+        : <div className="hidden sm:block xl:hidden" />}
     </>
   );
   const customerFields = (
@@ -436,7 +460,6 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
       <Field l="Mobile"><input className={input} inputMode="numeric" value={d.mobile} onChange={(e) => set("mobile", digits(e.target.value).slice(0, 10))} placeholder="10-digit mobile" /></Field>
       <Field l="City"><input className={input} value={d.city} onChange={(e) => set("city", e.target.value)} /></Field>
       <Field l="System size (kW)"><input className={input} inputMode="decimal" value={d.kw} onChange={(e) => set("kw", decimal(e.target.value))} /></Field>
-      <Field l="Project cost ₹"><input className={input} inputMode="decimal" value={d.project_cost} onChange={(e) => set("project_cost", decimal(e.target.value))} /></Field>
     </>
   );
   const statusField = (
@@ -456,19 +479,47 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
     </Field>
   );
   const notesField = <Field l="Notes"><textarea className={input + " min-h-[80px]"} value={d.notes} onChange={(e) => set("notes", e.target.value)} /></Field>;
+  // The site (0171, all optional): the connection (a second click clears it) and the brands the customer prefers,
+  // from the quotation's lists (search, or add one).
+  const siteFields = (
+    <>
+      <Field l="Connection">
+        <div className="flex gap-1.5">
+          {CONNECTION_PHASES.map((x) => (
+            <button key={x} type="button" onClick={() => set("phase", d.phase === x ? "" : x)} aria-pressed={d.phase === x}
+              className={["flex-1 px-3 py-2.5 rounded-xl text-[14.5px] font-semibold border", d.phase === x ? "text-white border-transparent" : "bg-white border-line text-text-mid"].join(" ")}
+              style={d.phase === x ? { background: NAVY } : undefined}>
+              {CONNECTION_LABEL[x]}
+            </button>
+          ))}
+        </div>
+      </Field>
+      <SearchableSelect label="Preferred panel" value={d.panel_brand} onChange={(v) => set("panel_brand", v)} clearable
+        options={brands(MODULE_BRANDS, BRAND_FIELDS.module)} field={BRAND_FIELDS.module} placeholder="Search or add" triggerClass={input + " bg-white"} />
+      <SearchableSelect label="Preferred inverter" value={d.inverter_brand} onChange={(v) => set("inverter_brand", v)} clearable
+        options={brands(INVERTER_BRANDS, BRAND_FIELDS.inverter)} field={BRAND_FIELDS.inverter} placeholder="Search or add" triggerClass={input + " bg-white"} />
+    </>
+  );
+  const leadFiles = (
+    <LeadFiles leadId={lead?.id ?? null} files={files} onFiles={(f) => setFiles((all) => f(all ?? []))}
+      pending={pending} onPending={setPending} readOnly={readOnly} onError={setError} />
+  );
 
-  const waAction = lead?.mobile && <WhatsAppButton on={wa} onClick={() => whatsAppLead(lead.name, lead.mobile, org)} />;
+  const act = v3 ? RECORD_ACTION : LINK, locked = v3 ? RECORD_ACTION_OFF : FLOW_LOCKED;
+  const waAction = lead?.mobile && <WhatsAppButton on={wa} boxed={v3} onClick={() => whatsAppLead(lead.name, lead.mobile, org)} />;
   const quoteAction = onQuote && (flowLocked
-    ? <LockedAction label="Make quotation" why={PLAN_LOCKED_MSG} onClick={flowLock} className={FLOW_LOCKED} />
-    : <button type="button" onClick={() => void quote()} disabled={busy || noting} className={LINK}>Make quotation</button>);
+    ? <LockedAction label="Make quotation" why={PLAN_LOCKED_MSG} onClick={flowLock} className={locked} />
+    : <button type="button" onClick={() => void quote()} disabled={busy || noting} className={act}>Make quotation</button>);
   const loanAction = lead && (lead.application_id
-    ? seeLoans && <button type="button" onClick={() => onGo(`/dashboard/${lead.application_id}?from=leads`)} className={LINK}>Open loan</button>
-    : (canLoan || loanLocked) && <button type="button" onClick={() => (loanLocked ? showLoanReview() : onGo(`/dashboard/apply/chat?lead=${lead.id}`))} className={LINK}>Apply for loan</button>);
+    ? seeLoans && <button type="button" onClick={() => onGo(`/dashboard/${lead.application_id}?from=leads`)} className={act}>Open loan</button>
+    : (canLoan || loanLocked) && <button type="button" onClick={() => (loanLocked ? showLoanReview() : onGo(`/dashboard/apply/chat?lead=${lead.id}`))} className={act}>Apply for loan</button>);
   const deleteAction = !readOnly && lead && (canRemoveAny(getBusiness()) || (!!lead.owner_member_id && lead.owner_member_id === getBusiness()?.member?.id)) && (
-    <button type="button" onClick={() => void remove()} disabled={busy} className="px-3 py-2 rounded-xl text-[13.5px] font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60">Delete</button>
+    <button type="button" onClick={() => void remove()} disabled={busy}
+      className={v3 ? RECORD_DANGER : "px-3 py-2 rounded-xl text-[13.5px] font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60"}>Delete</button>
   );
   const saveAction = !readOnly && (
-    <button type="button" onClick={() => void save()} disabled={busy || noting} className="px-5 py-2.5 rounded-xl text-white text-[13.5px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
+    <button type="button" onClick={() => void save()} disabled={busy || noting}
+      className={v3 ? RECORD_PRIMARY : "px-5 py-2.5 rounded-xl text-white text-[13.5px] font-semibold disabled:opacity-60"} style={v3 ? undefined : { background: NAVY }}>
       {busy ? "Saving…" : "Save"}
     </button>
   );
@@ -485,6 +536,8 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
       <div id={titleId} className="text-[17px] font-display font-bold text-cc-ink mb-4">{lead ? lead.name : "New lead"}</div>
       <fieldset disabled={readOnly || busy} className="grid sm:grid-cols-2 gap-3">
         {customerFields}
+        {siteFields}
+        <div className="sm:col-span-2">{leadFiles}</div>
         {statusField}
         {followUpField}
         {ownerField}
@@ -510,53 +563,58 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
     </Modal>
   );
 
-  // Flow v3: the full window — the customer on the left; the status, next step, owner,
-  // notes and a Meta enquiry's answers on the right; the actions along the bottom.
+  // Flow v3: the full window: the customer, the status (with a Meta enquiry's answers) and the
+  // notes side by side, filling the window; the actions along the bottom.
   const extras = lead?.source === "meta"
     ? META_ROWS.flatMap(([k, label]) => { const v = words(lead.meta?.[k] ?? null); return v ? [{ k, label, v }] : []; }) : [];
+  const fields = "grid sm:grid-cols-2 xl:grid-cols-1 gap-4";
   return (
-    <Modal onClose={onClose} closeOnBackdrop="mousedown" busy={busy} overlayClassName={OVERLAY.full} className={`${FULL_PANEL} flex flex-col`} aria-labelledby={titleId}>
-      <header className="sticky top-0 z-10 flex items-center gap-3 px-4 sm:px-6 py-4 bg-white border-b border-line">
-        <h2 id={titleId} className="min-w-0 truncate font-display text-[19px] font-bold text-cc-ink">{lead ? lead.name : "New lead"}</h2>
-        <button type="button" onClick={onClose} disabled={busy} aria-label="Close"
-          className="ml-auto shrink-0 w-9 h-9 grid place-items-center rounded-lg text-text-muted hover:bg-bg-soft disabled:opacity-60">✕</button>
-      </header>
-      <fieldset disabled={readOnly || busy} className="min-w-0 flex-1 grid content-start gap-4 p-4 sm:p-6 bg-bg-soft lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-        <section className={PANEL}>
-          <h3 className={PANEL_TITLE}>Customer</h3>
-          <div className="grid sm:grid-cols-2 gap-3">
+    <RecordWindow onClose={onClose} busy={busy} titleId={titleId}>
+      <RecordHeader titleId={titleId} title={lead ? lead.name : "New lead"} onClose={onClose} busy={busy}
+        meta={lead && <>
+          <RecordChip>{leadStatusLabel(lead.status, v3)}</RecordChip>
+          <RecordChip>{LEAD_SOURCE_LABEL[sourceOf(lead)]}</RecordChip>
+          {lead.mobile && <span>+91 {lead.mobile}</span>}
+          {lead.city && <span>{lead.city}</span>}
+        </>} />
+      <RecordBody className="lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)_minmax(0,1fr)] xl:grid-cols-4 xl:grid-rows-[minmax(0,1fr)]">
+        <RecordCard title="Customer">
+          <fieldset disabled={readOnly || busy} className={fields}>
             {sourceFields}
             {customerFields}
-          </div>
-        </section>
-        <section className={PANEL}>
-          <h3 className={PANEL_TITLE}>Status</h3>
-          <div className="grid sm:grid-cols-2 gap-3">
+          </fieldset>
+        </RecordCard>
+        <RecordCard title="Site">
+          <fieldset disabled={readOnly || busy} className="flex flex-col gap-5">
+            <div className={fields}>{siteFields}</div>
+            {leadFiles}
+          </fieldset>
+        </RecordCard>
+        <RecordCard title="Status">
+          <fieldset disabled={readOnly || busy} className={fields}>
             {statusField}
-            {wonNote && <p className="sm:col-span-2 text-[13px] font-medium text-cc-green">{wonNote}</p>}
+            {wonNote && <p className="sm:col-span-2 xl:col-span-1 text-[14px] font-medium text-cc-green">{wonNote}</p>}
             {d.status === "contacted" && (
               <Field l="Date contacted"><DateField value={d.contacted_on} onChange={(v) => set("contacted_on", v)} className={input} max={today} /></Field>
             )}
             {followUpField}
             {ownerField}
-            <NotesBox className="sm:col-span-2" lines={noteLines(lead?.notes_log, lead?.notes)} value={d.notes}
-              onChange={(v) => set("notes", v)} onSave={addNote} readOnly={readOnly} />
-          </div>
+          </fieldset>
           {extras.length > 0 && (
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-3 mt-4 pt-4 border-t border-line">
-              {extras.map((x) => (
-                <div key={x.k} className="min-w-0">
-                  <dt className="text-[12px] text-text-muted">{x.label}</dt>
-                  <dd className="text-[13.5px] font-medium text-text break-words">{x.v}</dd>
-                </div>
-              ))}
-            </dl>
+            <div className="mt-5 pt-5 border-t border-line">
+              <RecordFacts items={extras.map((x): [string, string] => [x.label, x.v])} />
+            </div>
           )}
-        </section>
-      </fieldset>
-      <footer className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-4 gap-y-3 px-4 sm:px-6 py-3 bg-white border-t border-line text-[13px] font-semibold">
-        {error && <p role="alert" className="w-full text-[13px] font-normal text-red-600">{error}</p>}
-        {lead?.mobile && <a href={tel(lead.mobile)} className={LINK}>Call</a>}
+        </RecordCard>
+        <RecordCard title="Notes" bodyClassName="flex flex-col">
+          <fieldset disabled={readOnly || busy} className="flex-1 min-h-0 flex flex-col">
+            <NotesBox fill className="flex-1" lines={noteLines(lead?.notes_log, lead?.notes)} value={d.notes}
+              onChange={(v) => set("notes", v)} onSave={addNote} readOnly={readOnly} />
+          </fieldset>
+        </RecordCard>
+      </RecordBody>
+      <RecordFooter error={error}>
+        {lead?.mobile && <a href={tel(lead.mobile)} className={RECORD_ACTION}>Call</a>}
         {waAction}
         {quoteAction}
         {loanAction}
@@ -564,8 +622,8 @@ function LeadEditor({ lead, rows, members, ownerName, source, v3, assign, readOn
           {deleteAction}
           {saveAction}
         </div>
-      </footer>
-    </Modal>
+      </RecordFooter>
+    </RecordWindow>
   );
 }
 

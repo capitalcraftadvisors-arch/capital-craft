@@ -10,10 +10,10 @@ const KEY = { CREDITFAIR_RELAY_KEY: " test-relay-key\n" } as unknown as NodeJS.P
 const withKey = (key?: string) => new Headers(key === undefined ? {} : { [CF_RELAY_KEY_HEADER]: key });
 
 describe("the relay's fixed settings", () => {
-  it("goes to Credit Fair's UAT only, 20 MB, 60 s", () => {
+  it("goes to Credit Fair's UAT only, 26 MB, 60 s", () => {
     expect(CF_UAT_BASE).toBe("https://mconnectuat.creditfair.in");
     expect(CF_RELAY_KEY_ENV).toBe("CREDITFAIR_RELAY_KEY");
-    expect(CF_RELAY_MAX_BYTES).toBe(20 * 1024 * 1024);
+    expect(CF_RELAY_MAX_BYTES).toBe(26 * 1024 * 1024);
     expect(CF_RELAY_TIMEOUT_MS).toBe(60_000);
   });
 });
@@ -183,7 +183,7 @@ describe("/api/creditfair/uat-relay/[...path]", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("is 413 for a body over 20 MB", async () => {
+  it("is 413 for a body over 26 MB", async () => {
     const { r } = await call(POST, "POST", "/customerRest/documentSrv/uploadDocument", {
       key: "test-relay-key", body: "x", headers: { "content-length": String(CF_RELAY_MAX_BYTES + 1) },
     });

@@ -25,6 +25,12 @@
 // table=epc_project_documents (0129, Partner Portal v2): a file of one project
 // (project_id, required) in its document vault — RLS decides who may (Site
 // staff on their own projects too). No replace; the reply carries a 1-hour link.
+//
+// table=epc_lead_documents (0171): a lead's electricity bill, meter photo or rooftop
+// photo (lead_id, required), one of each: the new file replaces the older one once it
+// is in. RLS follows the lead. The reply carries a 1-hour link.
+//
+// GSTR-3B (gst_r3b) is the EPC's Owner / Admin's to upload too (0171, Settings → Bank & GST): RLS decides.
 
 import { NextRequest, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -34,6 +40,7 @@ import { err, dbAs, requireLogin } from "@/lib/api";
 import { UUID_RE } from "@/lib/validators";
 import { compressUpload } from "@/lib/image-compress";
 import { isProjectDocCategory } from "@/lib/project-docs";
+import { isLeadDocCategory } from "@/lib/lead-docs";
 import { errText } from "@/lib/errors";
 import { ACCEPTED, safeName } from "@/lib/upload-rules";
 import { nameForMime, replaceDocRow, type NewDocRow } from "@/lib/loan-docs-server";
@@ -42,7 +49,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-type AllowedTable = "epc_documents" | "user_application_docs" | "stakeholder_docs" | "epc_project_documents";
+type AllowedTable = "epc_documents" | "user_application_docs" | "stakeholder_docs" | "epc_project_documents" | "epc_lead_documents";
 
 export async function POST(req: NextRequest) {
   try {
@@ -62,15 +69,11 @@ export async function POST(req: NextRequest) {
     const table = (form.get("table") as string) || "";
     const category = (form.get("category") as string) || "";
     if (!table || !category) return err("missing_table_or_category");
-    if (table !== "epc_documents" && table !== "user_application_docs" && table !== "stakeholder_docs" && table !== "epc_project_documents") {
+    if (table !== "epc_documents" && table !== "user_application_docs" && table !== "stakeholder_docs"
+        && table !== "epc_project_documents" && table !== "epc_lead_documents") {
       return err("bad_table");
     }
     const allowedTable = table as AllowedTable;
-
-    // Admin-only category gate (gst_r3b).
-    if (category === "gst_r3b" && claims.business_type !== "admin") {
-      return err("admin_only", 403);
-    }
 
     const stakeholderId = (form.get("stakeholder_id") as string) || null;
     const applicationId = (form.get("application_id") as string) || null;
@@ -111,6 +114,12 @@ export async function POST(req: NextRequest) {
       if (!projectId || !UUID_RE.test(projectId)) return err("missing_project_id");
       if (!isProjectDocCategory(category)) return err("bad_category");
       if ((form.get("replace") as string) === "true") return err("bad_replace");
+    }
+    // A lead's file (0171) belongs to ONE lead of the company; it replaces the lead's older one.
+    const leadId = (form.get("lead_id") as string) || null;
+    if (allowedTable === "epc_lead_documents") {
+      if (!leadId || !UUID_RE.test(leadId)) return err("missing_lead_id");
+      if (!isLeadDocCategory(category)) return err("bad_category");
     }
 
     // ── replace=true: delete-existing-then-insert ────────────────────
@@ -167,6 +176,8 @@ export async function POST(req: NextRequest) {
       finalPath = `stakeholders/${teamId ? `team/${teamId}` : `partner/${partnerId}`}/${docUuid}_${safeFileName}`;
     } else if (allowedTable === "epc_project_documents") {
       finalPath = `projects/${targetBusinessId}/${projectId}/docs/${docUuid}_${safeFileName}`;
+    } else if (allowedTable === "epc_lead_documents") {
+      finalPath = `leads/${targetBusinessId}/${leadId}/${category}/${docUuid}_${safeFileName}`;
     } else {
       finalPath = `applications/${applicationId}/${category}/${docUuid}_${safeFileName}`;
     }
@@ -196,6 +207,9 @@ export async function POST(req: NextRequest) {
     } else if (allowedTable === "epc_project_documents") {
       row.business_id = targetBusinessId;
       row.project_id = projectId;
+    } else if (allowedTable === "epc_lead_documents") {
+      row.business_id = targetBusinessId;
+      row.lead_id = leadId;
     } else {
       row.application_id = applicationId;
       row.uploaded_by =
@@ -224,7 +238,19 @@ export async function POST(req: NextRequest) {
         return err(/row-level|42501|foreign key|23503/.test(`${insertErr?.message} ${insertErr?.code}`)
           ? "You don't have access to add documents to this project." : "Couldn't save the document.", 403);
       }
+      if (allowedTable === "epc_lead_documents") {
+        return err(/row-level|42501|foreign key|23503/.test(`${insertErr?.message} ${insertErr?.code}`)
+          ? "You don't have access to add files to this lead." : "Couldn't save the file.", 403);
+      }
       return err(insertErr?.message || "db_insert_failed", 403);
+    }
+
+    // A lead's file replaces its older one of the kind, now that the new one is in:
+    // rows first (RLS), then the files of the rows that went.
+    if (allowedTable === "epc_lead_documents") {
+      const { data: gone } = await supabase.from("epc_lead_documents").delete()
+        .eq("lead_id", leadId).eq("category", category).neq("id", inserted.id).select("storage_path");
+      for (const g of (gone ?? []) as { storage_path: string }[]) await deleteObject(g.storage_path);
     }
 
     // ── audit (epc_documents only; loan docs have status_history) ─────
@@ -249,8 +275,8 @@ export async function POST(req: NextRequest) {
       mime_type: outMime,
       original_size_bytes: originalSize,
       stored_size_bytes: output.length,
-      // A project document shows in its vault straight away (1-hour link).
-      ...(allowedTable === "epc_project_documents"
+      // A project document shows in its vault, a lead's file in the lead, straight away (1-hour link).
+      ...(allowedTable === "epc_project_documents" || allowedTable === "epc_lead_documents"
         ? { url: await getSignedReadUrl(finalPath, 3600).catch(() => "") }
         : {}),
     });

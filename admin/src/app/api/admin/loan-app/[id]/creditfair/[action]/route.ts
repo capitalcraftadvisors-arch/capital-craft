@@ -22,7 +22,7 @@ import { ACTIONS } from "../_lib/actions";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 // No maxDuration: on Cloud Run the service's own request timeout applies. One step's call runs at
-// most lib/creditfair CF_LONGEST_CALL_MS (6 minutes in relay mode, on a laptop with no such limit);
+// most lib/creditfair CF_LONGEST_CALL_MS (400 s in relay mode, on a laptop with no such limit);
 // 0167 takes a claim back only after 7 minutes.
 
 export async function POST(req: NextRequest, { params }: { params: { id: string; action: string } }) {

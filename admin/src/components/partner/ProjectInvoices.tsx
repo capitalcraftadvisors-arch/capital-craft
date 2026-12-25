@@ -15,10 +15,10 @@
 // and the paid button for Invoices and Quotations.
 
 import { useEffect, useId, useRef, useState } from "react";
-import { NAVY } from "@/components/partner/PartnerShell";
 import { input, decimal, Field } from "@/components/quotation/form-kit";
 import DateField from "@/components/ui/DateField";
-import Modal, { OVERLAY, FULL_PANEL } from "@/components/ui/Modal";
+import Modal, { OVERLAY } from "@/components/ui/Modal";
+import { FILL_ROW, RECORD_PRIMARY, RECORD_SECONDARY, RecordBody, RecordCard, RecordChip, RecordFacts, RecordFooter, RecordHeader, RecordWindow } from "@/components/partner/RecordWindow";
 import { getBusiness } from "@/lib/auth";
 import { canRemoveAny, hasModule, portalV2 } from "@/lib/epc-roles";
 import { fetchSubscription, hasFeature, lockedMsg, planOn } from "@/lib/subscription";
@@ -128,32 +128,29 @@ export function InvoiceModal({ projectId, quoteId = null, kw, start, application
     </Field>
   );
   const size = Number(d.kw) ? `${+Number(d.kw).toFixed(2)} kW` : null;
-  const th = "px-2.5 py-2 font-semibold", td = "px-2.5 py-2 whitespace-nowrap";
+  const th = "px-4 py-3 font-semibold", td = "px-4 py-3 whitespace-nowrap";
   return (
-    <Modal onClose={onClose} busy={busy} closeOnBackdrop="mousedown" overlayClassName={OVERLAY.full} className={FULL_PANEL} aria-labelledby={titleId}>
-      <div className="min-h-full flex flex-col">
-        <div className="sticky top-0 z-10 flex items-center gap-3 bg-white border-b border-line px-4 sm:px-6 py-3.5">
-          <h2 id={titleId} className="text-[17px] sm:text-[19px] font-display font-bold text-cc-ink truncate">{replaces ? `Re-issue ${replaces.invoice_no}` : "New invoice"}</h2>
-          <button type="button" onClick={onClose} disabled={busy} aria-label="Close"
-            className="ml-auto w-9 h-9 shrink-0 grid place-items-center rounded-full text-[22px] leading-none text-text-muted hover:bg-bg-soft disabled:opacity-50">×</button>
-        </div>
+    <RecordWindow onClose={onClose} busy={busy} titleId={titleId}>
+      <RecordHeader titleId={titleId} title={replaces ? `Re-issue ${replaces.invoice_no}` : "New invoice"} onClose={onClose} busy={busy}
+        meta={(d.customer_name || size) && <>{d.customer_name && <span className="font-medium text-white">{d.customer_name}</span>}{size && <RecordChip>{size}</RecordChip>}</>} />
 
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-6 items-start px-4 sm:px-6 py-5">
-          <fieldset disabled={busy} className="grid sm:grid-cols-2 gap-3 min-w-0">
+      <RecordBody className={`lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] ${FILL_ROW}`}>
+        <RecordCard title="Bill to" right={!editing && <button type="button" onClick={() => setEditing(true)} className="font-semibold text-navy hover:underline">Change</button>}>
+          <fieldset disabled={busy} className="grid sm:grid-cols-2 gap-4 min-w-0">
             {editing ? (
               <>
                 <Field l="Customer name"><input className={input} value={d.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
                 {gstin}
                 <div className="sm:col-span-2">
-                  <Field l="Billing address"><textarea className={input + " min-h-[60px]"} value={d.customer_address} onChange={(e) => set("customer_address", e.target.value)} /></Field>
+                  <Field l="Billing address"><textarea className={input + " min-h-[64px]"} value={d.customer_address} onChange={(e) => set("customer_address", e.target.value)} /></Field>
                 </div>
                 <div className="sm:col-span-2">
                   <Field l="Delivery address">
-                    <label className="flex items-center gap-2 text-[13px] text-text-mid">
+                    <label className="flex items-center gap-2 text-[14px] text-text-mid">
                       <input type="checkbox" checked={d.ship_same} onChange={(e) => set("ship_same", e.target.checked)} className="h-4 w-4 accent-navy" />
                       Same as billing
                     </label>
-                    {!d.ship_same && <textarea className={input + " min-h-[60px]"} value={d.ship_address} onChange={(e) => set("ship_address", e.target.value)} autoFocus />}
+                    {!d.ship_same && <textarea className={input + " min-h-[64px]"} value={d.ship_address} onChange={(e) => set("ship_address", e.target.value)} autoFocus />}
                   </Field>
                 </div>
                 <Field l="Place of supply">
@@ -168,25 +165,21 @@ export function InvoiceModal({ projectId, quoteId = null, kw, start, application
             ) : (
               <>
                 {/* Known from the customer's quotation: the Bill to and amount, read-only until "Change" */}
-                <div className="sm:col-span-2 rounded-xl border border-line p-4">
-                  <div className="flex items-start gap-3">
-                    <div className="min-w-0">
-                      <div className="text-[12.5px] font-medium text-text-mid">Bill to</div>
-                      <div className="text-[15px] font-semibold text-text mt-1">{d.customer_name}</div>
-                      <div className="text-[13px] text-text-mid mt-0.5">{d.customer_address}</div>
-                    </div>
-                    <button type="button" onClick={() => setEditing(true)} className="ml-auto text-[13px] font-semibold text-navy hover:underline">Change</button>
-                  </div>
-                  <dl className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-4 text-[13px]">
-                    <div><dt className="text-text-muted">Place of supply</dt><dd className="font-medium text-text mt-0.5">{d.customer_state || "—"}</dd></div>
-                    <div><dt className="text-text-muted">Amount (incl. GST)</dt><dd className="font-semibold text-text mt-0.5">{fmtRupees(Number(d.amount) || 0)}</dd></div>
-                    {size && <div><dt className="text-text-muted">System size</dt><dd className="font-medium text-text mt-0.5">{size}</dd></div>}
-                  </dl>
+                <div className="sm:col-span-2 min-w-0">
+                  <div className="text-[17px] font-semibold text-text">{d.customer_name}</div>
+                  <div className="text-[15px] text-text-mid mt-1">{d.customer_address}</div>
+                </div>
+                <div className="sm:col-span-2 pb-4 border-b border-line">
+                  <RecordFacts cols={3} items={[
+                    ["Place of supply", d.customer_state || "—"],
+                    ["Amount (incl. GST)", fmtRupees(Number(d.amount) || 0)],
+                    ...(size ? [["System size", size] as [string, string]] : []),
+                  ]} />
                 </div>
                 {gstin}
               </>
             )}
-            <div className="sm:col-span-2 grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2 grid grid-cols-2 sm:grid-cols-3 gap-4">
               <Field l="Invoice date"><DateField value={d.invoice_date} onChange={(v) => set("invoice_date", v)} max={today} className={input} /></Field>
               <Field l="Terms">
                 <select className={input} value={d.terms_days} onChange={(e) => set("terms_days", Number(e.target.value))}>
@@ -196,50 +189,49 @@ export function InvoiceModal({ projectId, quoteId = null, kw, start, application
               <Field l="Due date"><div className={input + " bg-bg-soft text-text-mid"}>{fmtDate(addDays(d.invoice_date, d.terms_days))}</div></Field>
             </div>
           </fieldset>
+        </RecordCard>
 
-          {/* The GST split, live */}
-          <div className="min-w-0 rounded-xl border border-line overflow-x-auto">
-            <table className="w-full text-[13px] min-w-[520px]">
-              <thead>
-                <tr className="text-left text-[11.5px] uppercase tracking-wide text-text-muted border-b border-line">
-                  <th className={th}>HSN/SAC</th>
-                  <th className={th + " text-right"}>Taxable</th>
-                  <th className={th + " text-right"}>GST</th>
-                  {fig.intra ? <><th className={th + " text-right"}>CGST</th><th className={th + " text-right"}>SGST</th></> : <th className={th + " text-right"}>IGST</th>}
-                  <th className={th + " text-right"}>Amount</th>
+        {/* The GST split, live */}
+        <RecordCard title="GST" right={<span className="text-[18px] font-bold text-navy-ink">{fmtRupees(fig.total)}</span>} flush>
+          <table className="w-full text-[14.5px] min-w-[520px]">
+            <thead className="sticky top-0 bg-white">
+              <tr className="text-left text-[12px] uppercase tracking-wide text-text-muted border-b border-line">
+                <th className={th}>HSN/SAC</th>
+                <th className={th + " text-right"}>Taxable</th>
+                <th className={th + " text-right"}>GST</th>
+                {fig.intra ? <><th className={th + " text-right"}>CGST</th><th className={th + " text-right"}>SGST</th></> : <th className={th + " text-right"}>IGST</th>}
+                <th className={th + " text-right"}>Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {fig.lines.map((l) => (
+                <tr key={l.hsn} className="border-b border-line">
+                  <td className={td}>{l.hsn}</td>
+                  <td className={td + " text-right"}>{fmtRupees(l.taxable)}</td>
+                  <td className={td + " text-right"}>{l.rate}%</td>
+                  {fig.intra ? <><td className={td + " text-right"}>{fmtRupees(l.cgst)}</td><td className={td + " text-right"}>{fmtRupees(l.sgst)}</td></> : <td className={td + " text-right"}>{fmtRupees(l.igst)}</td>}
+                  <td className={td + " text-right"}>{fmtRupees(l.amount)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {fig.lines.map((l) => (
-                  <tr key={l.hsn} className="border-b border-line">
-                    <td className={td}>{l.hsn}</td>
-                    <td className={td + " text-right"}>{fmtRupees(l.taxable)}</td>
-                    <td className={td + " text-right"}>{l.rate}%</td>
-                    {fig.intra ? <><td className={td + " text-right"}>{fmtRupees(l.cgst)}</td><td className={td + " text-right"}>{fmtRupees(l.sgst)}</td></> : <td className={td + " text-right"}>{fmtRupees(l.igst)}</td>}
-                    <td className={td + " text-right"}>{fmtRupees(l.amount)}</td>
-                  </tr>
-                ))}
-                <tr className="font-semibold">
-                  <td className={td}>Total</td>
-                  <td className={td + " text-right"}>{fmtRupees(fig.taxable)}</td>
-                  <td className={td} />
-                  {fig.intra ? <><td className={td + " text-right"}>{fmtRupees(fig.cgst)}</td><td className={td + " text-right"}>{fmtRupees(fig.sgst)}</td></> : <td className={td + " text-right"}>{fmtRupees(fig.igst)}</td>}
-                  <td className={td + " text-right"}>{fmtRupees(fig.total)}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+              ))}
+              <tr className="font-semibold bg-navy-soft">
+                <td className={td}>Total</td>
+                <td className={td + " text-right"}>{fmtRupees(fig.taxable)}</td>
+                <td className={td} />
+                {fig.intra ? <><td className={td + " text-right"}>{fmtRupees(fig.cgst)}</td><td className={td + " text-right"}>{fmtRupees(fig.sgst)}</td></> : <td className={td + " text-right"}>{fmtRupees(fig.igst)}</td>}
+                <td className={td + " text-right"}>{fmtRupees(fig.total)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </RecordCard>
+      </RecordBody>
 
-        <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 bg-white border-t border-line px-4 sm:px-6 py-3">
-          {error && <p className="w-full sm:w-auto text-[13px] text-red-600">{error}</p>}
-          <button type="button" onClick={onClose} disabled={busy} className="ml-auto px-4 py-2 rounded-xl text-[13.5px] font-semibold text-text-mid hover:bg-bg-soft">Cancel</button>
-          <button type="button" onClick={() => void issue()} disabled={busy || epcState === null} className="px-5 py-2 rounded-xl text-white text-[13.5px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
-            {busy ? "Issuing…" : replaces ? "Re-issue" : "Issue invoice"}
-          </button>
-        </div>
-      </div>
-    </Modal>
+      <RecordFooter error={error}>
+        <button type="button" onClick={onClose} disabled={busy} className={`ml-auto ${RECORD_SECONDARY}`}>Cancel</button>
+        <button type="button" onClick={() => void issue()} disabled={busy || epcState === null} className={RECORD_PRIMARY}>
+          {busy ? "Issuing…" : replaces ? "Re-issue" : "Issue invoice"}
+        </button>
+      </RecordFooter>
+    </RecordWindow>
   );
 }
 
@@ -270,7 +262,8 @@ export function CancelInvoice({ invoice, onDone, onClose }: { invoice: InvoiceRo
   );
 }
 
-export default function ProjectInvoices({ project, canIssue }: { project: ProjectRow; canIssue: boolean }) {
+/** The project window's Invoices card (nothing when the project has none to show). className: its place in the window. */
+export default function ProjectInvoices({ project, canIssue, className = "" }: { project: ProjectRow; canIssue: boolean; className?: string }) {
   const me = getBusiness();
   const [v3, setV3] = useState(false); // flow v3 (Sustera): an invoice at any stage — the template read is cached
   useEffect(() => { fetchQuoteTemplate().then((t) => setV3(isFlowV3(t)), () => {}); }, []);
@@ -300,23 +293,20 @@ export default function ProjectInvoices({ project, canIssue }: { project: Projec
   const reissue = (r: InvoiceRow) => act(`re:${r.id}`, async () => setForm({ start: await fetchInvoiceStart(r.id), kw: r.kw ?? project.kw, known: false, replaces: r }));
 
   return (
-    <div className="mb-5">
-      <div className="flex items-center justify-between gap-3 mb-2">
-        <div className="text-[12.5px] font-medium text-text-mid">Invoices</div>
-        {canIssue && !form && <PaidButton on={on} busy={busy === "new"} label="+ Create invoice" onClick={() => void create()} />}
-      </div>
+    <RecordCard title="Invoices" className={className} flush
+      right={canIssue && !form && <PaidButton on={on} busy={busy === "new"} label="+ Create invoice" onClick={() => void create()} />}>
       {rows && rows.length > 0 && (
-        <div className="rounded-xl border border-line divide-y divide-line">
+        <div className="divide-y divide-line">
           {rows.map((r) => (
-            <div key={r.id} className="flex items-center gap-3 flex-wrap px-3.5 py-2.5 text-[13px]">
+            <div key={r.id} className="flex items-center gap-3 flex-wrap px-5 py-3 text-[14.5px]">
               <span className="font-semibold text-navy whitespace-nowrap">{r.invoice_no}</span>
               <span className="text-text-muted whitespace-nowrap">{fmtDate(r.invoice_date)}</span>
               <span className="ml-auto font-semibold whitespace-nowrap">{fmtRupees(r.total)}</span>
               <span title={r.cancel_reason ?? undefined} className={`px-2.5 py-0.5 rounded-full text-[12px] font-semibold ${INVOICE_STATUS_PILL[r.status]}`}>{INVOICE_STATUS_LABEL[r.status]}</span>
               <button type="button" onClick={() => void act(`pdf:${r.id}`, () => downloadInvoicePdf(r.id))} disabled={busy === `pdf:${r.id}`}
-                className="text-[13px] font-semibold text-navy hover:underline disabled:opacity-60">{busy === `pdf:${r.id}` ? "Preparing…" : "PDF"}</button>
+                className="font-semibold text-navy hover:underline disabled:opacity-60">{busy === `pdf:${r.id}` ? "Preparing…" : "PDF"}</button>
               {manage && r.status === "issued" && (
-                <button type="button" onClick={() => setCancelling(r)} className="text-[13px] font-semibold text-red-600 hover:underline">Cancel</button>
+                <button type="button" onClick={() => setCancelling(r)} className="font-semibold text-red-600 hover:underline">Cancel</button>
               )}
               {canIssue && !form && canReissue(r, rows) && <PaidButton on={on} busy={busy === `re:${r.id}`} label="Re-issue" onClick={() => void reissue(r)} />}
             </div>
@@ -328,8 +318,8 @@ export default function ProjectInvoices({ project, canIssue }: { project: Projec
           applicationId={form.replaces || form.known ? null : project.application_id}
           onIssued={(r) => { put(r); setForm(null); }} onClose={() => setForm(null)} />
       )}
-      {error && <p className="text-[13px] text-red-600 mt-2">{error}</p>}
+      {error && <p className="text-[14px] text-red-600 px-5 py-3">{error}</p>}
       {cancelling && <CancelInvoice invoice={cancelling} onDone={(r) => { put(r); setCancelling(null); }} onClose={() => setCancelling(null)} />}
-    </div>
+    </RecordCard>
   );
 }

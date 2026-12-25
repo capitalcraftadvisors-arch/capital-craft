@@ -36,6 +36,8 @@ export type UploadOk = {
 };
 
 export type UploadErr = { ok: false; error: string };
+/** Where /api/document/[id] looks first (a project document) or only (a lead's file, 0171). */
+export type DocStore = "project" | "lead";
 
 export async function uploadDocument(
   file: File,
@@ -67,9 +69,12 @@ export async function uploadDocument(
 // path via RLS-protected query, then mints a signed GCS URL.
 export async function getDocumentUrl(
   docId: string,
-  opts?: { download?: boolean },
+  opts?: { download?: boolean; in?: DocStore },
 ): Promise<string | null> {
-  const qs = opts?.download ? "?download=1" : "";
+  const p = new URLSearchParams();
+  if (opts?.download) p.set("download", "1");
+  if (opts?.in) p.set("in", opts.in);
+  const qs = p.toString() ? `?${p.toString()}` : "";
   const res = await fetch(`/api/document/${docId}${qs}`, {
     headers: authHeaders(),
   });
@@ -116,7 +121,7 @@ const OPEN_FAILED = "Couldn't open the document.";
 const openTab = (url: string) => window.open(url, "_blank", "noopener");
 
 /** Opens a stored document row in a new tab; shows an error when it can't be signed. */
-export async function openDocument(docId: string, opts?: { download?: boolean }): Promise<void> {
+export async function openDocument(docId: string, opts?: { download?: boolean; in?: DocStore }): Promise<void> {
   const url = await getDocumentUrl(docId, opts);
   if (url) openTab(url);
   else notify.error(OPEN_FAILED);
@@ -162,8 +167,8 @@ export async function openLoanPath(appId: string, path: string): Promise<void> {
   }
 }
 
-export async function deleteDocument(docId: string): Promise<boolean> {
-  const res = await fetch(`/api/document/${docId}`, {
+export async function deleteDocument(docId: string, opts?: { in?: DocStore }): Promise<boolean> {
+  const res = await fetch(`/api/document/${docId}${opts?.in ? `?in=${opts.in}` : ""}`, {
     method: "DELETE",
     headers: authHeaders(),
   });

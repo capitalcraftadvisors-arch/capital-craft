@@ -10,6 +10,8 @@
 // (won_at, the database's; inLeads).
 // Flow v3's notes (0169): every note is kept (notes_log, the database's); a new one is
 // written as note_add (addLeadNote, saveLead), never over notes.
+// Site details (0171, every company): the connection and the panel / inverter brands the
+// customer prefers, all optional; its files are lib/lead-docs.
 
 import { supabase } from "./supabase";
 import { getBusiness } from "./auth";
@@ -38,6 +40,11 @@ export type LeadSource = "cold_call" | "reference" | "meta";
 export const LEAD_SOURCES: LeadSource[] = ["cold_call", "reference"];
 export const LEAD_SOURCE_LABEL: Record<LeadSource, string> = { cold_call: "Cold call", reference: "Reference", meta: "Meta" };
 
+/** The customer's electricity connection (0171). */
+export type ConnectionPhase = "single" | "three";
+export const CONNECTION_PHASES: ConnectionPhase[] = ["single", "three"];
+export const CONNECTION_LABEL: Record<ConnectionPhase, string> = { single: "Single phase", three: "Three phase" };
+
 /** What a Meta enquiry's form asked besides the customer (0164). */
 export type LeadMeta = {
   pincode?: string | null; state?: string | null;
@@ -55,14 +62,16 @@ export type LeadRow = {
   gzb_lead_id: string | null; meta: LeadMeta | null;     // 0164: the Meta enquiry it mirrors
   won_at: string | null; // 0168: flow v3's Quotation won time (the database's); null = none, or waiting for its quotation
   notes_log: NoteEntry[] | null; // 0169: flow v3's every note, oldest first (the database's); null = none yet
+  connection_phase: ConnectionPhase | null; panel_brand: string | null; inverter_brand: string | null; // 0171
   created_at: string;
 };
-export type LeadInput = Pick<LeadRow, "name" | "mobile" | "city" | "kw" | "project_cost" | "status" | "follow_up_at" | "owner_member_id" | "source" | "referred_by">
+export type LeadInput = Pick<LeadRow, "name" | "mobile" | "city" | "kw" | "status" | "follow_up_at" | "owner_member_id" | "source" | "referred_by"
+    | "connection_phase" | "panel_brand" | "inverter_brand">
   & Partial<Pick<LeadRow, "notes" | "contacted_on" | "gzb_lead_id" | "meta">> // left out = left as it is
   & { note_add?: string };                                                     // flow v3: a note to add (0169)
 
 const COLS = "id, name, mobile, city, kw, project_cost, status, follow_up_at, notes, notes_log, owner_member_id, application_id, source, referred_by, " +
-  "contacted_on, gzb_lead_id, meta, won_at, created_at, owner:epc_members!epc_leads_owner_member_id_fkey(name)";
+  "contacted_on, gzb_lead_id, meta, won_at, connection_phase, panel_brand, inverter_brand, created_at, owner:epc_members!epc_leads_owner_member_id_fkey(name)";
 const who = () => `${getBusiness()?.id ?? ""}.${getBusiness()?.member?.id ?? ""}`;
 const LIST_KEY = () => `leads.${who()}`;
 const LIST_TTL = 5 * 60_000;

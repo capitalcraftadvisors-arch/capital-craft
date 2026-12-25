@@ -82,7 +82,7 @@ describe("cfEventOf", () => {
     expect(kinds).toEqual([
       ["Nach Submitted", "nach"], ["Approved Status", "approved"], ["Waiting For Documents", "docs"],
       ["Waiting For Documents - Electricity Bill", "docs"], ["Rejected", "rejected"], ["Aborted", "aborted"], ["Pre Approved", "progress"],
-      ["CF Approved", "approved"], ["Ready For Disbursement", "rfd"], ["Disbursed", "disbursed"], ["UTR Update", "utr"],
+      ["CF Approved", "progress"], ["Ready For Disbursement", "rfd"], ["Disbursed", "disbursed"], ["UTR Update", "utr"],
       ["Decision Webhook - NTC", "ntc"], ["Merchant Comment", "comment"], ["Waiting For Decision", "progress"], ["DA Confirmation", "da"],
       ["KYC Completed", "vkyc"], ["VKYC Webhook", "vkyc"], ["NACH Webhook", "nach"], ["Loan Agreement Signing", "agreement"],
       ["Co-Applicant Webhook", "coapp"], ["Mandatory Documents Webhook", "docs"], ["Table of Offers Webhook", "offers"],
@@ -106,11 +106,11 @@ describe("cfEventOf", () => {
   });
 
   it("names and details each event in words", () => {
-    expect(cfEventLabel(ev("CF Approved"))).toBe("CF approved");
+    expect(cfEventLabel(ev("CF Approved"))).toBe("Soft approved");
     expect(cfEventDetail(ev("CF Approved"))).toBe("₹50,000 · 4 months");
     expect(cfEventLabel(ev("NACH Webhook"))).toBe("E-NACH active");
     expect(cfEventLabel(ev("DA Confirmation"))).toBe("DA confirmation asked");
-    expect(cfEventDetail(ev("DA Confirmation"))).toBe("₹2,03,434 · 36 months · EMI ₹6,680 · 6.07%");
+    expect(cfEventDetail(ev("DA Confirmation"))).toBe("₹2,03,434 · 36 months · EMI ₹6,680 · 6.07% flat");
     expect(cfEventDetail(ev("UTR Update"))).toBe("Approved ₹45,000 · Disbursed ₹40,000 · UTR TRC00003343");
     expect(cfEventDetail(ev("Waiting For Documents"))).toBe("Bank statement, PAN card");
     expect(cfEventDetail(ev("Rejected"))).toBe("credit policy-failed");
@@ -264,7 +264,7 @@ const suggest = (events: CfEvent[], loan: Record<string, unknown> = { status: "d
 const kinds = (s: { kind: string }[]) => s.map((x) => x.kind);
 
 describe("cfSuggestions", () => {
-  it("merges the CF approved, NTC and DA events into one approval", () => {
+  it("merges the soft approval, NTC and DA events into one approval", () => {
     const events = [ev("CF Approved", { id: 60 }), ev("Decision Webhook - NTC", { id: 61 }), ev("DA Confirmation", { id: 62 })];
     const [a] = suggest(events);
     expect(a).toEqual({ kind: "approval", eventId: 62, at: events[2].at, amount: 203434, tenureMonths: 36, emi: 6680, roi: 6.07, ntc: true,
@@ -272,13 +272,33 @@ describe("cfSuggestions", () => {
     if (a.kind !== "approval") throw new Error("approval");
     expect(cfApprovalPrefill(a)).toEqual({ approved_loan_amount: 203434, approved_tenure_years: 3, approved_emi: 6680, roi: 6.07,
       approval_date: localIsoDate(events[2].firstAt), credit_ntc: true });
-    const cf = suggest([ev("CF Approved", { id: 63 })])[0];
-    expect(cf).toMatchObject({ kind: "approval", amount: 50000, tenureMonths: 4, emi: null, roi: null, ntc: false });
-    if (cf.kind === "approval") expect(cfApprovalPrefill(cf).approved_tenure_years).toBe(0.33);
+    // A soft approval ("cf approved") alone is never the team's approval; the hard one ("approved") is.
+    expect(suggest([ev("CF Approved", { id: 63 })])).toEqual([]);
+    expect(suggest([ev("Approved Status", { id: 64 })])[0]).toMatchObject({ kind: "approval", amount: 50000, tenureMonths: null, emi: null, roi: null, ntc: false });
+  });
+
+  it("never takes a soft approval's amount or tenure as approved, but keeps it as the DA's limit", () => {
+    const s = cfSummary(appRow(), [ev("CF Approved", { id: 65 })]);
+    expect([s.status, s.approvedAmount, s.tenureMonths, s.limitAmount]).toEqual(["cf approved", null, null, 50000]);
+    expect(cfEventDetail(ev("CF Approved"))).toBe("₹50,000 · 4 months");
+    // Nor from a Refresh at the soft approval.
+    const r = { status: "cf approved", type: null, links: {}, approvedAmount: 50000, disbursedAmount: null, docs: [] };
+    expect(cfSummary(appRow(), [], r)).toMatchObject({ status: "cf approved", approvedAmount: null, limitAmount: 50000 });
+    expect(cfSummary(appRow(), [], { ...r, status: "approved" })).toMatchObject({ approvedAmount: 50000, limitAmount: 50000 });
+  });
+
+  it("takes the hard approval's amount, and a later one's from any status past it", () => {
+    const evs = [ev("CF Approved", { id: 1 }), ev("Approved Status", { id: 2 })];
+    expect(cfSummary(appRow(), evs)).toMatchObject({ status: "approved", approvedAmount: 50000, limitAmount: 50000 });
+    const late = { ...evs[0], id: 3, status: "nach registered", type: "application-webhook", kind: "progress" as const, data: { approved_amount: 48000 } };
+    expect(cfSummary(appRow(), [...evs, late])).toMatchObject({ status: "nach registered", approvedAmount: 48000, limitAmount: 48000 });
+    // A soft approval arriving after the hard one never takes its place.
+    const lateSoft = { ...evs[0], id: 4, data: { approved_amount: 30000 } };
+    expect(cfSummary(appRow(), [...evs, lateSoft])).toMatchObject({ status: "approved", approvedAmount: 50000, limitAmount: 30000 });
   });
 
   it("hides the approval once it is filled or decided", () => {
-    const events = [ev("CF Approved")];
+    const events = [ev("Approved Status")];
     expect(suggest(events, { status: "docs_sent", approval_details_filled: true })).toEqual([]);
     expect(suggest(events, undefined, { lender: lender({ approved_at: "2026-12-21T05:00:00Z" }) })).toEqual([]);
     expect(suggest(events, undefined, { lender: lender({ rejected_at: "2026-12-21T05:00:00Z" }) })).toEqual([]);

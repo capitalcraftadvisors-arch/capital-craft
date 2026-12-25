@@ -418,7 +418,7 @@ export async function POST(req: NextRequest) {
       // mobile linked to the Aadhaar, living at the site, a non-earning work type)
       // clears that one, and a new work type clears the team's profession.
       const cf: Record<string, unknown> = Object.fromEntries(Object.entries(cfAnswers).filter(([k]) => b[k] !== undefined && writes(k)));
-      for (const c of cfClearCols(cf, { employment_type: app.employment_type })) cf[c] = null;
+      for (const c of cfClearCols(cf)) cf[c] = null;
       // A single applicant: the co-applicant's Credit Fair details go too (update-fields COAPP_CLEAR).
       if (b.has_coapp === false) {
         for (const c of ["coapp_marital_status", "coapp_employment_type", "coapp_organization_name", "coapp_monthly_income"]) if (writes(c)) cf[c] = null;

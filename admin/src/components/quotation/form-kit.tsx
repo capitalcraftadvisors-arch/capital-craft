@@ -158,7 +158,7 @@ export function Section({ title, children }: { title: string; children: React.Re
 export function Field({ l, req, children }: { l: string; req?: boolean; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-[12.5px] font-medium text-text-mid">{l}{req && <span className="text-red-500"> *</span>}</span>
+      <span className="field-label text-[12.5px] font-medium text-text-mid">{l}{req && <span className="text-red-500"> *</span>}</span>
       {children}
     </div>
   );

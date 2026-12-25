@@ -50,7 +50,10 @@ const firstText = (...vs: unknown[]): string | null => vs.map(text).find(Boolean
 const APP_KIND: Record<string, CfEventKind> = {
   "form completed": "progress", "in-process": "progress", "in process": "progress", "waiting for decision": "progress",
   "pre approved": "progress", "nach registered": "progress",
-  approved: "approved", "cf approved": "approved",
+  "disbursment checklist done": "progress", "disbursement checklist done": "progress", "disbursement query": "progress", closed: "progress",
+  // "approved" is Credit Fair's hard (final) approval; "cf approved" a soft one (their answer,
+  // 25/12/2026): the status only, never the team's approval.
+  approved: "approved", "cf approved": "progress",
   "waiting for documents": "docs", "ready for disbursement": "rfd", disbursed: "disbursed", utr: "utr",
   rejected: "rejected", aborted: "aborted", ntc: "ntc",
   "merchant-comment": "comment", "add-co-applicant": "coapp", "table-of-offers-webhook": "offers", "document-verified": "doc_verified",
@@ -104,12 +107,13 @@ export function cfEventFilter(row: Pick<CfAppRow, "id" | "application_no" | "uni
   return [linked, ...(ours ? [`and(${ours},application_no.is.null)`] : [])].join(",");
 }
 
-// ── Ranks (never backwards): = 0167 creditfair_status_rank / _nach_rank / _vkyc_rank ──
+// ── Ranks (never backwards): = 0170 creditfair_status_rank, 0167 _nach_rank / _vkyc_rank ──
 
 export const CF_STATUS_RANK: Readonly<Record<string, number>> = {
   "form completed": 10, "in-process": 20, "in process": 20, "waiting for documents": 30, "waiting for decision": 40,
-  "pre approved": 50, "cf approved": 60, approved: 70, "nach registered": 75, "ready for disbursement": 80,
-  disbursed: 90, rejected: 100, aborted: 100,
+  "pre approved": 50, "cf approved": 60, approved: 70, "nach registered": 75,
+  "disbursment checklist done": 77, "disbursement checklist done": 77, "disbursement query": 77, "ready for disbursement": 80,
+  disbursed: 90, closed: 95, rejected: 100, aborted: 100,
 };
 export const CF_NACH_RANK: Readonly<Record<string, number>> = {
   pending: 1, submitted: 1, acknowledged: 2, accepted: 3, active: 4, inactive: 5, rejected: 5, failed: 5, expired: 5,
@@ -137,8 +141,9 @@ const advances = (ranks: Readonly<Record<string, number>>, current: unknown, nex
 const CF_STATUS_LABEL: Record<string, string> = {
   "form completed": "Form completed", "in-process": "In process", "in process": "In process",
   "waiting for documents": "Waiting for documents", "waiting for decision": "Waiting for decision",
-  "pre approved": "Pre-approved", "cf approved": "CF approved", approved: "Approved", "nach registered": "E-NACH registered",
-  "ready for disbursement": "Ready for disbursement", disbursed: "Disbursed", utr: "UTR received", rejected: "Rejected",
+  "pre approved": "Pre-approved", "cf approved": "Soft approved", approved: "Approved", "nach registered": "E-NACH registered",
+  "disbursment checklist done": "Disbursement checklist done", "disbursement checklist done": "Disbursement checklist done",
+  "disbursement query": "Disbursement query", "ready for disbursement": "Ready for disbursement", disbursed: "Disbursed", closed: "Closed", utr: "UTR received", rejected: "Rejected",
   aborted: "Aborted", ntc: "New to credit", "merchant-comment": "Comment", "add-co-applicant": "Co-applicant asked",
   "table-of-offers-webhook": "New offers", "document-verified": "Document checked",
 };
@@ -224,11 +229,12 @@ export function cfEventDetail(ev: CfEvent): string | null {
     case "approved": return joined(rupees(d.approved_amount), months(d.tenure));
     case "da": return joined(rupees(d.loanSanctionedAmount), months(d.tenure),
       pos(d.installmentAmount) == null ? null : `EMI ${fmtRupees(pos(d.installmentAmount))}`,
-      num(d.interestRate) == null ? null : `${num(d.interestRate)}%`);
+      num(d.interestRate) == null ? null : `${num(d.interestRate)}% flat`);
     case "rfd":
     case "disbursed":
     case "utr": return joined(rupees(d.approved_amount) && `Approved ${rupees(d.approved_amount)}`,
       rupees(d.disbursed_amount) && `Disbursed ${rupees(d.disbursed_amount)}`, text(d.utr) ? `UTR ${text(d.utr)}` : null);
+    case "progress": return ev.status === "cf approved" ? joined(rupees(d.approved_amount), months(d.tenure)) : null;
     case "docs": return cfDocsRequested(d).join(", ") || null;
     case "rejected": return firstText(d.reason, d.message);
     case "comment": return firstText(d.merchant_comment);
@@ -283,6 +289,54 @@ export function cfDefaultOffer(offers: readonly CfOffer[], tenureYears: unknown)
   return hits.length === 1 ? hits[0].id : null;
 }
 
+// ── Products ────────────────────────────────────────────────────────
+
+/** Capital Craft's Credit Fair products (given by Credit Fair on 25/12/2026): Create Customer's
+ *  productName is the product id, and offerId the product's offer for the tenure in months. */
+export const CF_PRODUCTS = {
+  residential: { id: "264", label: "Residential Plans", offers: { 24: "45511", 36: "45512", 48: "45513", 60: "45514" } },
+  commercial: { id: "265", label: "Commercial Plans", offers: { 24: "45515", 36: "45516", 48: "45517", 60: "45518" } },
+} as const;
+export type CfProduct = keyof typeof CF_PRODUCTS;
+
+const CF_PRODUCT_KEYS = Object.keys(CF_PRODUCTS) as CfProduct[];
+const productOffers = (p: CfProduct): [number, string][] =>
+  Object.entries(CF_PRODUCTS[p].offers).map(([months, id]) => [Number(months), id]);
+
+/** The loan's product: Residential for a residential plant, Commercial for any other use
+ *  (commercial, industrial, mixed); none while the use is empty. */
+export function cfProductOf(plantUseType: unknown): CfProduct | null {
+  const use = text(plantUseType).toLowerCase();
+  return !use ? null : use === "residential" ? "residential" : "commercial";
+}
+
+/** The product an offer id belongs to; none when it isn't one of CF_PRODUCTS' offers. */
+export function cfOfferProduct(offerId: unknown): CfProduct | null {
+  const id = text(offerId);
+  return CF_PRODUCT_KEYS.find((p) => productOffers(p).some(([, o]) => o === id)) ?? null;
+}
+
+/** Create Customer's productName: the product id of the offer, else of the loan's product. */
+export function cfProductId(offerId: unknown, plantUseType: unknown): string | null {
+  const p = cfOfferProduct(offerId) ?? cfProductOf(plantUseType);
+  return p ? CF_PRODUCTS[p].id : null;
+}
+
+/** The offers to pick from for a loan: Credit Fair's own (Get Offers) of the loan's product. All of
+ *  Credit Fair's when the product isn't known or none of them is in CF_PRODUCTS; the product's
+ *  offers from CF_PRODUCTS (tenure only) when Credit Fair gave none of the product's. */
+export function cfOffersFor(offers: readonly CfOffer[], plantUseType: unknown): CfOffer[] {
+  const p = cfProductOf(plantUseType);
+  if (!p) return [...offers];
+  const mine = offers.filter((o) => cfOfferProduct(o.id) === p);
+  if (mine.length) return mine;
+  if (offers.length && !offers.some((o) => cfOfferProduct(o.id))) return [...offers];
+  return productOffers(p).map(([tenureMonths, id]) => ({
+    id, tenureMonths, interestRate: null, emi: null, totalPayable: null, eligibleAmount: null,
+    fee: null, advance: null, processingFee: null, frequency: null,
+  }));
+}
+
 // ── Fetch Loan Status (Refresh) ─────────────────────────────────────
 
 export type CfLoanStatus = { status: string | null; type: string | null; links: CfLinks; approvedAmount: number | null;
@@ -303,10 +357,17 @@ export function cfLoanStatusOf(data: unknown): CfLoanStatus {
 
 export type CfSummary = { applicationNo: string | null; status: string | null; statusAt: string | null; links: CfLinks;
   utr: string | null; approvedAmount: number | null; disbursedAmount: number | null; tenureMonths: number | null;
+  /** Credit Fair's newest amount, a soft approval's too: a DA is never above it (lib/creditfair-requests cfDaBase). */
+  limitAmount: number | null;
   rfdAt: string | null; nach: string | null; vkyc: string | null; agreement: string | null;
   comment: { text: string; at: string } | null };
 
 const byId = (events: readonly CfEvent[]) => [...events].sort((a, b) => a.id - b.id);
+
+/** An amount with `status` is past Credit Fair's hard approval: that status is "approved" or later;
+ *  a status without a rank (utr, ntc, a comment) goes by the status reached so far. */
+const hardApprovedAt = (status: unknown, reached: unknown) =>
+  (cfStatusRank(status) ?? cfStatusRank(reached) ?? 0) >= CF_STATUS_RANK.approved;
 
 /** The box's view: the row, then each event in id order (same rules as 0167: a status never goes
  *  backwards, links merge), then a Refresh reply. Amounts come from the events (never stored on the loan). */
@@ -317,7 +378,7 @@ export function cfSummary(row: CfAppRow | null, events: readonly CfEvent[], refr
     statusAt: row?.last_status_at ?? null,
     links: cfCleanLinks(row?.links),
     utr: row?.utr ?? null,
-    approvedAmount: null, disbursedAmount: null, tenureMonths: null,
+    approvedAmount: null, disbursedAmount: null, tenureMonths: null, limitAmount: null,
     rfdAt: row?.rfd_at ?? null,
     nach: row?.nach_status ?? null, vkyc: row?.vkyc_status ?? null, agreement: row?.agreement_status ?? null,
     comment: row?.merchant_comment ? { text: row.merchant_comment, at: row.merchant_comment_at ?? row.updated_at } : null,
@@ -335,9 +396,13 @@ export function cfSummary(row: CfAppRow | null, events: readonly CfEvent[], refr
     if (ev.type === "nach-webhook" && ev.status && advances(CF_NACH_RANK, s.nach, ev.status)) s.nach = ev.status;
     if (ev.type === "vkyc-webhook" && ev.status && advances(CF_VKYC_RANK, s.vkyc, ev.status)) s.vkyc = ev.status;
     if (ev.type === "loan-agreement-signing-webhook" && ev.status) s.agreement = ev.status;
-    // Amounts: the newest event that names one.
-    const approved = ev.kind === "da" ? pos(d.loanSanctionedAmount) : pos(d.approved_amount);
-    if (approved != null) s.approvedAmount = approved;
+    // Amounts: the newest event that names one. Shown as approved only from Credit Fair's hard
+    // approval on (a DA, or "approved" or later); a soft one's ("cf approved") is still the DA's limit.
+    const amount = ev.kind === "da" ? pos(d.loanSanctionedAmount) : pos(d.approved_amount);
+    if (amount != null) {
+      s.limitAmount = amount;
+      if (ev.kind === "da" || hardApprovedAt(ev.status, s.status)) s.approvedAmount = amount;
+    }
     const tenure = ev.kind === "da" || ev.kind === "approved" ? pos(d.tenure) : null;
     if (tenure != null) s.tenureMonths = tenure;
     if ((ev.kind === "disbursed" || ev.kind === "utr") && pos(d.disbursed_amount) != null) s.disbursedAmount = pos(d.disbursed_amount);
@@ -348,7 +413,10 @@ export function cfSummary(row: CfAppRow | null, events: readonly CfEvent[], refr
       s.status = refreshed.status;
     }
     Object.assign(s.links, cfCleanLinks(refreshed.links));
-    if (refreshed.approvedAmount != null) s.approvedAmount = refreshed.approvedAmount;
+    if (refreshed.approvedAmount != null) {
+      s.limitAmount = refreshed.approvedAmount;
+      if (hardApprovedAt(refreshed.status, s.status)) s.approvedAmount = refreshed.approvedAmount;
+    }
     if (refreshed.disbursedAmount != null) s.disbursedAmount = refreshed.disbursedAmount;
   }
   return s;

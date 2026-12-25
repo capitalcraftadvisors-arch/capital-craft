@@ -1,6 +1,7 @@
 "use client";
 
-// Admin-only GST R3B section on the EPC detail page.
+// The GST R3B section: on the EPC detail page (the Capital Craft team), and the EPC's own
+// in Settings → Bank & GST (`epc`, 0171: no card of its own, no legacy clean-up).
 //
 // Workflow:
 //   1. Admin picks a mode: Monthly (up to 12 files) or Quarterly (up to 4).
@@ -82,7 +83,7 @@ type Doc = {
 
 type LegacyRow = { id: string; storage_path: string };
 
-export default function GstR3bSection({ businessId }: { businessId: string }) {
+export default function GstR3bSection({ businessId, epc = false }: { businessId: string; epc?: boolean }) {
   const [mode, setMode] = useState<Mode | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [legacy, setLegacy] = useState<LegacyRow[]>([]);
@@ -359,11 +360,9 @@ export default function GstR3bSection({ businessId }: { businessId: string }) {
 
   if (!loaded) return null;
 
-  return (
-    <Card className="p-6">
-      <h3 className="font-display font-semibold text-[16px] mb-4">Sales returns (GSTR-3B)</h3>
-
-      {legacy.length > 0 && (
+  const body = (
+    <>
+      {!epc && legacy.length > 0 && (
         <div className="mb-4 p-3 rounded-input bg-gold-50 border border-[#f5b800]/30 flex items-center justify-between gap-4">
           <p className="text-[13px] text-warn-ochre">
             <strong>Legacy data found.</strong>{" "}
@@ -382,7 +381,7 @@ export default function GstR3bSection({ businessId }: { businessId: string }) {
       )}
 
       {!mode ? (
-        <ModePicker onPick={pickMode} />
+        <ModePicker onPick={pickMode} question={epc ? "How do you file GSTR-3B?" : "How does this EPC file GSTR-3B?"} />
       ) : (
         <>
           <div className="flex items-center justify-between mb-4">
@@ -452,6 +451,12 @@ export default function GstR3bSection({ businessId }: { businessId: string }) {
           </div>
         </>
       )}
+    </>
+  );
+  return epc ? body : (
+    <Card className="p-6">
+      <h3 className="font-display font-semibold text-[16px] mb-4">Sales returns (GSTR-3B)</h3>
+      {body}
     </Card>
   );
 }
@@ -485,10 +490,10 @@ function sortKey(d: Doc): number {
 
 // ── Subcomponents ──────────────────────────────────────────────────────────
 
-function ModePicker({ onPick }: { onPick: (m: Mode) => void }) {
+function ModePicker({ onPick, question }: { onPick: (m: Mode) => void; question: string }) {
   return (
     <div>
-      <h4 className="font-semibold text-[14px] mb-2">How does this EPC file GSTR-3B?</h4>
+      <h4 className="font-semibold text-[14px] mb-2">{question}</h4>
       <p className="text-[12px] text-text-muted mb-4">
         Pick one to start uploading. You can switch later, but switching clears the table.
       </p>

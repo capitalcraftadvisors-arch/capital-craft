@@ -135,10 +135,10 @@ describe("file checks", () => {
     expect(cfDocFormat(null, null)).toBeNull();
   });
 
-  it("skips a file over 10 MB or of another type", () => {
-    expect(CF_DOC_MAX_BYTES).toBe(10 * 1024 * 1024);
+  it("skips a file over 18 MB (Credit Fair's limit) or of another type", () => {
+    expect(CF_DOC_MAX_BYTES).toBe(18_000_000);
     expect(cfDocSkipReason(CF_DOC_MAX_BYTES, "pdf")).toBeNull();
-    expect(cfDocSkipReason(CF_DOC_MAX_BYTES + 1, "pdf")).toBe("Over 10 MB");
+    expect(cfDocSkipReason(CF_DOC_MAX_BYTES + 1, "pdf")).toBe("Over 18 MB");
     expect(cfDocSkipReason(1000, null)).toBe("File type not accepted");
     expect(cfDocSkipReason(null, undefined)).toBeNull();
   });

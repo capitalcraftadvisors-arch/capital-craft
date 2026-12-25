@@ -43,7 +43,7 @@ describe("cfCreateCustomerBody", () => {
       aadharNumber: "123412341234", isCommunicationMobileNumberAadharLinked: true, aadharLinkedMobileNumber: null,
       email: "test@example.com", gender: "M", maritalStatus: "M", dateofBirth: "1985-04-12", panNumber: "ABCDE1234F",
       applicantReligion: null, preferredLanguage: "EN", centreID: 12, uniqueCustomerId: "CC-RES-00001",
-      inverterToBeInstalled: "Sungrow", panelToBeInstalled: "Waaree", monthlyPowerBill: 2500, kwInstallation: 3.3,
+      inverterToBeInstalled: "Other", panelToBeInstalled: "Waaree", monthlyPowerBill: 2500, kwInstallation: 3.3,
       grossProjectValue: 200001, subsidyAmount: 95000, typeOfCustomer: 1, solarPowerType: 1, typeOfCustomerApplication: "Individual",
       coApplicant: { name: "Test Coapp", phone: "9876543212", email: "coapp@example.com", gender: "F", maritalStatus: "M", dateofBirth: "1987-07-05", panNumber: "ABCDE1235F" },
       addresses: [{ addrType: "PERMA", ...perm }, { addrType: "CURRES", ...install }, { addrType: "INSTALLATION", ...install }],
@@ -100,17 +100,31 @@ describe("cfCoApplicantBody", () => {
         name: "Test Coapp", phone: "9876543212", email: "coapp@example.com", gender: "F", dateofBirth: "1987-07-05",
         relationShip: "spouse", fatherName: null, aadhar: "432143214321", panNumber: "ABCDE1235F", addressStatus: "OWNED",
         address: "12 Test Road, Malviya Nagar", landmark: null, city: "Jaipur", state: "RJ", pincode: "302017",
-        employmentStatus: "HOUSEWIFE", designation: null, workExperience: null, companyName: null, taxResidency: "Domestic",
-        monthlyIncome: "12000",
+        employmentStatus: "HOUSEWIFE", designation: null, workExperience: null, companyName: "Homemaker", taxResidency: "Domestic",
+        monthlyIncome: "0",
       },
     });
   });
 
-  it("keeps the employer when the applicant is a pensioner", () => {
-    const co = cfCoApplicantBody({ ...loan(), employment_type: "pensioner" }, "NB0000001").body.coApplicant as Record<string, unknown>;
-    expect(co.companyName).toBe("Test Home");
-    expect(co.monthlyIncome).toBe("12000");
-    expect((cfCoApplicantBody({ ...loan(), coapp_monthly_income: null }, "NB0000001").body.coApplicant as Record<string, unknown>).monthlyIncome).toBeNull();
+  it("sends the company name and income every time (Credit Fair's answer)", () => {
+    const co = (over: Record<string, unknown>) => cfCoApplicantBody({ ...loan(), ...over }, "NB0000001").body.coApplicant as Record<string, unknown>;
+    expect(co({ employment_type: "pensioner" })).toMatchObject({ companyName: "Homemaker", monthlyIncome: "0" });
+    expect(co({ coapp_employment_type: "unemployed" })).toMatchObject({ employmentStatus: "UNEMPLOYED", companyName: "Homemaker", monthlyIncome: "0" });
+    expect(co({ coapp_employment_type: "salaried" })).toMatchObject({ companyName: "Test Home", monthlyIncome: "12000" });
+    expect(co({ coapp_employment_type: "salaried", coapp_monthly_income: null })).toMatchObject({ monthlyIncome: null });
+    expect(co({ coapp_employment_type: null })).toMatchObject({ companyName: null, monthlyIncome: null });
+  });
+
+  it("sends a homemaker or not working applicant's company as Homemaker (Credit Fair's answer)", () => {
+    const prof = (over: Record<string, unknown>) => (cfCreateCustomerBody({ ...loan(), ...over }, input).body.profession as { professionType: string; professionDetails: Record<string, unknown> });
+    expect(prof({ employment_type: "housewife", organization_name: null })).toMatchObject({ professionType: "H", professionDetails: { company: "Homemaker" } });
+    expect(prof({ employment_type: "unemployed", organization_name: "Old Firm" })).toMatchObject({ professionType: "U", professionDetails: { company: "Homemaker" } });
+    expect(prof({ employment_type: "salaried", organization_name: " Acme Ltd " }).professionDetails.company).toBe("Acme Ltd");
+  });
+
+  it("can't send a gender Credit Fair has no code for", () => {
+    expect(cfCoApplicantBody({ ...loan(), coapp_aadhaar_gender: "Transgender" }, "NB0000001").problems).toEqual(["Credit Fair takes only male or female (co-applicant)"]);
+    expect(cfCreateCustomerBody({ ...loan(), aadhaar_gender: "Transgender" }, input).problems).toEqual(["Credit Fair takes only male or female"]);
   });
 
   it("lists what is missing", () => {

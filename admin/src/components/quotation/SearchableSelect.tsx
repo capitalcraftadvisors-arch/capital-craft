@@ -3,10 +3,14 @@
 // Searchable dropdown with "add custom". Type to filter; pick an option; or type
 // a new value and click "Add" — if `field` is set the custom value is persisted
 // (POST /api/epc/quotation/brands) so it's in the list forever, for everyone.
+// The list opens fixed to the window under the box (above it when there is no room
+// below), so a card or pop-up that scrolls never cuts it off.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { authHeaders } from "@/lib/auth";
 import { rememberBrandOption } from "./form-kit";
+
+const LIST_H = 260; // the open list's most height (max-h-[260px])
 
 export default function SearchableSelect({
   label, value, options, onChange, field, placeholder = "Search or type…", required, clearable, triggerClass,
@@ -29,6 +33,23 @@ export default function SearchableSelect({
   const btnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => { setOpts(options); }, [options]);
+  // Where the open list sits: under the box, or above it when the window has no room below.
+  const [at, setAt] = useState<CSSProperties>({});
+  const place = useCallback(() => {
+    const r = btnRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const below = window.innerHeight - r.bottom;
+    setAt(below < LIST_H + 8 && r.top > below
+      ? { left: r.left, width: r.width, bottom: window.innerHeight - r.top + 4 }
+      : { left: r.left, width: r.width, top: r.bottom + 4 });
+  }, []);
+  useLayoutEffect(() => {
+    if (!open) return;
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
+  }, [open, place]);
   useEffect(() => {
     const onDoc = (e: MouseEvent) => { if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false); };
     document.addEventListener("mousedown", onDoc);
@@ -63,11 +84,11 @@ export default function SearchableSelect({
 
   return (
     <div className="flex flex-col gap-1" ref={boxRef}>
-      {label && <label className="text-[12.5px] font-medium text-text-mid">{label}{required && <span className="text-red-500"> *</span>}</label>}
+      {label && <label className="field-label text-[12.5px] font-medium text-text-mid">{label}{required && <span className="text-red-500"> *</span>}</label>}
       <div className="relative">
         <button type="button" ref={btnRef} data-qnav onClick={() => setOpen((o) => !o)}
           onKeyDown={(e) => { if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") { e.preventDefault(); setOpen(true); } }}
-          className={(triggerClass ?? "border border-line rounded-xl px-3 py-2 text-[13.5px] bg-white hover:border-navy focus:outline-none focus:border-navy") + " w-full text-left flex items-center justify-between gap-2"}>
+          className={(triggerClass ?? "border border-line rounded-xl px-3 py-2 text-[13.5px] bg-white hover:border-navy focus:outline-none focus:border-navy") + " field-control w-full text-left flex items-center justify-between gap-2"}>
           <span className={value ? "text-text" : "text-text-muted"}>{value || placeholder}</span>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5a8a76" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
         </button>
@@ -76,7 +97,7 @@ export default function SearchableSelect({
             className="absolute right-8 top-1/2 -translate-y-1/2 w-6 h-6 grid place-items-center rounded-md text-text-muted hover:text-text text-[15px] leading-none">×</button>
         )}
         {open && (
-          <div className="absolute z-30 mt-1 w-full bg-white border border-line rounded-xl shadow-lg max-h-[260px] overflow-hidden flex flex-col">
+          <div style={at} className="fixed z-[60] bg-white border border-line rounded-xl shadow-lg max-h-[260px] overflow-hidden flex flex-col">
             <div className="p-2 border-b border-line">
               <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search or type a new one…"
                 onKeyDown={(e) => {

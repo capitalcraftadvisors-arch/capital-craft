@@ -47,12 +47,13 @@ export const OVERLAY = {
   softTop: "fixed inset-0 z-[60] bg-black/30 grid place-items-center p-4", // soft, opened over another pop-up
   layered: "fixed inset-0 z-50 flex items-center justify-center p-4",     // tint drawn by backdropClassName
   scroll: "fixed inset-0 z-50 bg-black/40 overflow-y-auto",               // tall forms: the overlay scrolls
-  full: "fixed inset-0 z-50 bg-black/30 grid place-items-center p-0 sm:p-4", // a full-window record (lead, project, invoice)
+  full: "fixed inset-0 z-50 bg-black/40 grid place-items-center p-0 sm:p-3", // a full-window record (components/partner/RecordWindow)
 } as const;
 
-/** The panel for OVERLAY.full: fills the window on phones, a large sheet on wider screens; scrolls inside. */
+/** The panel for OVERLAY.full: the whole window (a small margin from sm up); its header, body and
+ *  footer are a column, and only the body scrolls (components/partner/RecordWindow). */
 export const FULL_PANEL =
-  "bg-white w-full h-[100dvh] sm:h-[calc(100dvh-2rem)] sm:max-w-[1280px] sm:rounded-2xl shadow-xl overflow-y-auto";
+  "bg-navy-wash w-full h-[100dvh] sm:w-[calc(100vw-1.5rem)] sm:h-[calc(100dvh-1.5rem)] sm:rounded-card-lg shadow-lg overflow-hidden flex flex-col";
 
 /** The tint layer for OVERLAY.layered (pass as backdropClassName). */
 export const BACKDROP = "absolute inset-0 bg-black/40";

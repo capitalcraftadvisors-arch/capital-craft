@@ -91,7 +91,7 @@ function stateOf(kind: CfPlanKind, rec: CfStepRecord | undefined, now: number): 
 }
 
 /** create, coapp (hasCoapp), bank, doc:<ref> per item, ebill (cfEbillApplies), consent; state / text from
- *  `steps`, note from `notes` (the preview's "Over 10 MB" etc., by step key or ref). */
+ *  `steps`, note from `notes` (the preview's "Over 18 MB" etc., by step key or ref). */
 export function cfPlan(
   l: CfLoan,
   docs: readonly CfDocItem[],

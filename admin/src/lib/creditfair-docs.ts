@@ -37,8 +37,9 @@ export type CfDocSource =
 export type CfDocItem = { ref: string; label: string; docName: CfDocName; docCategory: CfDocCategory; applicantType: 1 | 2;
   issuedAuth: string; docNo: string; source: CfDocSource };
 
-/** The largest file sent (its base64 stays under the UAT relay's 20 MB). */
-export const CF_DOC_MAX_BYTES = 10 * 1024 * 1024;
+/** The largest file sent: Credit Fair's 18 MB (their answer, 25/12/2026), read as 18,000,000
+ *  bytes, the lower reading. Its base64 (24 MB) stays under the UAT relay's limit. */
+export const CF_DOC_MAX_BYTES = 18_000_000;
 
 /** Row categories never sent: from the lender (sanction letter, disbursement advice), the
  *  My Day reminders (loan agreement, VKYC, NACH) and every 2nd-tranche document (that stays on
@@ -208,7 +209,7 @@ export function cfDocFormat(head: Uint8Array | null, mime: string | null): CfDoc
 /** Why a file isn't sent (the step is saved "skipped" with it, no call): over CF_DOC_MAX_BYTES,
  *  or not a PDF / JPG / PNG. `format` undefined = not checked yet. */
 export function cfDocSkipReason(size: number | null, format: CfDocFormat | null | undefined): string | null {
-  if (size != null && Number.isFinite(size) && size > CF_DOC_MAX_BYTES) return "Over 10 MB";
+  if (size != null && Number.isFinite(size) && size > CF_DOC_MAX_BYTES) return "Over 18 MB";
   if (format === null) return "File type not accepted";
   return null;
 }

@@ -29,7 +29,6 @@ import AuthGuard from "@/components/AuthGuard";
 import { supabase } from "@/lib/supabase";
 import { authHeaders } from "@/lib/auth";
 import { uploadDocument } from "@/lib/storage";
-import FileUpload from "@/components/FileUpload";
 import { MOBILE_RE, ACCOUNT_RE } from "@/lib/validators";
 // The chat kit (src/components/chat) — this chat's blue palette is EPC_INTAKE_THEME.
 import { EPC_INTAKE_THEME as THEME } from "@/components/chat/theme";
@@ -77,7 +76,6 @@ function Inner() {
   const [editMode, setEditMode] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [docCats, setDocCats] = useState<Set<string>>(new Set());
-  const [bankStmtCount, setBankStmtCount] = useState(0);
 
   // Stakeholders + references seed data (from an existing row on resume/edit).
   const [stakeholders, setStakeholders] = useState<Stakeholder[]>([]);
@@ -140,7 +138,6 @@ function Inner() {
       const { data: docs } = await supabase().from("epc_documents").select("category").eq("business_id", id);
       const cats = ((docs ?? []) as { category: string }[]);
       setDocCats(new Set(cats.map((d) => d.category)));
-      setBankStmtCount(cats.filter((d) => d.category === "bank_statement").length);
     } catch { /* ignore */ }
   }
 
@@ -179,7 +176,6 @@ function Inner() {
       case "text":
       case "choice": return !!((form[t.filledBy ?? t.field ?? ""] ?? "").trim());
       case "confirmacct": return !!((form.bank_account_number ?? "").trim());
-      case "bankstatements": return bankStmtCount >= 1;
       case "docs": return (t.filledCats ?? []).length > 0 && (t.filledCats ?? []).every((c) => docCats.has(c));
       case "stakeholders": return stakeholders.length > 0 && stakeholders.every((s) => !!s.name?.trim());
       case "references": return initCustomers.length + initSuppliers.length > 0;
@@ -216,7 +212,6 @@ function Inner() {
         else if (t.ocr === "cheque") fetched = [f("Account no.", "bank_account_number"), f("IFSC", "bank_ifsc"), f("Bank", "bank_name")];
         break;
       case "confirmacct": answer = { text: "Account number confirmed ✓" }; break;
-      case "bankstatements": answer = { text: `${bankStmtCount} bank statements uploaded` }; break;
       case "stakeholders": answer = { text: stakeholders.map((s) => s.name).filter(Boolean).join(", ") }; break;
       case "references": answer = { text: `Saved ${initCustomers.length + initSuppliers.length} references` }; break;
     }
@@ -259,21 +254,6 @@ function Inner() {
     const t = active; if (!t || editing) return;
     if (!t.optional && t.field) setMissing((s) => (s.includes(fieldLabel(t)) ? s : [...s, fieldLabel(t)]));
     pushUser("— skipped —", { turnId: t.id, editable: t.kind === "text" || t.kind === "choice" });
-    advance();
-  }
-
-  // ── 12-month bank statements ──
-  function submitBankStatements() {
-    const t = active; if (!t) return;
-    if (bankStmtCount < 1) { setError("Please upload the last 12 months' bank statements."); return; }
-    pushUser(`${bankStmtCount} bank statements uploaded`, { turnId: t.id });
-    if (t.step) maybeBumpStep(t.step);
-    advance();
-  }
-  function skipBankStatements() {
-    const t = active; if (!t || editing) return;
-    setMissing((s) => (s.includes("Bank statements") ? s : [...s, "Bank statements"]));
-    pushUser("— skipped —", { turnId: t.id });
     advance();
   }
 
@@ -563,19 +543,6 @@ function Inner() {
             <DocDock theme={THEME} uploads={active.uploads!} files={files} thumbs={thumbs} onPick={setFileFor}
               onClear={clearFileFor} onRun={() => void runDocs()} onSkip={skipDoc} replacing={!!editing}
               runLabel={active.ocr ? (editing ? "Re-read & replace" : "Read document") : (editing ? "Replace" : "Upload & attach")} />
-          )}
-
-          {active.kind === "bankstatements" && epcId && (
-            <div className="flex flex-col gap-2">
-              <FileUpload businessId={epcId} table="epc_documents" category="bank_statement" maxFiles={Infinity} dedupe uploadedBy="admin" onCountChange={setBankStmtCount} uploadHint="PDF or image" />
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] text-text-muted">{bankStmtCount} uploaded</span>
-                <div className="flex items-center gap-2">
-                  <button onClick={skipBankStatements} className="px-3 py-2 text-[13px] text-text-muted hover:text-text">Skip</button>
-                  <button onClick={submitBankStatements} disabled={bankStmtCount < 1} className="px-4 py-2 rounded-xl bg-cc-blue text-white text-[14px] font-semibold hover:bg-cc-blue-dark disabled:opacity-50">Continue →</button>
-                </div>
-              </div>
-            </div>
           )}
 
           {active.kind === "stakeholders" && epcId && (

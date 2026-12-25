@@ -242,7 +242,7 @@ function Body({ loan, docs, lender, canAct, mainAdmin, hasCoapp, canSend, sendWa
           above Credit Fair's approved amount from their updates (not a Refresh reply, which isn't kept). */}
       {dialog?.kind === "da" && (
         <DaDialog loan={loan} row={row}
-          base={cfDaBase(loan.sanctioned_amount, cfSummary(row, events).approvedAmount)}
+          base={cfDaBase(loan.sanctioned_amount, cfSummary(row, events).limitAmount)}
           onClose={() => setDialog(null)} onDone={onRow} />
       )}
       {dialog?.kind === "offer" && (

@@ -9,7 +9,7 @@ import { EMAIL_RE, PAN_RE, GSTIN_RE } from "@/lib/validators";
 export type Turn = {
   id: string;
   bot: string;
-  kind: "mobile" | "text" | "choice" | "docs" | "confirmacct" | "bankstatements" | "stakeholders" | "references" | "submit";
+  kind: "mobile" | "text" | "choice" | "docs" | "confirmacct" | "stakeholders" | "references" | "submit";
   field?: string;      // form key (and, for text/choice, usually the epc_business column)
   filledBy?: string;   // which form key marks this turn "already filled" (edit-skip)
   placeholder?: string;
@@ -102,7 +102,6 @@ export const SCRIPT: Turn[] = [
   { id: "cheque_doc", kind: "docs", bot: "Upload a cancelled cheque — I'll read the account number, IFSC & bank name.", docLabel: "Cancelled cheque", step: 5,
     uploads: [{ name: "file", label: "Cancelled cheque", category: "cancelled_cheque" }], replace: true, ocr: "cheque", filledCats: ["cancelled_cheque"] },
   { id: "confirm_acct", kind: "confirmacct", bot: "Please re-enter the bank account number to confirm it.", step: 5 },
-  { id: "bank_statements", kind: "bankstatements", bot: "Upload the last 12 months' bank statements — one file or as many as needed (duplicate files are skipped automatically).", step: 5 },
   { id: "gst_username", kind: "text", bot: "GST username (their GST portal login)?", field: "gst_username", placeholder: "GST portal username", step: 5,
     write: (v) => ({ gst_username: v.trim() || null }) },
 

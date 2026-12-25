@@ -8,7 +8,7 @@
 //   404 (empty)   x-relay-key missing or wrong, CREDITFAIR_RELAY_KEY not set on this
 //                 server, or a path lib/creditfair doesn't call
 //   405 (empty)   a method that path isn't called with (Allow: its method)
-//   413 (empty)   body over 20 MB
+//   413 (empty)   body over 26 MB
 //   502 / 504     Credit Fair did not answer / took over 60 s (empty)
 //   otherwise     Credit Fair's own status and body, as they are
 //

@@ -148,9 +148,9 @@ describe("vendors", () => {
     expect(cfVendor("Other")).toBe("Other");
   });
 
-  it("keeps any other brand as typed, trimmed; null when blank", () => {
-    expect(cfVendor("  Sungrow ")).toBe("Sungrow");
-    expect(cfVendor("Growatt")).toBe("Growatt");
+  it("sends any other brand as Other (Credit Fair's answer); null when blank", () => {
+    expect(cfVendor("  Sungrow ")).toBe("Other");
+    expect(cfVendor("Growatt")).toBe("Other");
     expect(cfVendor("")).toBeNull();
     expect(cfVendor(null)).toBeNull();
   });
@@ -299,13 +299,29 @@ describe("the Credit Fair details check", () => {
     expect(keys(cfMissing({ ...l, coapp_employment_type: "pensioner" }))).toEqual(["coapp_company", "coapp_income"]);
   });
 
-  it("asks the co-applicant's employer and income whatever their work when the applicant is a pensioner", () => {
+  it("never asks a homemaker co-applicant's employer or income, whatever the applicant's work", () => {
     const l = { ...fullLoan(), employment_type: "pensioner", coapp_employment_type: "housewife", coapp_organization_name: null, coapp_monthly_income: null };
-    expect(keys(cfMissing(l))).toEqual(["coapp_company", "coapp_income"]);
+    expect(keys(cfMissing(l))).toEqual([]);
   });
 
-  it("always asks the applicant's employer, as Credit Fair does", () => {
-    expect(keys(cfMissing({ ...fullLoan(), employment_type: "housewife", organization_name: null }))).toEqual(["company"]);
+  it("never asks a gender Credit Fair has no code for (it counts as filled)", () => {
+    expect(keys(cfMissing({ ...fullLoan(), aadhaar_gender: "Transgender" }))).toEqual([]);
+    expect(keys(cfMissing({ ...fullLoan(), coapp_aadhaar_gender: "T" }))).toEqual([]);
+    expect(keys(cfMissing({ ...fullLoan(), aadhaar_gender: null }))).toEqual(["gender"]);
+    const full = cfReady(fullLoan());
+    expect(cfReady({ ...fullLoan(), aadhaar_gender: "Transgender" })).toEqual(full);
+  });
+
+  it("never asks a homemaker or not working applicant's employer; the income still", () => {
+    const l = { ...fullLoan(), employment_type: "housewife", organization_name: null, monthly_income: null, annual_income: null };
+    expect(keys(cfMissing(l))).toEqual(["income"]);
+    expect(keys(cfMissing({ ...l, employment_type: "unemployed" }))).toEqual(["income"]);
+    expect(keys(cfMissing({ ...l, employment_type: "salaried" }))).toEqual(["company", "income"]);
+  });
+
+  it("asks the applicant's employer for earning work only (a homemaker goes as Homemaker)", () => {
+    expect(keys(cfMissing({ ...fullLoan(), employment_type: "housewife", organization_name: null }))).toEqual([]);
+    expect(keys(cfMissing({ ...fullLoan(), employment_type: "pensioner", organization_name: null }))).toEqual(["company"]);
   });
 
   it("takes both as married when the co-applicant is the spouse", () => {

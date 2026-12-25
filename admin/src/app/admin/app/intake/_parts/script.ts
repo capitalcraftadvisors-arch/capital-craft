@@ -56,7 +56,7 @@ const optionalIncome = (v: string) => {
 const spouseCoapp = (f: Form) => hasCoapp(f) && isSpouse(f.coapp_relation);
 // The co-applicant's employer and income: their work has an income, or the applicant's
 // work makes Credit Fair need them (a pensioner / not working applicant).
-const coappEarns = (f: Form) => hasCoapp(f) && coappWorkDetailsNeeded(f.coapp_employment_type, f.employment_type);
+const coappEarns = (f: Form) => hasCoapp(f) && coappWorkDetailsNeeded(f.coapp_employment_type);
 // A typed brand (after "Other"), or blank to skip.
 const optionalBrand = (v: string) => (v.trim() ? brandErr(v) : null);
 // "Other" was picked for this brand (form-rules cfAnswerPatch): its name is asked next.

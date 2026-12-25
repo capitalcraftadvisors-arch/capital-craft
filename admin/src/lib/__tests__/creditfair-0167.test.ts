@@ -20,8 +20,8 @@ function fnText(src: string, name: string): string {
 }
 
 // The "when '<status>' then <n>" pairs of a rank function.
-const ranksOf = (name: string) =>
-  Object.fromEntries([...fnText(sql, name).matchAll(/when '([^']+)' then (\d+)/g)].map((m) => [m[1], Number(m[2])]));
+const ranksOf = (name: string, src = sql) =>
+  Object.fromEntries([...fnText(src, name).matchAll(/when '([^']+)' then (\d+)/g)].map((m) => [m[1], Number(m[2])]));
 
 // A function's parameters, "name type" each, without defaults.
 const paramsOf = (src: string, name: string) => {
@@ -44,7 +44,8 @@ const revokedFrom = (fn: string) =>
 
 describe("0167 and lib/creditfair-events agree", () => {
   it("has the same status, NACH and VKYC ranks", () => {
-    expect(ranksOf("creditfair_status_rank")).toEqual(CF_STATUS_RANK);
+    // 0170 re-made the status rank with Credit Fair's later statuses.
+    expect(ranksOf("creditfair_status_rank", migration("0170_creditfair_more_statuses.sql"))).toEqual(CF_STATUS_RANK);
     expect(ranksOf("creditfair_nach_rank")).toEqual(CF_NACH_RANK);
     expect(ranksOf("creditfair_vkyc_rank")).toEqual(CF_VKYC_RANK);
   });

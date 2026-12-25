@@ -227,7 +227,7 @@ export async function deleteProject(id: string) {
 /** A new project from a won lead (its loan, if one was applied for). Made by someone who sees
  *  everyone's work, it is the lead owner's project, so the lead's owner sees it too. */
 export const projectFromLead = (l: LeadRow) => saveProject(null, {
-  customer_name: l.name, mobile: l.mobile, k_number: null, discom: null, city: l.city, kw: l.kw, project_cost: l.project_cost,
+  customer_name: l.name, mobile: l.mobile, k_number: null, discom: null, city: l.city, kw: l.kw, project_cost: null,
   payment_mode: l.application_id ? "loan" : "cash", site_member_id: null, notes: null,
   lead_id: l.id, application_id: l.application_id,
   ...(seesAll(getBusiness()) ? { created_by_member: l.owner_member_id } : {}),

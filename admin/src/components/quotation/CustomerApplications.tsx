@@ -40,7 +40,8 @@ import { notify } from "@/lib/notify";
 import { EMAIL_RE } from "@/lib/validators";
 import { waTel, waUrl, WA_LANGS, type WaLang } from "@/lib/wa-link";
 import { ChipField } from "@/components/EmailComposerModal";
-import Modal, { OVERLAY, BACKDROP, FULL_PANEL } from "@/components/ui/Modal";
+import Modal, { OVERLAY, BACKDROP } from "@/components/ui/Modal";
+import { FILL_ROW, RECORD_PRIMARY, RECORD_SECONDARY, RecordBody, RecordCard, RecordChip, RecordFooter, RecordHeader, RecordWindow } from "@/components/partner/RecordWindow";
 import DateField from "@/components/ui/DateField";
 import { NAVY as PAGE_NAVY } from "@/components/partner/PartnerShell";
 import NewQuoteChooser, { LeadMoved } from "@/components/partner/NewQuoteChooser";
@@ -49,7 +50,7 @@ import { ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_THEAD }
 import { SUBSCRIPTION_MSG } from "@/lib/custom-template";
 import SearchableSelect from "./SearchableSelect";
 import {
-  NAVY, input, inr, decimal, digits, useKeyNav, useBrandOptions, downloadQuotation, quotationFile, YesNo, Chips, Section, Field,
+  NAVY, input, inr, decimal, digits, useKeyNav, useBrandOptions, downloadQuotation, quotationFile, YesNo, Chips, Field,
 } from "./form-kit";
 
 type Fields = {
@@ -90,6 +91,8 @@ function fieldsOf(p: QuotePrefill): Partial<Fields> {
     kw: p.kw ? String(p.kw) : undefined, price: p.cost ? String(Math.round(p.cost)) : undefined,
     sanctioned_load: p.sanctioned_kw ? String(p.sanctioned_kw) : undefined,
     connection_type: p.domestic == null ? undefined : SARVATRA.connectionTypes[p.domestic ? 0 : 1],
+    phase: p.phase ? SARVATRA.phases[p.phase === "three" ? 1 : 0] : undefined, // a lead's (0171)
+    panel_brand: p.panel_brand?.trim(), inverter_brand: p.inverter_brand?.trim(),
   };
   return Object.fromEntries(Object.entries(v).filter(([, x]) => x)) as Partial<Fields>;
 }
@@ -534,42 +537,45 @@ function CustomerForm({ doc: start, row, quoteNo, prefill, onQuote, onClose, onS
     );
   }
 
+  // Three columns filling the window: the customer, the system (the most fields, three
+  // across from xl), then the price and payment sections one under another.
+  const [first, second, ...rest] = spec.sections;
+  const card = ([title, keys]: [string, Key[]], grid = "sm:grid-cols-2", className = "") => (
+    <RecordCard key={title} title={title} className={className}>
+      <div className={`grid ${grid} gap-4`}>{keys.filter(shown).map(control)}</div>
+    </RecordCard>
+  );
   return (
-    <Modal onClose={onClose} closeOnBackdrop={false} overlayClassName={OVERLAY.full} className={FULL_PANEL} aria-labelledby={titleId}>
-      <div className="min-h-full flex flex-col bg-bg-soft" ref={formRef} onKeyDown={onFormKey}>
-        <div className="sticky top-0 z-40 bg-white border-b border-line px-4 sm:px-6 py-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <h2 id={titleId} className="mr-auto min-w-0 truncate font-display text-[19px] sm:text-[22px] font-bold text-text">
-            {isNew ? "New quotation" : customerFullName(row.data)}
-          </h2>
+    <RecordWindow onClose={onClose} closeOnBackdrop={false} titleId={titleId}>
+      <div className="contents" ref={formRef} onKeyDown={onFormKey}>
+        <RecordHeader titleId={titleId} title={isNew ? "New quotation" : customerFullName(row.data)} onClose={onClose}
+          meta={(f.kw || f.city) && <>{f.kw && <RecordChip>{f.kw} kW</RecordChip>}{f.city && <span>{f.city}</span>}</>}>
           {row && (
             <div className="order-last basis-full sm:order-none sm:basis-auto">
               <DocTabs className="" active={doc} onPick={(d) => (d === "quotation" && onQuote ? onQuote() : setDoc(d))}
                 open={(d) => (d === "quotation" && !!onQuote) || made(row, d) || d === start} />
             </div>
           )}
-          <button onClick={onClose} aria-label="Close" className="w-9 h-9 grid place-items-center rounded-xl text-text-muted hover:text-text hover:bg-bg-soft text-[18px]">✕</button>
-        </div>
+        </RecordHeader>
 
-        <div className="flex-1 px-4 sm:px-6 pb-6">
-          {/* Two columns on a wide screen, a section never split between them. */}
-          <div className="lg:columns-2 lg:gap-x-5">
-            {spec.sections.map(([title, keys]) => (
-              // flow-root keeps the section's top margin at a column's top (a margin at a break is dropped).
-              <div key={title} className="flow-root break-inside-avoid"><Section title={title}>{keys.filter(shown).map(control)}</Section></div>
-            ))}
-          </div>
-        </div>
+        <RecordBody className={`lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)] ${FILL_ROW}`}>
+          {first && card(first)}
+          {second && card(second, "sm:grid-cols-2 xl:grid-cols-3")}
+          {rest.length > 0 && (
+            <div className="min-w-0 min-h-0 flex flex-col gap-4 lg:gap-5 lg:overflow-y-auto">
+              {rest.map((s) => card(s, "sm:grid-cols-2", "shrink-0"))}
+            </div>
+          )}
+        </RecordBody>
 
-        <div className="sticky bottom-0 z-40 bg-white border-t border-line px-4 sm:px-6 py-3 flex flex-wrap items-center justify-end gap-3">
-          {error && <p className="mr-auto text-[13px] text-red-600">{error}</p>}
-          <button onClick={onClose} className="px-4 py-2.5 rounded-xl border border-line bg-white text-[13.5px] font-semibold text-text-mid">Cancel</button>
-          <button onClick={() => void save()} disabled={busy}
-            className="px-5 py-2.5 rounded-xl text-white text-[14px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
+        <RecordFooter error={error}>
+          <button onClick={onClose} className={`ml-auto ${RECORD_SECONDARY}`}>Cancel</button>
+          <button onClick={() => void save()} disabled={busy} className={RECORD_PRIMARY}>
             {busy ? "Saving…" : isNew ? "Build quotation" : `Save & download ${docOf(doc).save}`}
           </button>
-        </div>
+        </RecordFooter>
       </div>
-    </Modal>
+    </RecordWindow>
   );
 }
 

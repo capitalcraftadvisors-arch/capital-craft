@@ -55,7 +55,7 @@ export function cfAnswerPatch(turnId: string | undefined, value: string, f: Form
   if (turnId !== "coapp_needed" && hasCoapp(f) && isSpouse(relation) && (f.marital_status !== "married" || f.coapp_marital_status !== "married")) {
     patch.marital_status = "married"; patch.coapp_marital_status = "married";
   }
-  if (value) for (const k of cfClearCols({ [turnId]: value }, f)) patch[k] = "";
+  if (value) for (const k of cfClearCols({ [turnId]: value })) patch[k] = "";
   return patch;
 }
 

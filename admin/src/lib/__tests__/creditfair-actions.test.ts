@@ -326,7 +326,7 @@ describe("preview", () => {
     expect(r.body).toMatchObject({ offers: [], offersError: null, offerId: "30867" });
     expect(r.body.plan[0]).toMatchObject({ key: "create", state: "done" });
     const pan = r.body.plan.find((p: { key: string }) => p.key === `doc:${DOC_ID}`);
-    expect(pan.note).toMatch(/10 MB/);
+    expect(pan.note).toMatch(/18 MB/);
     expect(h.objectSize).not.toHaveBeenCalledWith(`applications/${APP}/borrower_pan/pan.pdf`);
   });
 });
@@ -506,13 +506,13 @@ describe("document", () => {
     expect(JSON.stringify(logs)).not.toContain(buf.toString("base64"));
   });
 
-  it("saves a file over 10 MB as skipped, without reading it or calling Credit Fair", async () => {
+  it("saves a file over 18 MB as skipped, without reading it or calling Credit Fair", async () => {
     db.row = madeRow();
     db.docs = [{ id: DOC_ID, category: "borrower_pan", storage_path: `applications/${APP}/borrower_pan/pan.pdf`, file_name: "pan.pdf",
       mime_type: "application/pdf", stored_size_bytes: CF_DOC_MAX_BYTES + 1, created_at: "2026-12-02T10:00:00Z" }];
     const r = await run("document", { ref: DOC_ID });
     expect(r.body).toMatchObject({ ok: true, key: `doc:${DOC_ID}`, step: { state: "skipped" } });
-    expect(r.body.step.text).toMatch(/10 MB/);
+    expect(r.body.step.text).toMatch(/18 MB/);
     expect(h.downloadBuffer).not.toHaveBeenCalled();
     expect(h.cfCall).not.toHaveBeenCalled();
   });

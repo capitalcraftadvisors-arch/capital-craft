@@ -112,15 +112,17 @@ describe("cfConfig secret key per env", () => {
 
 describe("cfCreateOpts", () => {
   it("reads the product name and centre id, null when unset or wrong", () => {
-    expect(cfCreateOpts({} as NodeJS.ProcessEnv)).toEqual({ productName: null, centreId: null });
-    expect(cfCreateOpts(withEnv({ CREDITFAIR_PRODUCT_NAME: " Test Solar Loan ", CREDITFAIR_CENTRE_ID: " 123 " }))).toEqual({ productName: "Test Solar Loan", centreId: 123 });
-    expect(cfCreateOpts(withEnv({ CREDITFAIR_PRODUCT_NAME: "x".repeat(41), CREDITFAIR_CENTRE_ID: "12a" }))).toEqual({ productName: null, centreId: null });
+    expect(cfCreateOpts({} as NodeJS.ProcessEnv)).toEqual({ centreId: null });
+    expect(cfCreateOpts(withEnv({ CREDITFAIR_CENTRE_ID: " 123 " }))).toEqual({ centreId: 123 });
+    expect(cfCreateOpts(withEnv({ CREDITFAIR_CENTRE_ID: "12a" }))).toEqual({ centreId: null });
     expect(cfCreateOpts(withEnv({ CREDITFAIR_CENTRE_ID: "1234567890" })).centreId).toBeNull();
-    expect(CF_UPLOAD_TIMEOUT_MS).toBe(90_000);
+    expect(CF_UPLOAD_TIMEOUT_MS).toBe(110_000);
   });
 
   it("a claimed send is never taken back while its call can still be running", () => {
-    expect(CF_LONGEST_CALL_MS).toBe(2 * (CF_RELAY_TIMEOUT_MS + 30_000) * 2);
+    // Sign-in and the upload (an 18 MB document), twice after a 401: 400 s.
+    expect(CF_LONGEST_CALL_MS).toBe(2 * (CF_RELAY_TIMEOUT_MS + 30_000 + CF_UPLOAD_TIMEOUT_MS));
+    expect(CF_LONGEST_CALL_MS).toBe(400_000);
     expect(CF_SENDING_STALE_MS).toBeGreaterThan(CF_LONGEST_CALL_MS);
   });
 });

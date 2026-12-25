@@ -20,7 +20,10 @@ import ProjectDocuments from "@/components/partner/ProjectDocuments";
 import ProjectInvoices from "@/components/partner/ProjectInvoices";
 import NotesBox from "@/components/partner/NotesBox";
 import { FilterTabs, ListCard, ListToolbar, SearchBox, LIST_BTN, LIST_HEAD_ROW, LIST_ROW, LIST_THEAD } from "@/components/partner/ListKit";
-import Modal, { FULL_PANEL, OVERLAY } from "@/components/ui/Modal";
+import {
+  RecordWindow, RecordHeader, RecordChip, RecordBody, RecordCard, RecordFacts, RecordFooter,
+  RECORD_PRIMARY, RECORD_SECONDARY, RECORD_DANGER, RECORD_HEADER_BTN,
+} from "@/components/partner/RecordWindow";
 import { input, decimal, digits, downloadQuotation, Field } from "@/components/quotation/form-kit";
 import SearchableSelect from "@/components/quotation/SearchableSelect";
 import { DISCOMS } from "@/lib/quotation-brands";
@@ -405,79 +408,89 @@ function ProjectEditor({ project, v3, discoms, crew, assign, site, canEdit, canD
     ...(assign && crewKnown ? [["Site staff", p.site?.name ?? "—"] as [string, string]] : []),
   ];
 
+  // The fields' grid: a new project is one wide card; an open one has them in its narrow Details column.
+  const grid = p ? "grid gap-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2" : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3";
   const details = v3 ? (
-    <fieldset disabled={working} className="grid sm:grid-cols-2 gap-3">
-      {summary.length > 0 && (
-        <dl className="sm:col-span-2 rounded-xl border border-line divide-y divide-line">
-          {summary.map(([l, v]) => (
-            <div key={l} className="flex items-baseline justify-between gap-3 px-3.5 py-2 text-[13px]">
-              <dt className="text-text-muted">{l}</dt>
-              <dd className="font-medium text-text text-right break-words min-w-0">{v}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+    <fieldset disabled={working} className={grid}>
+      {summary.length > 0 && <div className="col-span-full"><RecordFacts items={summary} /></div>}
       {keys.filter(([k]) => asField(k)).map(([k, l]) => <Field key={k} l={l}>{control(k)}</Field>)}
       {canEdit && <Field l="Mode of payment">{paymentSelect}</Field>}
       {assign && !crewKnown && <Field l="Site staff">{crewSelect}</Field>}
     </fieldset>
   ) : (
-    <fieldset disabled={working} className="grid sm:grid-cols-2 gap-3">
+    <fieldset disabled={working} className={grid}>
       <fieldset disabled={!canEdit} className="contents">
         {keys.map(([k, l]) => <Field key={k} l={l}>{control(k)}</Field>)}
         <Field l="Payment">{paymentSelect}</Field>
         {assign && <Field l="Site staff">{crewSelect}</Field>}
       </fieldset>
-      <div className="sm:col-span-2">
-        <Field l="Notes"><textarea className={input + " min-h-[70px]"} value={d.notes} disabled={!work} onChange={(e) => set("notes", e.target.value)} /></Field>
+      <div className="col-span-full">
+        <Field l="Notes"><textarea className={input + " min-h-[88px]"} value={d.notes} disabled={!work} onChange={(e) => set("notes", e.target.value)} /></Field>
       </div>
     </fieldset>
   );
+  const notes = noteLog === undefined ? [] : noteLines(noteLog, p?.notes);
+  const notesBox = (fill: boolean) => (
+    <NotesBox fill={fill} className={fill ? "flex-1" : "mt-5"} lines={notes} value={d.notes}
+      onChange={(v) => set("notes", v)} onSave={addNote} readOnly={!work} />
+  );
+  const detailsCard = (className: string) => (
+    <RecordCard title={p ? "Details" : undefined} className={className}
+      right={p && v3 && canEdit && !editing && (keys.some(([k]) => known(k)) || (assign && crewKnown)) && (
+        <button type="button" onClick={() => setEditing(true)} className="font-semibold text-navy hover:underline">Edit</button>
+      )}>
+      {details}
+      {v3 && !p && notesBox(false)}
+    </RecordCard>
+  );
+  const photoBox = "relative w-28 h-28 rounded-xl overflow-hidden border border-line bg-bg-soft";
 
   return (
-    <Modal onClose={onClose} closeOnBackdrop="mousedown" busy={working} overlayClassName={OVERLAY.full} className={FULL_PANEL + " flex flex-col"} aria-labelledby={titleId}>
-      <div className="sticky top-0 z-10 bg-white border-b border-line px-4 sm:px-6 py-3 flex items-center gap-3">
-        <div id={titleId} className="text-[17px] font-display font-bold text-cc-ink truncate min-w-0">{p ? projectName(p) : "New project"}</div>
-        <div className="ml-auto flex items-center gap-3 shrink-0">
-          {p?.application_id && loans && (
-            <button type="button" onClick={() => onGo(`/dashboard/${p.application_id}?from=projects`)} className="text-[13px] font-semibold text-navy hover:underline">Open loan</button>
-          )}
-          <button type="button" onClick={onClose} disabled={working} aria-label="Close"
-            className="w-9 h-9 -mr-2 rounded-full grid place-items-center text-[24px] leading-none text-text-mid hover:bg-bg-soft disabled:opacity-60">×</button>
-        </div>
-      </div>
+    <RecordWindow onClose={onClose} busy={working} titleId={titleId}>
+      <RecordHeader titleId={titleId} title={p ? projectName(p) : "New project"} onClose={onClose} busy={working}
+        meta={p && (
+          <>
+            <RecordChip>{label(p.stage)}</RecordChip>
+            {known("kw") && <RecordChip>{detailText(p, "kw")}</RecordChip>}
+            <RecordChip>{PAYMENT_LABEL[p.payment_mode]}</RecordChip>
+          </>
+        )}>
+        {p?.application_id && loans && (
+          <button type="button" onClick={() => onGo(`/dashboard/${p.application_id}?from=projects`)} className={RECORD_HEADER_BTN}>Open loan</button>
+        )}
+      </RecordHeader>
 
-      <div className={p ? "flex-1 w-full px-4 sm:px-6 py-5 grid gap-x-8 gap-y-2 items-start lg:grid-cols-[minmax(0,1fr)_400px] lg:grid-rows-[auto_1fr]"
-        : "flex-1 w-full max-w-[760px] mx-auto px-4 sm:px-6 py-5"}>
-        {/* Stages */}
-        {p && (
-          <div className="min-w-0 lg:col-start-1 lg:row-start-1">
+      {!p ? (
+        <RecordBody>{detailsCard("w-full max-w-[1100px] mx-auto lg:self-start")}</RecordBody>
+      ) : (
+        // Wide: Stages | Money, documents, invoices | Details, notes, history. Laptop: Stages over the money, details on the right.
+        <RecordBody className="lg:grid-cols-2 lg:grid-rows-[minmax(0,1.1fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,0.9fr)] xl:grid-rows-[minmax(0,1fr)]">
+          {/* Stages */}
+          <RecordCard className="lg:col-start-1 lg:row-start-1" bodyClassName="flex flex-col">
             {v3 ? (
               <StageFlow project={p} photos={photos} photosFailed={photosFailed} vault={vault} vaultFailed={vaultFailed} designUrl={d.design_url} onDesignUrl={(v) => set("design_url", v)}
                 work={work} quotes={quotes} busy={busy} onAddPhoto={(f, kind) => void upload(f, kind)} onRemovePhoto={(path) => void unphoto(path)}
                 onAddDoc={(f, c) => void addDoc(f, c)} onRemoveDoc={(f) => void removeDoc(f)} onMove={(s) => void move(s)} onDownload={(doc) => void download(doc)} />
             ) : (
-              <>
-                <div className="mb-5">
-                  <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-col gap-7">
+                <div>
+                  <div className="flex flex-wrap gap-2">
                     {stages.map((s, i) => (
-                      <span key={s} className={["px-2.5 py-1 rounded-full text-[12px] font-semibold border",
-                        i < at ? "bg-cc-tint text-cc-green border-transparent" : i === at ? "text-white border-transparent" : "bg-white text-text-muted border-line"].join(" ")}
-                        style={i === at ? { background: NAVY } : undefined}>
+                      <span key={s} className={["px-3 py-1.5 rounded-full text-[13.5px] font-semibold border",
+                        i < at ? "bg-cc-tint text-cc-green border-transparent" : i === at ? "bg-navy-ink text-white border-transparent" : "bg-white text-text-muted border-line"].join(" ")}>
                         {i < at ? "✓ " : ""}{STAGE_LABEL[s]}
                       </span>
                     ))}
                   </div>
-                  <div className="flex items-center gap-3 flex-wrap mt-3 text-[13px]">
+                  <div className="flex items-center gap-3 flex-wrap mt-4">
                     <span className="text-text-mid">{p.stage === "closed" ? STAGE_LABEL.closed : `${STAGE_LABEL[p.stage]} · ${days(daysInStage(p.stage_at))}`}</span>
                     {work && next && (
-                      <button type="button" onClick={() => void move(next)} disabled={working}
-                        className="px-3.5 py-1.5 rounded-xl text-white text-[13px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
+                      <button type="button" onClick={() => void move(next)} disabled={working} className={RECORD_PRIMARY}>
                         Move to {STAGE_LABEL[next]}
                       </button>
                     )}
                     {work && (
-                      <select className={input + " max-w-[220px]"} value={p.stage} disabled={working} onChange={(e) => void move(e.target.value as ProjectStage)}>
+                      <select className={input + " max-w-[240px]"} value={p.stage} disabled={working} onChange={(e) => void move(e.target.value as ProjectStage)}>
                         {stages.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}
                       </select>
                     )}
@@ -485,83 +498,71 @@ function ProjectEditor({ project, v3, discoms, crew, assign, site, canEdit, canD
                 </div>
 
                 {/* Site photos */}
-                <div className="mb-5">
-                  <div className="text-[12.5px] font-medium text-text-mid mb-2">Site photos {photos ? `${photos.length}/${PHOTOS_NEEDED}` : ""}</div>
-                  <div className="flex flex-wrap gap-2">
+                <div>
+                  <div className="text-[15px] font-semibold text-text mb-3">Site photos {photos ? `${photos.length}/${PHOTOS_NEEDED}` : ""}</div>
+                  <div className="flex flex-wrap gap-3">
                     {(photos ?? []).map((ph) => (
-                      <div key={ph.path} className="relative w-24 h-24 rounded-xl overflow-hidden border border-line bg-bg-soft">
+                      <div key={ph.path} className={photoBox}>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <a href={ph.url} target="_blank" rel="noreferrer"><img src={ph.url} alt="" className="w-full h-full object-cover" /></a>
                         {work && (
                           <button type="button" onClick={() => void unphoto(ph.path)} disabled={working} aria-label="Delete photo"
-                            className="absolute top-1 right-1 w-6 h-6 rounded-full bg-white/90 text-red-600 text-[13px] font-bold grid place-items-center">×</button>
+                            className="absolute top-1 right-1 w-7 h-7 rounded-full bg-white/90 text-red-600 text-[15px] font-bold grid place-items-center">×</button>
                         )}
                       </div>
                     ))}
                     {work && (
                       <button type="button" onClick={() => fileRef.current?.click()} disabled={working} aria-label="Add photo"
-                        className="w-24 h-24 rounded-xl border-2 border-dashed border-line text-text-muted text-[22px] grid place-items-center hover:border-navy hover:text-navy disabled:opacity-60">+</button>
+                        className="w-28 h-28 rounded-xl border-2 border-dashed border-line text-text-muted text-[24px] grid place-items-center hover:border-navy hover:text-navy disabled:opacity-60">+</button>
                     )}
                     <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden"
                       onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
                   </div>
                 </div>
-              </>
+              </div>
+            )}
+          </RecordCard>
+
+          {/* Details, notes, the stage moves */}
+          <div className="min-w-0 min-h-0 flex flex-col gap-4 lg:gap-5 lg:col-start-2 lg:row-start-1 lg:row-span-2 xl:col-start-3 xl:row-span-1">
+            {detailsCard(v3 ? "flex-initial" : "flex-auto")}
+            {v3 && (work || notes.length > 0) && (
+              <RecordCard className="flex-1 min-h-[220px]" bodyClassName="flex flex-col">{notesBox(true)}</RecordCard>
+            )}
+            {history.length > 0 && (
+              <RecordCard title="History" className="flex-initial" flush>
+                <ol className="divide-y divide-line">
+                  {[...history].reverse().map((h, i) => (
+                    <li key={i} className="flex items-baseline justify-between gap-3 px-5 py-2.5">
+                      <span className="text-text">{label(h.stage)}</span>
+                      <span className="text-[13.5px] text-text-muted whitespace-nowrap">{fmtDate(h.at)}</span>
+                    </li>
+                  ))}
+                </ol>
+              </RecordCard>
             )}
           </div>
-        )}
 
-        {/* Details, then the stage moves */}
-        <div className="min-w-0 lg:col-start-2 lg:row-start-1 lg:row-span-2 mb-6">
-          {p && (
-            <div className="flex items-center justify-between gap-3 mb-2">
-              <h3 className="text-[12.5px] font-medium text-text-mid">Details</h3>
-              {v3 && canEdit && !editing && (keys.some(([k]) => known(k)) || (assign && crewKnown)) && (
-                <button type="button" onClick={() => setEditing(true)} className="text-[13px] font-semibold text-navy hover:underline">Edit</button>
-              )}
-            </div>
-          )}
-          {details}
-          {v3 && (
-            <NotesBox className="mt-3" lines={noteLog === undefined ? [] : noteLines(noteLog, p?.notes)} value={d.notes}
-              onChange={(v) => set("notes", v)} onSave={addNote} readOnly={!work} />
-          )}
-          {history.length > 0 && (
-            <div className="mt-5">
-              <div className="text-[12.5px] font-medium text-text-mid mb-1.5">History</div>
-              <div className="flex flex-col gap-1 text-[13px]">
-                {[...history].reverse().map((h, i) => (
-                  <div key={i} className="flex justify-between gap-3"><span className="text-text">{label(h.stage)}</span><span className="text-text-muted">{fmtDate(h.at)}</span></div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Money, documents, invoices (Site staff: documents only) */}
-        {p && (
-          <div className="min-w-0 lg:col-start-1 lg:row-start-2">
-            {!site && <ProjectMoney project={p} canEdit={canEdit} onChanged={(r) => onSaved(r, false)} />}
-            <ProjectDocuments project={p} canUpload={work} files={vault} failed={vaultFailed} onFiles={changeVault} />
-            {!site && <ProjectInvoices project={p} canIssue={canEdit} />}
+          {/* Money, documents, invoices (Site staff: documents only) */}
+          <div className="min-w-0 min-h-0 flex flex-col gap-4 lg:gap-5 lg:col-start-1 lg:row-start-2 xl:col-start-2 xl:row-start-1">
+            {!site && <ProjectMoney project={p} canEdit={canEdit} onChanged={(r) => onSaved(r, false)} className="flex-auto" />}
+            <ProjectDocuments project={p} canUpload={work} files={vault} failed={vaultFailed} onFiles={changeVault} className="flex-auto" />
+            {!site && <ProjectInvoices project={p} canIssue={canEdit} className="flex-auto" />}
           </div>
-        )}
-      </div>
+        </RecordBody>
+      )}
 
-      <div className="sticky bottom-0 z-10 bg-white border-t border-line px-4 sm:px-6 py-3">
-        {error && <p className="text-[13px] text-red-600 mb-2">{error}</p>}
-        <div className="flex items-center gap-2">
-          {canDelete && p && (
-            <button type="button" onClick={() => void remove()} disabled={working} className="px-3 py-2 rounded-xl text-[13.5px] font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60">Delete</button>
-          )}
-          <button type="button" onClick={onClose} disabled={working} className="ml-auto px-4 py-2.5 rounded-xl text-[13.5px] font-semibold text-text-mid hover:bg-bg-soft disabled:opacity-60">{work ? "Cancel" : "Close"}</button>
-          {work && (
-            <button type="button" onClick={() => void save()} disabled={working} className="px-5 py-2.5 rounded-xl text-white text-[13.5px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
-              {busy === "save" ? "Saving…" : "Save"}
-            </button>
-          )}
-        </div>
-      </div>
-    </Modal>
+      <RecordFooter error={error}>
+        {canDelete && p && (
+          <button type="button" onClick={() => void remove()} disabled={working} className={RECORD_DANGER}>Delete</button>
+        )}
+        <button type="button" onClick={onClose} disabled={working} className={`${RECORD_SECONDARY} ml-auto`}>{work ? "Cancel" : "Close"}</button>
+        {work && (
+          <button type="button" onClick={() => void save()} disabled={working} className={RECORD_PRIMARY}>
+            {busy === "save" ? "Saving…" : "Save"}
+          </button>
+        )}
+      </RecordFooter>
+    </RecordWindow>
   );
 }

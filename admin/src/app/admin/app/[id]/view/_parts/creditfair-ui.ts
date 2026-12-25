@@ -101,7 +101,7 @@ const feeText = (f: { type: string; value: number } | null): string =>
 export function cfOfferCells(o: CfOffer): { tenure: string; interest: string; emi: string; fee: string; advance: string } {
   return {
     tenure: o.tenureMonths != null ? `${o.tenureMonths} months` : "—",
-    interest: o.interestRate != null ? `${o.interestRate}%` : "—",
+    interest: o.interestRate != null ? `${o.interestRate}% flat` : "—",
     emi: fmtRupees(o.emi),
     fee: feeText(o.fee),
     advance: feeText(o.advance),
@@ -110,10 +110,11 @@ export function cfOfferCells(o: CfOffer): { tenure: string; interest: string; em
 
 // ── The Credit Fair box ──────────────────────────────────────────────
 
-/** Credit Fair's status has reached its approval (cf approved up to disbursed), and isn't a rejection / abort. */
+/** Credit Fair's status has reached its hard approval ("approved" up to closed; "cf approved" is a
+ *  soft one, their answer 25/12/2026), and isn't a rejection / abort. */
 export function cfApprovedYet(status: unknown): boolean {
   const r = cfStatusRank(status);
-  return r != null && r >= CF_STATUS_RANK["cf approved"] && r < CF_STATUS_RANK["rejected"];
+  return r != null && r >= CF_STATUS_RANK["approved"] && r < CF_STATUS_RANK["rejected"];
 }
 
 /** Rejected, aborted or disbursed at Credit Fair: nothing more is sent. */

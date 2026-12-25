@@ -48,17 +48,11 @@ export function workTypeOf(v: unknown): EmploymentType | null {
   return WORK_BY_LABEL.get(s) ?? null;
 }
 
-/** The applicant's work types for which Credit Fair needs the co-applicant's
- *  employer and monthly income whatever the co-applicant's own work (Update
- *  Application: "in case applicant professionType is Pensioner or Unemployed,
- *  then mandatory"). */
-export const CF_COAPP_INCOME_FOR: readonly EmploymentType[] = ["pensioner", "unemployed"];
-
-/** Credit Fair needs the co-applicant's employer and monthly income: their own
- *  work has an income, or the applicant's work is one of CF_COAPP_INCOME_FOR. */
-export function coappWorkDetailsNeeded(coappType: unknown, applicantType: unknown): boolean {
-  const a = workTypeOf(applicantType);
-  return isEarningWork(workTypeOf(coappType)) || (!!a && CF_COAPP_INCOME_FOR.includes(a));
+/** The co-applicant's employer and monthly income are asked: their work has an income. A
+ *  homemaker / not working co-applicant is never asked: they go as "Homemaker" with income 0
+ *  (Credit Fair's answers, 25/12/2026; lib/creditfair-map cfCoappWork). */
+export function coappWorkDetailsNeeded(coappType: unknown): boolean {
+  return isEarningWork(workTypeOf(coappType));
 }
 
 const choiceOf = (t: EmploymentType): Choice => ({ value: t, label: EMPLOYMENT_LABEL[t] });
@@ -235,22 +229,13 @@ export const NAME_MAX = 200;
 /** The columns an answer makes not apply, to be blanked when it is saved:
  *   mobile_aadhaar_linked true → the Aadhaar-linked mobile
  *   lives_at_install true      → the home's status
- *   a non-earning work type    → that person's employer and monthly income; the
- *                                co-applicant's only once the applicant's work is
- *                                known (from `v`, else `row`) and isn't one of
- *                                CF_COAPP_INCOME_FOR (Credit Fair needs them then)
- *  `row` is the rest of the loan or form; without it (a save of a few columns) the
- *  co-applicant's employer and income are kept unless `v` names the applicant's work. */
-export function cfClearCols(v: Record<string, unknown>, row?: Record<string, unknown>): string[] {
+ *   a non-earning work type    → that person's employer and monthly income */
+export function cfClearCols(v: Record<string, unknown>): string[] {
   const out: string[] = [];
   if (toBool(v.mobile_aadhaar_linked) === true) out.push("aadhaar_linked_mobile");
   if (toBool(v.lives_at_install) === true) out.push("home_address_status");
   const notEarning = (t: unknown) => isEmploymentType(t) && !isEarningWork(t);
-  const workKnown = "employment_type" in v || row !== undefined;
-  const applicantWork = "employment_type" in v ? v.employment_type : row?.employment_type;
-  if (notEarning(v.coapp_employment_type) && workKnown && !coappWorkDetailsNeeded(v.coapp_employment_type, applicantWork)) {
-    out.push("coapp_organization_name", "coapp_monthly_income");
-  }
+  if (notEarning(v.coapp_employment_type)) out.push("coapp_organization_name", "coapp_monthly_income");
   if (notEarning(v.employment_type)) out.push("organization_name", "monthly_income");
   return out;
 }

@@ -7,11 +7,13 @@
 // Hindi photo update on WhatsApp (paid); the Owner / Admin or whoever added a
 // document may delete it. "Download all" saves one ZIP. The project window holds
 // the list (read once, when it opens; its stage slots file documents too) — this
-// updates it in place after an upload or a delete.
+// updates it in place after an upload or a delete. It is one card of the project
+// window (components/partner/RecordWindow): the list scrolls inside the card, the
+// upload row stays under it.
 
 import { useEffect, useRef, useState } from "react";
 import WhatsAppButton from "@/components/partner/WhatsAppButton";
-import { NAVY } from "@/components/partner/PartnerShell";
+import { RecordCard, RECORD_PRIMARY } from "@/components/partner/RecordWindow";
 import { input } from "@/components/quotation/form-kit";
 import { saveUrl } from "@/lib/storage";
 import { getBusiness } from "@/lib/auth";
@@ -26,8 +28,9 @@ import {
 } from "@/lib/project-docs";
 import type { ProjectRow } from "@/lib/projects";
 
-export default function ProjectDocuments({ project, canUpload, files, failed, onFiles }: {
+export default function ProjectDocuments({ project, canUpload, files, failed, onFiles, className = "" }: {
   project: ProjectRow; canUpload: boolean;
+  className?: string;                                                 // the card's place in the window
   files: VaultFile[] | null; failed: boolean;                         // the window's list (null = loading)
   onFiles: (change: (files: VaultFile[]) => VaultFile[]) => void;    // a document added or deleted
 }) {
@@ -68,39 +71,38 @@ export default function ProjectDocuments({ project, canUpload, files, failed, on
   const share = () => run("wa", () => whatsAppPhotoUpdate(project, org));
 
   return (
-    <div className="mb-5">
-      <div className="flex items-center gap-4 flex-wrap mb-2">
-        <div className="text-[12.5px] font-medium text-text-mid">Documents</div>
-        <div className="ml-auto flex items-center gap-4">
-          {canUpload && <WhatsAppButton on={wa} busy={busy === "wa"} onClick={() => void share()} label="Photo update" />}
+    <RecordCard title="Documents" className={className} flush bodyClassName="flex flex-col"
+      right={(
+        <>
+          {canUpload && <WhatsAppButton on={wa} busy={busy === "wa"} onClick={() => void share()} label="Photo update" className="text-[14px]" />}
           <button type="button" onClick={() => void zip()} disabled={!files?.length || !!busy}
-            className="text-[13px] font-semibold text-navy hover:underline disabled:opacity-50 disabled:no-underline">
+            className="font-semibold text-navy hover:underline disabled:opacity-50 disabled:no-underline">
             {busy === "zip" ? "Preparing…" : "Download all"}
           </button>
-        </div>
-      </div>
-
+        </>
+      )}>
       {failed ? (
-        <p className="text-[13px] text-red-600">Couldn&apos;t load the documents.</p>
+        <p className="p-4 text-[14px] text-red-600">Couldn&apos;t load the documents.</p>
       ) : !files ? (
-        <p className="text-[13px] text-text-muted">Loading…</p>
+        <p className="p-4 text-[14px] text-text-muted">Loading…</p>
       ) : (
-        <div className="rounded-xl border border-line divide-y divide-line">
+        <>
+        <div className="flex-1 min-h-[96px] overflow-y-auto divide-y divide-line">
           {VAULT_GROUPS.map((g) => {
             const list = files.filter((f) => f.group === g);
             if (!list.length) return null;
             return (
-              <div key={g} className="px-3.5 py-2.5">
-                <div className="text-[11.5px] uppercase tracking-wide font-semibold text-text-muted mb-1.5">{g}</div>
-                <div className="flex flex-col gap-1">
+              <div key={g} className="px-4 py-3">
+                <div className="text-[12.5px] uppercase tracking-wide font-semibold text-text-muted mb-2">{g}</div>
+                <div className="flex flex-col gap-1.5">
                   {list.map((f, i) => (
-                    <div key={f.id ?? `${g}.${i}`} className="flex items-center gap-3 text-[13px] min-w-0">
+                    <div key={f.id ?? `${g}.${i}`} className="flex items-center gap-3 text-[14.5px] min-w-0">
                       {f.url
                         ? <a href={f.url} target="_blank" rel="noreferrer" className="text-text hover:text-navy hover:underline truncate">{f.name}</a>
                         : <span className="text-text-muted truncate">{f.name}</span>}
                       {f.deletable && f.id && (
                         <button type="button" onClick={() => void remove(f)} disabled={!!busy}
-                          className="ml-auto shrink-0 text-[12.5px] font-semibold text-red-600 hover:underline disabled:opacity-60">
+                          className="ml-auto shrink-0 text-[13.5px] font-semibold text-red-600 hover:underline disabled:opacity-60">
                           {busy === `del:${f.id}` ? "Deleting…" : "Delete"}
                         </button>
                       )}
@@ -110,24 +112,24 @@ export default function ProjectDocuments({ project, canUpload, files, failed, on
               </div>
             );
           })}
-          {files.length === 0 && <div className="px-3.5 py-3 text-[13px] text-text-muted">No documents.</div>}
-          {canUpload && (
-            <div className="px-3.5 py-2.5 flex items-center gap-2 flex-wrap">
-              <select className={input + " max-w-[200px]"} value={category} disabled={!!busy}
-                onChange={(e) => setCategory(e.target.value as ProjectDocCategory)}>
-                {categories.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-              </select>
-              <button type="button" onClick={() => fileRef.current?.click()} disabled={!!busy}
-                className="px-3.5 py-2 rounded-xl text-white text-[13px] font-semibold disabled:opacity-60" style={{ background: NAVY }}>
-                {busy === "upload" ? "Uploading…" : "+ Add document"}
-              </button>
-              <input ref={fileRef} type="file" accept={DOC_ACCEPT} className="hidden"
-                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
-            </div>
-          )}
+          {files.length === 0 && <div className="px-4 py-3 text-[14px] text-text-muted">No documents.</div>}
         </div>
+        {canUpload && (
+          <div className="shrink-0 px-4 py-3 flex items-center gap-2 flex-wrap border-t border-line bg-navy-soft/50">
+            <select className={input + " flex-1 min-w-[160px] max-w-[260px] bg-white"} value={category} disabled={!!busy}
+              onChange={(e) => setCategory(e.target.value as ProjectDocCategory)}>
+              {categories.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+            </select>
+            <button type="button" onClick={() => fileRef.current?.click()} disabled={!!busy} className={RECORD_PRIMARY}>
+              {busy === "upload" ? "Uploading…" : "+ Add document"}
+            </button>
+            <input ref={fileRef} type="file" accept={DOC_ACCEPT} className="hidden"
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
+          </div>
+        )}
+        </>
       )}
-      {error && <p className="text-[13px] text-red-600 mt-2">{error}</p>}
-    </div>
+      {error && <p className="shrink-0 px-4 py-3 border-t border-line text-[14px] text-red-600">{error}</p>}
+    </RecordCard>
   );
 }

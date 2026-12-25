@@ -7,8 +7,10 @@
 // list) and hands every action back to it: no read of its own. Net metering shows
 // the Commissioned slots, as they are what moving on needs; Commissioned shows
 // them done. A project still at Loan in process moves onto the ladder at Quote won.
+// It sits in the window's Stages card (components/partner/RecordWindow): the
+// stepper on top, this stage under it filling the rest.
 
-import { NAVY } from "@/components/partner/PartnerShell";
+import { RECORD_PRIMARY } from "@/components/partner/RecordWindow";
 import { input } from "@/components/quotation/form-kit";
 import { DOC_ACCEPT, photoKindOf, type PhotoKind, type ProjectDocCategory, type VaultFile } from "@/lib/project-docs";
 import { daysInStage, stageLabel, stillNeeded, STAGES_V3, type Photo, type ProjectRow, type ProjectStage } from "@/lib/projects";
@@ -64,40 +66,39 @@ export default function StageFlow({
     : [];
 
   return (
-    <div className="mb-6">
+    <div className="flex-1 flex flex-col gap-5">
       {/* Stepper */}
-      <ol className="grid grid-cols-7 mb-5" aria-label="Stages">
+      <ol className="shrink-0 grid grid-cols-7" aria-label="Stages">
         {STAGES_V3.map((s, i) => {
           const now = i === at, done = i < at;
           return (
             <li key={s} aria-current={now ? "step" : undefined} className="relative flex flex-col items-center text-center px-0.5">
-              {i > 0 && <span aria-hidden className={`absolute top-3.5 right-1/2 w-full h-0.5 ${i <= at ? "bg-cc-green" : "bg-line"}`} />}
-              <span className={["relative w-7 h-7 rounded-full grid place-items-center text-[12px] font-bold",
-                done ? "bg-cc-green text-white" : now ? "text-white" : "bg-white border-2 border-line text-text-muted"].join(" ")}
-                style={now ? { background: NAVY } : undefined}>
+              {i > 0 && <span aria-hidden className={`absolute top-[17px] right-1/2 w-full h-0.5 ${i <= at ? "bg-cc-green" : "bg-line"}`} />}
+              <span className={["relative w-9 h-9 rounded-full grid place-items-center text-[14px] font-bold",
+                done ? "bg-cc-green text-white" : now ? "bg-navy-ink text-white ring-4 ring-navy-tint" : "bg-white border-2 border-line text-text-muted"].join(" ")}>
                 {done ? "✓" : i + 1}
               </span>
               {/* Phones: the circles only (the panel below names the stage). */}
-              <span className={`sr-only sm:not-sr-only sm:mt-1.5 text-[11.5px] leading-tight [overflow-wrap:anywhere] ${now ? "font-semibold text-cc-ink" : "text-text-muted"}`}>{stageLabel(s, true)}</span>
+              <span className={`sr-only sm:not-sr-only sm:mt-2 text-[13px] leading-tight [overflow-wrap:anywhere] ${now ? "font-semibold text-navy-ink" : "text-text-muted"}`}>{stageLabel(s, true)}</span>
             </li>
           );
         })}
       </ol>
 
       {/* This stage */}
-      <section className="rounded-2xl border border-line p-4 sm:p-5" aria-label="This stage">
-        <div className="flex items-baseline justify-between gap-3 mb-3">
-          <h3 className="text-[15px] font-semibold text-cc-ink">{stageLabel(p.stage, true)}</h3>
-          <span className="text-[12.5px] text-text-muted whitespace-nowrap">{days(daysInStage(p.stage_at))}</span>
+      <section className="flex-1 flex flex-col rounded-card border border-navy-line/70 bg-navy-soft/40 p-4 sm:p-5" aria-label="This stage">
+        <div className="flex items-baseline justify-between gap-3 mb-4">
+          <h3 className="font-display text-[19px] font-semibold text-navy-ink">{stageLabel(p.stage, true)}</h3>
+          <span className="text-[13.5px] text-text-muted whitespace-nowrap">{days(daysInStage(p.stage_at))}</span>
         </div>
 
         {p.stage === "quote_won" && p.customer_quotation_id && quotes && (
-          <div className="grid sm:grid-cols-3 gap-2">
+          <div className="grid sm:grid-cols-3 gap-3">
             {CUSTOMER_DOCS.map(([doc, label]) => (
               <button key={doc} type="button" onClick={() => onDownload(doc)} disabled={!!busy}
-                className="rounded-xl border border-line px-3.5 py-3 text-left hover:border-navy disabled:opacity-60">
-                <div className="text-[13px] font-semibold text-text">{label}</div>
-                <div className="text-[12.5px] font-semibold text-navy mt-0.5">{busy === `dl:${doc}` ? "Preparing…" : "Download"}</div>
+                className="rounded-xl border border-line bg-white px-4 py-3.5 text-left shadow-sm hover:border-navy disabled:opacity-60">
+                <div className="text-[15px] font-semibold text-text">{label}</div>
+                <div className="text-[13.5px] font-semibold text-navy mt-1">{busy === `dl:${doc}` ? "Preparing…" : "Download"}</div>
               </button>
             ))}
           </div>
@@ -113,7 +114,7 @@ export default function StageFlow({
                     <input className={input} type="url" inputMode="url" placeholder="https://" value={designUrl} disabled={!edit || !!busy}
                       onChange={(e) => onDesignUrl(e.target.value)} aria-label={slot.link} />
                     {isLink(saved) && (
-                      <a href={saved!} target="_blank" rel="noreferrer" className="inline-block mt-1.5 text-[12.5px] font-semibold text-navy hover:underline">Open</a>
+                      <a href={saved!} target="_blank" rel="noreferrer" className="inline-block mt-2 text-[14px] font-semibold text-navy hover:underline">Open</a>
                     )}
                   </SlotCard>
                 );
@@ -126,19 +127,19 @@ export default function StageFlow({
                     {photosFailed ? <Failed what="photos" /> : !photos ? <Loading /> : (
                       <div className="flex flex-wrap gap-2">
                         {list.map((ph) => (
-                          <div key={ph.path} className="relative w-24 h-24 rounded-xl overflow-hidden border border-line bg-bg-soft">
+                          <div key={ph.path} className="relative w-28 h-28 rounded-xl overflow-hidden border border-line bg-bg-soft">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <a href={ph.url} target="_blank" rel="noreferrer"><img src={ph.url} alt={slot.label} className="w-full h-full object-cover" /></a>
                             {edit && (
                               <button type="button" onClick={() => onRemovePhoto(ph.path)} disabled={!!busy} aria-label="Delete photo"
-                                className="absolute top-1 right-1 w-6 h-6 rounded-full bg-white/90 text-red-600 text-[13px] font-bold grid place-items-center">×</button>
+                                className="absolute top-1 right-1 w-7 h-7 rounded-full bg-white/90 text-red-600 text-[15px] font-bold grid place-items-center">×</button>
                             )}
                           </div>
                         ))}
                         {!edit && !list.length && <None />}
                         {edit && (slot.many || !list.length) && (
                           <Pick accept="image/*" camera disabled={!!busy} label={`Add ${slot.label.toLowerCase()}`}
-                            className="w-24 h-24 text-[22px]" onFile={(f) => onAddPhoto(f, slot.photo)}>
+                            className="w-28 h-28 text-[24px]" onFile={(f) => onAddPhoto(f, slot.photo)}>
                             {busy === key ? "…" : "+"}
                           </Pick>
                         )}
@@ -154,20 +155,20 @@ export default function StageFlow({
                   {vaultFailed ? <Failed what="documents" /> : !vault ? <Loading /> : (
                     <div className="flex flex-col gap-1.5">
                       {list.map((f) => (
-                        <div key={f.id ?? f.name} className="flex items-center gap-3 text-[13px] min-w-0">
+                        <div key={f.id ?? f.name} className="flex items-center gap-3 text-[14.5px] min-w-0">
                           {f.url
                             ? <a href={f.url} target="_blank" rel="noreferrer" className="text-text hover:text-navy hover:underline truncate">{f.name}</a>
                             : <span className="text-text-muted truncate">{f.name}</span>}
                           {edit && f.deletable && f.id && (
                             <button type="button" onClick={() => onRemoveDoc(f)} disabled={!!busy}
-                              className="ml-auto shrink-0 text-[12.5px] font-semibold text-red-600 hover:underline disabled:opacity-60">Delete</button>
+                              className="ml-auto shrink-0 text-[13.5px] font-semibold text-red-600 hover:underline disabled:opacity-60">Delete</button>
                           )}
                         </div>
                       ))}
                       {!edit && !list.length && <None />}
                       {edit && !list.length && (
                         <Pick accept={slot.accept} disabled={!!busy} label={`Upload the ${slot.label.toLowerCase()}`}
-                          className="h-12 text-[13px]" onFile={(f) => onAddDoc(f, slot.doc)}>
+                          className="h-14 text-[14.5px]" onFile={(f) => onAddDoc(f, slot.doc)}>
                           {busy === key ? "Uploading…" : "+ Upload"}
                         </Pick>
                       )}
@@ -180,15 +181,14 @@ export default function StageFlow({
         )}
 
         {work && next && (
-          <div className="flex items-center gap-3 flex-wrap mt-4">
-            <button type="button" onClick={() => onMove(next)} disabled={!loaded || missing.length > 0 || !!busy}
-              className="px-4 py-2.5 rounded-xl text-white text-[13.5px] font-semibold disabled:opacity-50" style={{ background: NAVY }}>
+          <div className="flex items-center gap-3 flex-wrap mt-auto pt-5">
+            <button type="button" onClick={() => onMove(next)} disabled={!loaded || missing.length > 0 || !!busy} className={RECORD_PRIMARY + " disabled:opacity-50"}>
               {busy === "move" ? "Moving…" : `Move to ${stageLabel(next, true)}`}
             </button>
             {failed ? (
-              <p className="text-[13px] text-text-mid">Reopen the project to try again.</p>
+              <p className="text-[14px] text-text-mid">Reopen the project to try again.</p>
             ) : missing.length > 0 && (
-              <p className="text-[13px] text-text-mid">Add {missing.join(" and ")} to {next === "commissioned" ? "finish" : "move on"}.</p>
+              <p className="text-[14px] text-text-mid">Add {missing.join(" and ")} to {next === "commissioned" ? "finish" : "move on"}.</p>
             )}
           </div>
         )}
@@ -199,19 +199,19 @@ export default function StageFlow({
 
 function SlotCard({ label, done, children }: { label: string; done: boolean; children: React.ReactNode }) {
   return (
-    <div className="rounded-xl border border-line p-3.5 min-w-0">
-      <div className="flex items-center gap-2 mb-2.5">
-        <span className="text-[13px] font-semibold text-text">{label}</span>
-        {done && <span className="ml-auto text-[12px] font-semibold text-cc-green" aria-label="Done">✓</span>}
+    <div className="rounded-xl border border-line bg-white p-4 min-w-0 shadow-sm">
+      <div className="flex items-center gap-2 mb-3">
+        <span className="text-[15px] font-semibold text-text">{label}</span>
+        {done && <span className="ml-auto w-6 h-6 rounded-full bg-cc-green text-white text-[13px] font-bold grid place-items-center" aria-label="Done">✓</span>}
       </div>
       {children}
     </div>
   );
 }
 
-const Loading = () => <p className="text-[13px] text-text-muted">Loading…</p>;
-const Failed = ({ what }: { what: string }) => <p className="text-[13px] text-red-600">Couldn&apos;t load the {what}.</p>;
-const None = () => <span className="text-[13px] text-text-muted">—</span>;
+const Loading = () => <p className="text-[14px] text-text-muted">Loading…</p>;
+const Failed = ({ what }: { what: string }) => <p className="text-[14px] text-red-600">Couldn&apos;t load the {what}.</p>;
+const None = () => <span className="text-[14px] text-text-muted">—</span>;
 
 /** A dashed box that opens the file picker (the input stays reachable by keyboard). */
 function Pick({ accept, camera, disabled, label, className, onFile, children }: {

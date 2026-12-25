@@ -10,7 +10,7 @@
 //   - Only the endpoints lib/creditfair calls (CF_ENDPOINTS), each with its method.
 //   - The key: the x-relay-key header against CREDITFAIR_RELAY_KEY (a Cloud Run
 //     secret, never in the repo). Not set, or wrong → 404.
-//   - Passes on only Authorization, X-AUTH-TOKEN and the JSON body (at most 20 MB);
+//   - Passes on only Authorization, X-AUTH-TOKEN and the JSON body (at most 26 MB);
 //     60 s to answer (CF_RELAY_TIMEOUT_MS; the laptop waits longer). Never logs a
 //     body, a header or the query.
 
@@ -20,8 +20,9 @@ import { CF_ENDPOINTS, CF_RELAY_KEY_HEADER, CF_UAT_BASE, sameSecret, type CfEndp
 export { CF_RELAY_TIMEOUT_MS, CF_UAT_BASE } from "./creditfair";
 /** The env var holding the relay key on the server. */
 export const CF_RELAY_KEY_ENV = "CREDITFAIR_RELAY_KEY";
-/** The largest body passed on (a document upload is base64 inside the JSON). */
-export const CF_RELAY_MAX_BYTES = 20 * 1024 * 1024;
+/** The largest body passed on: an 18 MB document as base64 (24 MB) inside the JSON, under
+ *  Cloud Run's 32 MiB request limit. */
+export const CF_RELAY_MAX_BYTES = 26 * 1024 * 1024;
 
 const PASSED_HEADERS = ["authorization", "x-auth-token"] as const;
 

@@ -1,7 +1,7 @@
 "use client";
 
 // Partner Settings (Zoho-style) — the portal frame + a left rail of settings
-// pages: Organization, Branding, Quotation preferences, Users & roles. The
+// pages: Organization, Branding, Bank & GST (0171), Quotation preferences, Users & roles. The
 // owner's and admins' only (lib/epc-roles); the database enforces the same.
 
 import Link from "next/link";
@@ -16,6 +16,7 @@ import { planOn } from "@/lib/subscription";
 const PAGES = [
   { href: "/dashboard/settings/organization", label: "Organization" },
   { href: "/dashboard/settings/branding", label: "Branding" },
+  { href: "/dashboard/settings/bank-gst", label: "Bank & GST" },
   { href: "/dashboard/settings/quotes", label: "Quotation preferences" },
   { href: "/dashboard/settings/users", label: "Users & roles" },
 ];

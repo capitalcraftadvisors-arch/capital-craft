@@ -35,7 +35,7 @@ const phone = (v: unknown) => (v ? `+91 ${v}` : null);
 export function loanProfileCards(loan: Record<string, any>, { hasCoapp, kw }: { hasCoapp: boolean; kw: string | null }): ProfileCard[] {
   const one = (key: string, title: string, icon: ReactNode, rows: FieldRow[]): ProfileCard => ({ key, title, icon, cols: [{ title, rows }] });
   const workType = workTypeOf(loan.employment_type);
-  const coappWork = coappWorkDetailsNeeded(loan.coapp_employment_type, loan.employment_type);
+  const coappWork = coappWorkDetailsNeeded(loan.coapp_employment_type);
   const linked = toBool(loan.mobile_aadhaar_linked);
   const livesHere = toBool(loan.lives_at_install);
   const gps = loan.rooftop_photo_gps as { lat?: number; lng?: number } | null;

@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { input, Field } from "@/components/quotation/form-kit";
 import { noteHeading, type NoteEntry } from "@/lib/notes-log";
 
-export default function NotesBox({ lines, value, onChange, onSave, readOnly = false, className = "" }: {
+export default function NotesBox({ lines, value, onChange, onSave, readOnly = false, className = "", fill = false }: {
   lines: NoteEntry[];                           // noteLines(row.notes_log, row.notes): newest first
   value: string; onChange: (v: string) => void; // the box (the window's Save adds what is typed too)
   /** Enter: true = saved (the window holds the new history); false = not saved (the window says
@@ -18,6 +18,7 @@ export default function NotesBox({ lines, value, onChange, onSave, readOnly = fa
   onSave: (text: string) => Promise<boolean>;
   readOnly?: boolean;                           // no box (a Viewer): the notes only
   className?: string;
+  fill?: boolean;                               // the list fills the height it is given (a RecordWindow card) and scrolls there
 }) {
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,13 +64,13 @@ export default function NotesBox({ lines, value, onChange, onSave, readOnly = fa
     const head = noteHeading(n);
     return (
       <li key={key} aria-busy={saving || undefined} className={saving ? "px-3.5 py-2.5 opacity-60" : "px-3.5 py-2.5"}>
-        {head && <div className="text-[12px] text-text-muted">{head}</div>}
-        <p className="text-[13.5px] text-text whitespace-pre-line break-words">{n.text}</p>
+        {head && <div className={`${fill ? "text-[13px]" : "text-[12px]"} text-text-muted`}>{head}</div>}
+        <p className={`${fill ? "text-[15px]" : "text-[13.5px]"} text-text whitespace-pre-line break-words`}>{n.text}</p>
       </li>
     );
   };
   return (
-    <div className={`flex flex-col gap-2 ${className}`}>
+    <div className={`flex flex-col gap-2 ${fill ? "h-full min-h-0" : ""} ${className}`}>
       {readOnly ? <span className="text-[12.5px] font-medium text-text-mid">Notes</span> : (
         <Field l="Notes">
           <textarea ref={box} className={input + " min-h-[64px] resize-y"} value={value} aria-label="Notes" enterKeyHint="send"
@@ -78,7 +79,7 @@ export default function NotesBox({ lines, value, onChange, onSave, readOnly = fa
       )}
       {error && <p role="alert" className="text-[12.5px] text-red-600">{error}</p>}
       {(pending !== null || lines.length > 0) && (
-        <ol aria-live="polite" className="max-h-[320px] overflow-y-auto rounded-xl border border-line divide-y divide-line bg-white">
+        <ol aria-live="polite" className={`${fill ? "flex-1 min-h-0" : "max-h-[320px]"} overflow-y-auto rounded-xl border border-line divide-y divide-line bg-white`}>
           {pending !== null && line({ at: null, by: null, name: null, text: pending }, "saving", true)}
           {lines.map((n, i) => line(n, lines.length - i))}
         </ol>

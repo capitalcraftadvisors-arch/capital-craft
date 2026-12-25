@@ -11,11 +11,13 @@
 //                                  an address text → line 1, line 2, city, state, PIN
 //   CF_CHECK_FIELDS / cfMissing / cfReady   what a loan still needs before it is sent
 //
-// Still to confirm with Credit Fair in UAT: brands outside their vendor list (we
-// send our text), Business "B" vs "SB" (we send SB), kW decimals (we keep them),
-// a gender code for Transgender (none: the check lists Gender), and whose work
-// makes the co-applicant's employer and income mandatory (we read "applicant
-// professionType is Pensioner or Unemployed" as the applicant's).
+// Credit Fair's answers (25/12/2026): a brand outside their vendor list goes as
+// "Other"; kW may have decimals; no gender code for transgender (such a person
+// can't be sent); a homemaker or not working applicant's company goes as
+// "Homemaker" (q14); the co-applicant's company name and monthly income go every
+// time (q13), a homemaker / not working co-applicant's as "Homemaker" and 0.
+// Self-employed goes as SB (Self Employed - Business), a professional as SP; B
+// (Business) is never sent, as our work choices have no such type.
 
 import type { Choice } from "@/components/chat/types";
 import { STATE_CODES } from "./india-states";
@@ -27,7 +29,7 @@ import { personNameOnly, relationOf } from "./name-match";
 import { ACCOUNT_RE, EMAIL_RE, IFSC_RE, MOBILE_RE, PAN_RE, PINCODE_RE } from "./validators";
 import {
   ADDRESS_STATUS_CHOICES, APPLICANT_WORK_CHOICES, MARITAL_CHOICES, MIN_MONTHLY_INCOME,
-  YES_NO_CHOICES, coappWorkDetailsNeeded, isSpouse, toBool, workChoices, workTypeOf, type EmploymentType,
+  YES_NO_CHOICES, coappWorkDetailsNeeded, isEarningWork, isSpouse, toBool, workChoices, workTypeOf, type EmploymentType,
 } from "./creditfair-fields";
 
 export type CfLoan = Record<string, any>;
@@ -75,6 +77,12 @@ export function cfGender(g: unknown): "M" | "F" | null {
   if (s === "m" || s === "male") return "M";
   if (s === "f" || s === "female") return "F";
   return null;
+}
+
+/** A gender Credit Fair has no code for (Aadhaar "Transgender"): such a person can't be sent. */
+export function cfNoGenderCode(g: unknown): boolean {
+  const s = text(g).toLowerCase();
+  return s === "t" || s === "transgender" || s === "third gender";
 }
 
 export function cfMarital(v: unknown): "M" | "S" | null {
@@ -400,7 +408,7 @@ const VENDOR_BY_KEY = new Map(CF_VENDORS.map((v) => [brandKey(v), v]));
 
 /** A brand as read or typed → Credit Fair's vendor name (any case or punctuation;
  *  "Adani" → "Mundra Solar PV (Adani Solar)", "Tata" → "TATA Power Solar"), else
- *  the text itself ("Sungrow"). Null when blank. */
+ *  "Other" ("Sungrow": Credit Fair's answer, 25/12/2026). Null when blank. */
 export function cfVendor(brand: unknown): string | null {
   const s = text(brand);
   if (!s) return null;
@@ -410,7 +418,31 @@ export function cfVendor(brand: unknown): string | null {
   const starts = VENDOR_ALIASES.find(([w]) => key.startsWith(w));
   if (starts) return starts[1];
   const within = VENDOR_ALIASES.find(([w]) => key.includes(w));
-  return within ? within[1] : s;
+  return within ? within[1] : "Other";
+}
+
+/** The company name of a homemaker or someone not working (Credit Fair's answer, 25/12/2026). */
+export const CF_NO_INCOME_COMPANY = "Homemaker";
+
+/** The applicant's work has no income: Homemaker or Not working (false while it isn't known). */
+const noIncomeWork = (t: unknown) => { const w = workOf(t); return w != null && !isEarningWork(w); };
+
+/** The applicant's profession company: "Homemaker" for a homemaker or not working applicant, else the employer / business. */
+export function cfApplicantCompany(l: CfLoan): string | null {
+  return noIncomeWork(l.employment_type) ? CF_NO_INCOME_COMPANY : text(l.organization_name) || null;
+}
+
+/** The co-applicant's companyName and monthlyIncome (Update Application, which types income as
+ *  text): with an income, the employer / business and the monthly income; a homemaker / not
+ *  working, "Homemaker" and "0"; nulls while the work isn't known. */
+export function cfCoappWork(l: CfLoan): { companyName: string | null; monthlyIncome: string | null } {
+  const w = workOf(l.coapp_employment_type);
+  if (!w) return { companyName: null, monthlyIncome: null };
+  if (coappWorkDetailsNeeded(w)) {
+    const income = cfMonthlyIncome(l.coapp_monthly_income, null);
+    return { companyName: text(l.coapp_organization_name) || null, monthlyIncome: income == null ? null : String(income) };
+  }
+  return { companyName: CF_NO_INCOME_COMPANY, monthlyIncome: "0" };
 }
 
 // ── Amounts ─────────────────────────────────────────────────────────
@@ -599,9 +631,9 @@ const isBool = (col: string) => (l: CfLoan) => toBool(l[col]) !== null;
 const nameOk = (...cols: string[]) => (l: CfLoan) => cols.some((c) => text(l[c]).length >= 3);
 const dobOk = (...cols: string[]) => (l: CfLoan) => cols.some((c) => toIsoDate(text(l[c])) != null);
 const coapp = (l: CfLoan) => hasCoapp(l);
-// The co-applicant's employer and income: their work has an income, or the
-// applicant is a pensioner / not working (lib/creditfair-fields coappWorkDetailsNeeded).
-const coappWorkNeeded = (l: CfLoan) => hasCoapp(l) && coappWorkDetailsNeeded(l.coapp_employment_type, l.employment_type);
+// The co-applicant's employer and income: asked only when their work has an income
+// (lib/creditfair-fields coappWorkDetailsNeeded; without one, cfCoappWork fills them).
+const coappWorkNeeded = (l: CfLoan) => hasCoapp(l) && coappWorkDetailsNeeded(l.coapp_employment_type);
 
 type FieldDef = Omit<CfCheckField, "needed"> & { needed?: CfCheckField["needed"] };
 const field = (d: FieldDef): CfCheckField => ({ needed: always, ...d });
@@ -615,7 +647,10 @@ export const CF_CHECK_FIELDS: readonly CfCheckField[] = [
   field({ key: "aadhaar_mobile", label: "Aadhaar-linked mobile", who: "applicant", column: "aadhaar_linked_mobile", input: MOBILE_IN,
     needed: (l) => toBool(l.mobile_aadhaar_linked) === false, has: matches("aadhaar_linked_mobile", MOBILE_RE) }),
   field({ key: "email", label: "Email", who: "applicant", column: "borrower_email", input: TEXT, has: matches("borrower_email", EMAIL_RE) }),
-  field({ key: "gender", label: "Gender", who: "applicant", column: "aadhaar_gender", input: choiceIn(GENDER_CHOICES), has: (l) => cfGender(l.aadhaar_gender) != null }),
+  // A gender without a Credit Fair code is never asked (it counts as filled); the card and the
+  // Send window say why the loan can't go (lib/creditfair-requests cfGenderProblems).
+  field({ key: "gender", label: "Gender", who: "applicant", column: "aadhaar_gender", input: choiceIn(GENDER_CHOICES),
+    has: (l) => cfGender(l.aadhaar_gender) != null || cfNoGenderCode(l.aadhaar_gender) }),
   field({ key: "marital", label: "Marital status", who: "applicant", column: "marital_status", input: choiceIn(MARITAL_CHOICES), has: (l) => cfMaritalStatuses(l).applicant != null }),
   field({ key: "dob", label: "Date of birth", who: "applicant", column: "borrower_dob", input: DOB_IN, has: dobOk("borrower_dob", "aadhaar_dob") }),
   field({ key: "pan", label: "PAN", who: "applicant", column: "borrower_pan", input: TEXT, has: matches("borrower_pan", PAN_RE) }),
@@ -634,15 +669,16 @@ export const CF_CHECK_FIELDS: readonly CfCheckField[] = [
     needed: (l) => toBool(l.lives_at_install) === false, has: (l) => cfAddressStatus(l.home_address_status) != null }),
   field({ key: "work", label: "Work", who: "applicant", column: "employment_type", input: choiceIn(APPLICANT_WORK_CHOICES),
     has: (l) => cfProfessionType(l.employment_type, l.profession) != null }),
-  field({ key: "company", label: "Employer / business name", who: "applicant", column: "organization_name", input: TEXT, has: filled("organization_name") }),
+  field({ key: "company", label: "Employer / business name", who: "applicant", column: "organization_name", input: TEXT,
+    needed: (l) => !noIncomeWork(l.employment_type), has: filled("organization_name") }),
   field({ key: "income", label: "Monthly income", who: "applicant", column: "monthly_income", input: NUMBER, has: (l) => cfMonthlyIncome(l.monthly_income, l.annual_income) != null }),
 
   // Co-applicant
   field({ key: "coapp_name", label: "Name", who: "coapp", column: "coapp_name", input: TEXT, needed: coapp, has: nameOk("coapp_name", "coapp_aadhaar_name") }),
   field({ key: "coapp_mobile", label: "Mobile", who: "coapp", column: "coapp_mobile", input: MOBILE_IN, needed: coapp, has: matches("coapp_mobile", MOBILE_RE) }),
   field({ key: "coapp_email", label: "Email", who: "coapp", column: "coapp_email", input: TEXT, needed: coapp, has: matches("coapp_email", EMAIL_RE) }),
-  field({ key: "coapp_gender", label: "Gender", who: "coapp", column: "coapp_aadhaar_gender", input: choiceIn(GENDER_CHOICES), needed: coapp,
-    has: (l) => cfGender(l.coapp_aadhaar_gender) != null }),
+  field({ key: "coapp_gender", label: "Gender", who: "coapp", column: "coapp_aadhaar_gender", input: choiceIn(GENDER_CHOICES),
+    needed: coapp, has: (l) => cfGender(l.coapp_aadhaar_gender) != null || cfNoGenderCode(l.coapp_aadhaar_gender) }),
   field({ key: "coapp_marital", label: "Marital status", who: "coapp", column: "coapp_marital_status", input: choiceIn(MARITAL_CHOICES), needed: coapp,
     has: (l) => cfMaritalStatuses(l).coapp != null }),
   field({ key: "coapp_dob", label: "Date of birth", who: "coapp", column: "coapp_dob", input: DOB_IN, needed: coapp, has: dobOk("coapp_dob", "coapp_aadhaar_dob") }),

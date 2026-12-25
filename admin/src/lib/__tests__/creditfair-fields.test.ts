@@ -30,12 +30,12 @@ describe("work types", () => {
     expect(workTypeOf(null)).toBeNull();
   });
 
-  it("needs the co-applicant's employer and income for their own earning work, or a pensioner / not working applicant", () => {
-    expect(coappWorkDetailsNeeded("salaried", "salaried")).toBe(true);
-    expect(coappWorkDetailsNeeded("housewife", "salaried")).toBe(false);
-    expect(coappWorkDetailsNeeded("housewife", "pensioner")).toBe(true);
-    expect(coappWorkDetailsNeeded("unemployed", "Unemployed")).toBe(true);
-    expect(coappWorkDetailsNeeded("housewife", null)).toBe(false);
+  it("asks the co-applicant's employer and income only for their own earning work", () => {
+    expect(coappWorkDetailsNeeded("salaried")).toBe(true);
+    expect(coappWorkDetailsNeeded("pensioner")).toBe(true);
+    expect(coappWorkDetailsNeeded("housewife")).toBe(false);
+    expect(coappWorkDetailsNeeded("Not working")).toBe(false);
+    expect(coappWorkDetailsNeeded(null)).toBe(false);
   });
 
   it("offers the applicant the 4 earning types, with the shared labels", () => {
@@ -116,24 +116,21 @@ describe("cfClearCols", () => {
 
   it("blanks employer and income for a work type without an income", () => {
     expect(cfClearCols({ employment_type: "housewife" })).toEqual(["organization_name", "monthly_income"]);
-    expect(cfClearCols({ coapp_employment_type: "unemployed" }, {})).toEqual(["coapp_organization_name", "coapp_monthly_income"]);
-    expect(cfClearCols({ coapp_employment_type: "unemployed" }, { employment_type: "salaried" })).toEqual(["coapp_organization_name", "coapp_monthly_income"]);
+    expect(cfClearCols({ coapp_employment_type: "unemployed" })).toEqual(["coapp_organization_name", "coapp_monthly_income"]);
     expect(cfClearCols({ employment_type: "salaried", coapp_employment_type: "pensioner" })).toEqual([]);
     expect(cfClearCols({ employment_type: "", coapp_employment_type: null })).toEqual([]);
   });
 
-  it("keeps the co-applicant's employer and income while Credit Fair needs them, or the applicant's work isn't known", () => {
-    expect(cfClearCols({ coapp_employment_type: "housewife" }, { employment_type: "pensioner" })).toEqual([]);
-    expect(cfClearCols({ coapp_employment_type: "housewife", employment_type: "unemployed" }))
-      .toEqual(["organization_name", "monthly_income"]);
-    expect(cfClearCols({ coapp_employment_type: "housewife" })).toEqual([]);
+  it("blanks a homemaker co-applicant's employer and income whatever the applicant's work", () => {
+    expect(cfClearCols({ coapp_employment_type: "housewife", employment_type: "pensioner" })).toEqual(["coapp_organization_name", "coapp_monthly_income"]);
+    expect(cfClearCols({ coapp_employment_type: "housewife" })).toEqual(["coapp_organization_name", "coapp_monthly_income"]);
   });
 
   it("lists every blank for a combined save, in order", () => {
     expect(cfClearCols({ mobile_aadhaar_linked: true, lives_at_install: true, coapp_employment_type: "housewife", employment_type: "salaried" }))
       .toEqual(["aadhaar_linked_mobile", "home_address_status", "coapp_organization_name", "coapp_monthly_income"]);
     expect(cfClearCols({ mobile_aadhaar_linked: true, lives_at_install: true, coapp_employment_type: "housewife", employment_type: "unemployed" }))
-      .toEqual(["aadhaar_linked_mobile", "home_address_status", "organization_name", "monthly_income"]);
+      .toEqual(["aadhaar_linked_mobile", "home_address_status", "coapp_organization_name", "coapp_monthly_income", "organization_name", "monthly_income"]);
     expect(cfClearCols({})).toEqual([]);
   });
 });

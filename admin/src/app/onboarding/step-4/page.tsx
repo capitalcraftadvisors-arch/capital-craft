@@ -20,6 +20,8 @@ import { notify } from "@/lib/notify";
 //   - Account number + IFSC + Bank name + confirm-account-number match REQUIRED.
 //   - No Skip button — the EPC must complete before advancing.
 // Legacy / self-edit EPCs remain optional: Skip and empty fields allowed.
+// Bank statements and GSTR-3B are not asked here (25/12/2026): the EPC uploads them in
+// Settings → Bank & GST once approved (0171).
 //
 // OCR runs silently — no user-facing "reading…" / "auto-filled…" strings.
 // Fields simply appear populated a moment after the upload; the EPC verifies
@@ -32,9 +34,6 @@ type Form = {
   bank_name: string;
   gst_username: string;
 };
-
-// Bank statements: at least one file (one PDF can cover all 12 months), as many as they like.
-const BANK_STMT_MIN = 1;
 
 // Masks all but the last 4 digits, e.g. "1000009414001643" → "••••••••••••1643".
 function maskAccount(s: string): string {
@@ -56,7 +55,6 @@ export default function Step4Page() {
   //                the re-entry doesn't match, so the EPC can fix a bad OCR read).
   const [fromOcr, setFromOcr] = useState(false);
   const [revealEdit, setRevealEdit] = useState(false);
-  const [bankStmtCount, setBankStmtCount] = useState(0);
 
   // Admin (impersonating) → relaxed like a non-draft self-edit (Skip shown,
   // no required cheque / account / IFSC). Real EPCs on a draft stay strict.
@@ -232,9 +230,6 @@ export default function Step4Page() {
       if (!v.bank_name.trim()) {
         return notify.error("Please enter the bank name.");
       }
-      if (bankStmtCount < BANK_STMT_MIN) {
-        return notify.error("Please upload your last 12 months' bank statements.");
-      }
       if (!v.gst_username.trim()) {
         return notify.error("Please enter the GST username.");
       }
@@ -253,7 +248,7 @@ export default function Step4Page() {
   // is present (they can also Skip). Saving always disables.
   const continueDisabled =
     saving || (isDraft
-      ? (!acctMatches || bankStmtCount < BANK_STMT_MIN || !gstUser.trim())
+      ? (!acctMatches || !gstUser.trim())
       : acct.length > 0 && !acctMatches);
 
   return (
@@ -383,34 +378,12 @@ export default function Step4Page() {
               placeholder="e.g. HDFC Bank"
               {...register("bank_name")}
             />
-          </form>
-        </Card>
-
-        {/* 12 months of bank statements (one file or many, deduplicated on upload) in the
-            same column and size as the cheque box; GST username under Account number. */}
-        <Card className={`${STEP_CARD} grid gap-5 lg:grid-cols-3`}>
-          {businessId && (
-            <FileUpload
-              businessId={businessId}
-              table="epc_documents"
-              category="bank_statement"
-              maxFiles={Infinity}
-              uploadedBy="epc"
-              dedupe
-              compact
-              label="Last 12 months’ bank statements"
-              hint="One file or as many as you need. Duplicate files are skipped automatically."
-              onCountChange={setBankStmtCount}
-              uploadHint="PDF or image"
-            />
-          )}
-          <div className="grid gap-4 sm:grid-cols-2 lg:col-span-2 content-start">
             <Input
               label="GST username"
               placeholder="GST portal login username"
               {...register("gst_username")}
             />
-          </div>
+          </form>
         </Card>
       </div>
     </StepShell>

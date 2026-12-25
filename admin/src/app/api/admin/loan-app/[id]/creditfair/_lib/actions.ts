@@ -29,7 +29,9 @@ import {
 } from "@/lib/creditfair-requests";
 import { cfDocFormat, cfDocInLoan, cfDocList, cfDocSkipReason, cfUploadBody, type CfDocItem } from "@/lib/creditfair-docs";
 import { cfCreateOutcome, cfPlan, cfStepResult, type CfAppRow, type CfPreview, type CfStepResultInput } from "@/lib/creditfair-steps";
-import { cfDefaultOffer, cfLoanStatusOf, cfSummary, type CfOffer } from "@/lib/creditfair-events";
+import {
+  CF_PRODUCTS, cfDefaultOffer, cfLoanStatusOf, cfOfferProduct, cfOffersFor, cfProductId, cfProductOf, cfSummary, type CfOffer,
+} from "@/lib/creditfair-events";
 import {
   applyPending, callCf, cfContext, claimStep, epcApprovedForCf, needNumber, openRow, readCfLender, readEvents, readRow, rpcRow, saveStep,
   stepReply, type CfCtx,
@@ -163,10 +165,12 @@ const preview: Action = async (req, appId) => {
   if (decided) problems.push(decided);
   if (!created && !missing.length) {
     // The loan's details only: the offer is picked in the window (1 stands in for it).
-    const built = cfCreateCustomerBody(loan, { offerId: 1, uniqueCustomerId: cfUniqueCustomerId(loan), ...cfCreateOpts() });
+    const built = cfCreateCustomerBody(loan, { offerId: 1, uniqueCustomerId: cfUniqueCustomerId(loan), productName: null, ...cfCreateOpts() });
     problems.push(...built.problems);
   }
 
+  // Credit Fair's offers of this loan's product (or the product's own when Credit Fair gave none).
+  const offerList = created ? [] : cfOffersFor(offersRead.offers, loan.plant_use_type);
   const reply: CfPreview = {
     ok: true,
     env: ctx.cfg.env,
@@ -176,9 +180,9 @@ const preview: Action = async (req, appId) => {
     problems,
     sections: cfPreviewSections(loan),
     plan: cfPlan(loan, items, row?.steps, notes),
-    offers: offersRead.offers,
-    offersError: offersRead.error,
-    offerId: row?.offer_id ?? cfDefaultOffer(offersRead.offers, loan.selected_tenure_years),
+    offers: offerList,
+    offersError: offerList.length ? null : offersRead.error,
+    offerId: row?.offer_id ?? cfDefaultOffer(offerList, loan.selected_tenure_years),
   };
   return NextResponse.json(reply);
 };
@@ -191,6 +195,9 @@ const create: Action = async (req, appId) => {
   const b = await bodyOf(req);
   const offerId = String(b.offerId ?? "").trim();
   if (!/^\d{1,12}$/.test(offerId)) return err("Pick an offer.", 400);
+  const offerProduct = cfOfferProduct(offerId);
+  const loanProduct = cfProductOf(ctx.loan.plant_use_type);
+  if (offerProduct && loanProduct && offerProduct !== loanProduct) return err(`This offer is for ${CF_PRODUCTS[offerProduct].label}.`, 400);
   if (cfMissing(ctx.loan).length) return err("Fill the Credit Fair details first.", 400);
   const [epcApproved, lender] = await Promise.all([epcApprovedForCf(ctx), readCfLender(ctx)]);
   if (!epcApproved) return err(CF_EPC_NOT_APPROVED, 403);
@@ -198,7 +205,9 @@ const create: Action = async (req, appId) => {
   const decided = cfLenderDecided(lender);
   if (decided && !(await readRow(ctx))?.application_no) return err(decided, 409);
   const uniqueCustomerId = cfUniqueCustomerId(ctx.loan);
-  const built = cfCreateCustomerBody(ctx.loan, { offerId: Number(offerId), uniqueCustomerId, ...cfCreateOpts() });
+  const built = cfCreateCustomerBody(ctx.loan, {
+    offerId: Number(offerId), uniqueCustomerId, productName: cfProductId(offerId, ctx.loan.plant_use_type), ...cfCreateOpts(),
+  });
   if (built.problems.length) return err(built.problems[0], 400);
 
   const opened = await openRow(ctx);
@@ -348,8 +357,9 @@ const offers: Action = async (req, appId) => {
   const ctx = await cfContext(req, appId);
   if (ctx instanceof Response) return ctx;
   const read = await getOffersCached(ctx, { fresh: (await bodyOf(req)).fresh === true });
-  if (read.error) return err(read.error, 502);
-  return NextResponse.json({ ok: true, offers: read.offers });
+  const list = cfOffersFor(read.offers, ctx.loan.plant_use_type);
+  if (!list.length) return err(read.error ?? "Credit Fair has no offers for us yet.", 502);
+  return NextResponse.json({ ok: true, offers: list });
 };
 
 // ── after approval ──────────────────────────────────────────────────
@@ -390,9 +400,9 @@ const da: Action = async (req, appId) => {
   const formBad = cfDaFormError({ name: approverName, designation: approverDesignation, date: approvedDate }, todayIST());
   if (formBad) return err(formBad, 400);
 
-  // The sanctioned amount the admin checked, never above Credit Fair's own approved amount (their updates).
+  // The sanctioned amount the admin checked, never above Credit Fair's own newest amount (their updates, a soft approval's too).
   const events = (await readEvents(ctx, row)).sort((x, y) => x.id - y.id);
-  const base = cfDaBase(loan.sanctioned_amount, cfSummary(row, events).approvedAmount);
+  const base = cfDaBase(loan.sanctioned_amount, cfSummary(row, events).limitAmount);
   const bad = cfDaError(amount ?? 0, base);
   if (bad) return err(bad, 400);
   const whole = Math.round(amount ?? 0);

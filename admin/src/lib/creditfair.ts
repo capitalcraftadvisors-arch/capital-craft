@@ -10,8 +10,8 @@
 //                               (CF_SECRET_KEY_ENV), else the old CREDITFAIR_SECRET_KEY,
 //                               so a laptop set to uat never picks up a live key
 //   CREDITFAIR_TOKEN_TTL_SEC    optional, how long a token is reused (default 1800, 60..86400)
-//   CREDITFAIR_PRODUCT_NAME     optional, Create Customer productName (up to 40 characters)
 //   CREDITFAIR_CENTRE_ID        optional, Create Customer centreID (a whole number)
+//   (productName and offerId come from CF_PRODUCTS in lib/creditfair-events)
 // Any one of the first three missing → cfConfig() is null and a route replies 503
 // CF_NOT_SET_UP. "live" works only on a build that talks to the PROD database and
 // never with the UAT address; "uat" only on a build that talks to another database
@@ -114,16 +114,18 @@ const CALL_TIMEOUT_MS = 30000;
 /** How long the UAT relay gives Credit Fair to answer (lib/creditfair-relay). */
 export const CF_RELAY_TIMEOUT_MS = 60_000;
 // How long a call in relay mode waits: the relay's limit, plus time to carry the body
-// (up to 20 MB) to the relay and the reply back. Never less, or a slow POST could be
-// done at Credit Fair while the laptop reports no answer.
+// (up to 26 MB: an 18 MB document as base64) to the relay and the reply back. Never less,
+// or a slow POST could be done at Credit Fair while the laptop reports no answer. Not more:
+// CF_LONGEST_CALL_MS must stay under 0167's 7 minutes.
 const RELAY_WAIT_MS = CF_RELAY_TIMEOUT_MS + 30_000;
 
 /** Credit Fair's UAT (the relay's only address; a "uat" server without the relay calls it straight). */
 export const CF_UAT_BASE = "https://mconnectuat.creditfair.in";
 const UAT_HOST = urlHost(CF_UAT_BASE);
 
-/** How long one document upload may take (the relay's own limit still applies there). */
-export const CF_UPLOAD_TIMEOUT_MS = 90_000;
+/** How long one document upload may take: up to 18 MB (about 24 MB as base64) carried, then
+ *  Credit Fair's answer (in relay mode the relay's own 60 s still applies to that part). */
+export const CF_UPLOAD_TIMEOUT_MS = 110_000;
 
 /** How long one claimed step's call can run at most: a POST in relay mode signs in and is sent,
  *  then once more after a 401 / 403 (each wait at least RELAY_WAIT_MS). 0167's 7 minutes
@@ -190,19 +192,13 @@ export function isUatHost(url: string): boolean {
   return !!host && (host === UAT_HOST || /(^|[.-])uat([.-]|$)/i.test(host));
 }
 
-/** Create Customer's productName and centreID: plain settings (not secrets), null
- *  when blank or not usable (Credit Fair hasn't given them yet). */
-export type CfCreateOpts = { productName: string | null; centreId: number | null };
-
-const PRODUCT_NAME_MAX = 40;
+/** Create Customer's centreID: a plain setting (not a secret), null when blank or not
+ *  usable (Credit Fair hasn't given it yet). */
+export type CfCreateOpts = { centreId: number | null };
 
 export function cfCreateOpts(envVars: NodeJS.ProcessEnv = process.env): CfCreateOpts {
-  const product = (envVars.CREDITFAIR_PRODUCT_NAME ?? "").trim();
   const centre = (envVars.CREDITFAIR_CENTRE_ID ?? "").trim();
-  return {
-    productName: product && product.length <= PRODUCT_NAME_MAX ? product : null,
-    centreId: /^\d{1,9}$/.test(centre) ? Number(centre) : null,
-  };
+  return { centreId: /^\d{1,9}$/.test(centre) ? Number(centre) : null };
 }
 
 // The relay key on every call in relay mode; nothing otherwise.

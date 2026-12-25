@@ -175,8 +175,8 @@ describe("cfOfferCells", () => {
     fee: { type: "fixed_amount", value: 999 }, advance: { type: "emi", value: 2 }, processingFee: null, frequency: "Monthly", ...over,
   });
   it("shows months, rate, rupees and an EMI advance as a count", () => {
-    expect(cfOfferCells(offer({}))).toEqual({ tenure: "10 months", interest: "12%", emi: "₹12,500", fee: "₹999", advance: "2 EMI" });
-    expect(cfOfferCells(offer({ advance: { type: "fixed_amount", value: 25000 }, interestRate: 9.99 }))).toMatchObject({ advance: "₹25,000", interest: "9.99%" });
+    expect(cfOfferCells(offer({}))).toEqual({ tenure: "10 months", interest: "12% flat", emi: "₹12,500", fee: "₹999", advance: "2 EMI" });
+    expect(cfOfferCells(offer({ advance: { type: "fixed_amount", value: 25000 }, interestRate: 9.99 }))).toMatchObject({ advance: "₹25,000", interest: "9.99% flat" });
   });
   it("dashes what Credit Fair didn't give", () => {
     expect(cfOfferCells(offer({ tenureMonths: null, interestRate: null, emi: null, fee: null, advance: null })))
@@ -185,9 +185,9 @@ describe("cfOfferCells", () => {
 });
 
 describe("Credit Fair's status", () => {
-  it("cfApprovedYet: cf approved up to disbursed", () => {
-    for (const s of ["cf approved", "approved", "nach registered", "ready for disbursement", "disbursed", "Approved"]) expect(cfApprovedYet(s)).toBe(true);
-    for (const s of [null, "", "form completed", "in process", "waiting for documents", "waiting for decision", "pre approved", "rejected", "aborted", "something new"]) {
+  it("cfApprovedYet: Credit Fair's hard approval up to closed (cf approved is a soft one)", () => {
+    for (const s of ["approved", "nach registered", "disbursment checklist done", "ready for disbursement", "disbursed", "closed", "Approved"]) expect(cfApprovedYet(s)).toBe(true);
+    for (const s of [null, "", "form completed", "in process", "waiting for documents", "waiting for decision", "pre approved", "cf approved", "rejected", "aborted", "something new"]) {
       expect(cfApprovedYet(s)).toBe(false);
     }
   });
@@ -209,7 +209,7 @@ describe("Credit Fair's status", () => {
 describe("cfBoxActions", () => {
   const summary = (status: string | null): CfSummary => ({
     applicationNo: "NB0000001", status, statusAt: AT, links: {}, utr: null, approvedAmount: null, disbursedAmount: null,
-    tenureMonths: null, rfdAt: null, nach: null, vkyc: null, agreement: null, comment: null,
+    tenureMonths: null, limitAmount: null, rfdAt: null, nach: null, vkyc: null, agreement: null, comment: null,
   });
   const daEvent = { id: 3, at: AT, firstAt: AT, type: "da-confirmation-webhook", status: "pending", kind: "da", data: {}, applied: false } as CfEvent;
   const base = {
@@ -221,6 +221,8 @@ describe("cfBoxActions", () => {
       .toEqual({ refresh: true, continueSend: false, da: false, clearDa: false, offer: true, coapp: true, refs: true });
   });
   it("after approval: DA once the approval details are saved and open; no offer / co-applicant", () => {
+    // A soft approval keeps the offer and co-applicant buttons, and never offers the DA.
+    expect(cfBoxActions({ ...base, row: row(), summary: summary("cf approved") })).toMatchObject({ da: false, offer: true, coapp: true });
     const a = cfBoxActions({ ...base, row: row(), summary: summary("approved") });
     expect(a).toMatchObject({ da: true, offer: false, coapp: false, refs: true });
     expect(cfBoxActions({ ...base, approvalFilled: false, row: row(), summary: summary("approved") }).da).toBe(false);
